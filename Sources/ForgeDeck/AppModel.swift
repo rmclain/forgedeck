@@ -216,7 +216,8 @@ final class AppModel {
     var usage: [ToolUsage] = []
     var usageUpdatedAt: Date?
     var usageLoading = false
-    var usagePanelVisible = !Runtime.isAutomated && UserDefaults.standard.bool(forKey: "usage.panel")
+    /// Open until the person closes it; then it stays closed.
+    var usagePanelVisible = !Runtime.isAutomated && (UserDefaults.standard.object(forKey: "usage.panel") as? Bool ?? true)
     var isRefreshingAll = false
     var lastRefresh: Date?
     var isOnline = true
