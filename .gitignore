@@ -6,3 +6,6 @@ xcuserdata/
 .DS_Store
 .env*
 /shots/
+.claude/worktrees/
+Resources/Assets.car
+Resources/AppIcon.icns

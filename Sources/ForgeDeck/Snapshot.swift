@@ -1,42 +1,155 @@
 import AppKit
+import ForgeDeckKit
 import IOKit.pwr_mgt
 import SwiftUI
 
 /// Screenshot mode for agents.
-///   APP_STORE=/tmp/test.store APP_SNAPSHOT=/tmp/shots ~/Applications/ForgeDeck.app/Contents/MacOS/ForgeDeck
-/// writes <page>-light.png and <page>-dark.png for every sidebar page, and
-/// settings-<tab>-light.png and settings-<tab>-dark.png for every Settings tab, then quits.
-/// Each PNG gets a <page>-<mode>-layout.json with the grid probes (tools/check-layout.swift).
-/// APP_SNAPSHOT_PAGES=all,starred limits the pages. Add "settings" to include Settings.
-/// Add APP_ACCENT=<id> to see the pages in another accent.
+///   FORGEDECK_HOME=/tmp/fd APP_SEED=demo APP_SNAPSHOT=/tmp/shots ForgeDeck
+/// writes <page>-light.png and <page>-dark.png for every page, tab, sheet, and Settings tab, then quits.
+/// APP_SNAPSHOT_PAGES=overview,product-overview limits the pages. APP_SNAPSHOT_SIZE=1050x700 sets the window size.
 enum Snapshot {
+    struct Shot {
+        var name: String
+        var prepare: @MainActor (AppModel) -> Void
+    }
+
+    static func shots(_ model: AppModel) -> [Shot] {
+        let lumen = model.products.first { $0.slug == "lumen" } ?? model.products.first
+        var shots: [Shot] = [
+            Shot(name: "overview") { $0.route = .overview },
+            Shot(name: "projects") { $0.route = .projects },
+        ]
+        if let product = lumen {
+            for tab in ProductTab.allCases {
+                shots.append(Shot(name: "product-\(tab.rawValue.lowercased())") { $0.route = .product(product.id); $0.productTab = tab })
+            }
+        }
+        if let orbit = model.products.first(where: { $0.slug == "orbit-crm" }) {
+            shots.append(Shot(name: "product-unknown-production") { $0.route = .product(orbit.id); $0.productTab = .development })
+        }
+        shots += [
+            Shot(name: "deployments") { $0.route = .deployments },
+            Shot(name: "leads") { $0.route = .leads },
+            Shot(name: "infrastructure-health") { $0.route = .infrastructure; $0.infraTab = .health },
+            Shot(name: "infrastructure-connections") { $0.route = .infrastructure; $0.infraTab = .connections },
+            Shot(name: "git") { $0.route = .git },
+            Shot(name: "terminals") { $0.route = .terminals },
+            Shot(name: "secrets") { $0.route = .secrets },
+            Shot(name: "activity") { $0.route = .activity },
+            Shot(name: "production-context") { $0.route = .overview; $0.context = .production },
+            Shot(name: "palette") { $0.context = .staging; $0.route = .overview; $0.paletteOpen = true },
+            Shot(name: "sheet-add-product") { $0.paletteOpen = false; $0.sheet = .addProduct },
+            Shot(name: "sheet-variable") { $0.sheet = .variable(VariableDraft()) },
+            Shot(name: "sheet-confirm") {
+                $0.sheet = .confirm(ConfirmRequest(title: "Run \"Migrate database\"", message: "Production critical action for Lumen in Production.",
+                                                   checks: [.init(label: "Target", meta: "this Mac", ok: true), .init(label: "Command", meta: "npm run migrate", ok: true),
+                                                            .init(label: "Variables", meta: "DATABASE_URL", ok: false)],
+                                                   footnote: "This is written to the audit log.", isProduction: true, confirmLabel: "Hold to Run") {})
+            },
+            Shot(name: "toast") { $0.sheet = nil; $0.show("Opened lumen in Terminal") },
+        ]
+        return shots
+    }
+
+    static func seed(_ model: AppModel) {
+        guard Runtime.environment["APP_SEED"] == "demo", model.products.isEmpty else { return }
+        DemoFixtures.install(count: 8, into: &model.portfolio, cache: &model.cache)
+        // Variables, a recipe, and a profile, so those screens show their populated state.
+        guard let lumen = model.portfolio.products.firstIndex(where: { $0.slug == "lumen" }) else { return }
+        let product = model.portfolio.products[lumen]
+        func variable(_ key: String, _ scope: VariableScope, secret: Bool, tiers: [EnvironmentTier], value: String = "", rotation: Int? = nil) {
+            var definition = VariableDefinition()
+            definition.key = key
+            definition.scope = scope
+            definition.isSecret = secret
+            definition.allowedTiers = tiers
+            if secret {
+                var reference = CredentialReference.keychain()
+                reference.rotationIntervalDays = rotation
+                reference.createdAt = Date.now.addingTimeInterval(-86_400 * 80)
+                definition.credential = reference
+                try? model.keychain.write("demo-value-not-a-real-secret", locator: reference.locator)
+            } else {
+                definition.plainValue = value
+            }
+            model.portfolio.variables.append(definition)
+        }
+        let development = product.environment(tier: .development)!, production = product.environment(tier: .production)!
+        variable("LOG_LEVEL", .global, secret: false, tiers: [.development, .staging, .production], value: "info")
+        variable("LOG_LEVEL", .environment(product: product.id, environment: development.id), secret: false, tiers: [.development], value: "debug")
+        variable("DATABASE_URL", .environment(product: product.id, environment: development.id), secret: true, tiers: [.development])
+        variable("DATABASE_URL", .environment(product: product.id, environment: production.id), secret: true, tiers: [.production], rotation: 90)
+        variable("STRIPE_SECRET_KEY", .environment(product: product.id, environment: production.id), secret: true, tiers: [.production], rotation: 30)
+        variable("POSTHOG_KEY", .product(product.id), secret: true, tiers: [.development, .staging])
+        var recipe = ActionRecipe()
+        recipe.label = "Run Tests"
+        recipe.executable = "pnpm"
+        recipe.arguments = ["test"]
+        recipe.checkoutID = product.primaryCheckout?.id
+        recipe.environmentID = development.id
+        recipe.safety = .localWrite
+        recipe.isApproved = true
+        var suggested = ActionRecipe()
+        suggested.label = "Start Dev Server"
+        suggested.executable = "pnpm"
+        suggested.arguments = ["run", "dev"]
+        suggested.environmentID = development.id
+        suggested.safety = .localWrite
+        suggested.isSuggested = true
+        suggested.opensInTerminal = true
+        var migrate = ActionRecipe()
+        migrate.label = "Migrate database"
+        migrate.executable = "pnpm"
+        migrate.arguments = ["run", "migrate"]
+        migrate.environmentID = production.id
+        migrate.variableKeys = ["DATABASE_URL"]
+        migrate.safety = .productionCritical
+        migrate.isApproved = true
+        var profile = TerminalProfile()
+        profile.name = "tests"
+        profile.environmentID = development.id
+        profile.allowedExecutables = ["pnpm", "node"]
+        profile.variableAllowlist = ["DATABASE_URL", "LOG_LEVEL"]
+        model.portfolio.products[lumen].recipes = [recipe, suggested, migrate]
+        model.portfolio.products[lumen].profiles = [profile]
+    }
+
     static func runIfRequested(model: AppModel, openSettings: OpenSettingsAction) {
-        let env = ProcessInfo.processInfo.environment
+        let env = Runtime.environment
         guard let dir = env["APP_SNAPSHOT"], !dir.isEmpty else { return }
-        // Snapshots never run against the real database.
-        guard Store.isOverridden else {
-            print("SNAPSHOT refused: set APP_STORE to a file in /tmp")
+        guard StoreLocation.isOverridden() else {
+            print("SNAPSHOT refused: set FORGEDECK_HOME to a folder in /tmp")
             NSApp.terminate(nil)
             return
         }
+        seed(model)
         let only = env["APP_SNAPSHOT_PAGES"].map { Set($0.split(separator: ",").map(String.init)) }
         Task {
-            // A sleeping display gives screencapture nothing. Declaring user
-            // activity wakes it; the assertion keeps it on until the run quits.
             var activity: IOPMAssertionID = 0
             IOPMAssertionDeclareUserActivity("Snapshots" as CFString, kIOPMUserActiveLocal, &activity)
             var awake: IOPMAssertionID = 0
             IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
                                         IOPMAssertionLevel(kIOPMAssertionLevelOn), "Snapshots" as CFString, &awake)
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(1.2))
+            if let size = env["APP_SNAPSHOT_SIZE"]?.split(separator: "x").compactMap({ Double($0) }), size.count == 2,
+               let window = NSApp.windows.first(where: { $0.canBecomeMain }) {
+                window.setContentSize(NSSize(width: size[0], height: size[1]))
+                try? await Task.sleep(for: .seconds(0.5))
+            }
             for mode in ["light", "dark"] {
                 NSApp.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
-                for page in SidebarItem.allCases where only?.contains(page.rawValue) ?? true {
-                    model.sidebar = page
-                    try? await Task.sleep(for: .seconds(0.8))
-                    capture(to: "\(dir)/\(page.rawValue)-\(mode).png")
+                model.context = .staging
+                model.sheet = nil
+                model.paletteOpen = false
+                for shot in shots(model) where only?.contains(shot.name) ?? true {
+                    shot.prepare(model)
+                    try? await Task.sleep(for: .seconds(0.7))
+                    capture(to: "\(dir)/\(shot.name)-\(mode).png")
                 }
+                model.sheet = nil
+                model.paletteOpen = false
+                model.toast = nil
             }
             if only == nil || only?.contains("settings") == true {
                 let main = NSApp.windows.first { $0.canBecomeMain && !$0.isSheet }
@@ -45,40 +158,29 @@ enum Snapshot {
                 for mode in ["light", "dark"] {
                     NSApp.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
                     for tab in SettingsTab.allCases {
-                        model.settingsTab = tab
-                        try? await Task.sleep(for: .seconds(0.8))
-                        let settings = NSApp.windows.first { $0.isVisible && $0 !== main && !$0.isSheet }
+                        SettingsState.shared.tab = tab
+                        try? await Task.sleep(for: .seconds(0.7))
+                        let settings = NSApp.windows.first { $0.isVisible && $0 !== main && !$0.isSheet && $0.canBecomeKey && $0.className.contains("Window") && $0.frame.width < 800 }
                         capture(to: "\(dir)/settings-\(tab.rawValue)-\(mode).png", window: settings)
                     }
                 }
             }
             print("SNAPSHOT done \(dir)")
-            // An open sheet refuses terminate, and the run would wait forever.
-            for window in NSApp.windows { if let sheet = window.attachedSheet { window.endSheet(sheet) } }
             NSApp.terminate(nil)
         }
     }
 
-    /// Captures the real window with screencapture, so glass, sidebars, and
-    /// materials look exactly as on screen. That needs Screen Recording
-    /// permission for the app that started this one (your terminal, or Claude).
-    /// Without it, falls back to drawing the view hierarchy, which leaves
-    /// sidebars and glass blank.
     private static func capture(to path: String, window: NSWindow? = nil) {
-        // Another app can hide this one while snapshots run (computer use hides
-        // apps it does not control). Hidden windows cannot be captured.
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         guard let window = window ?? NSApp.windows.first(where: { $0.canBecomeMain && !$0.isSheet }) else {
             print("SNAPSHOT no window")
             return
         }
-        // Active, like a window someone is using: real accent colors and focus rings.
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         let size = window.contentView?.bounds.size ?? .zero
         GridProbes.shared.write(to: path.replacingOccurrences(of: ".png", with: "-layout.json"), window: size)
         try? FileManager.default.removeItem(atPath: path)
-        // The first capture of a run sometimes misses the window. Try three times.
         for _ in 1...3 {
             let shot = Process()
             shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
@@ -96,7 +198,7 @@ enum Snapshot {
         view.cacheDisplay(in: view.bounds, to: rep)
         if let data = rep.representation(using: .png, properties: [:]) {
             try? data.write(to: URL(fileURLWithPath: path))
-            print("SNAPSHOT \(path) (fallback: no Screen Recording permission, sidebars and glass are blank)")
+            print("SNAPSHOT \(path) (fallback: no Screen Recording permission, materials are blank)")
         }
     }
 }

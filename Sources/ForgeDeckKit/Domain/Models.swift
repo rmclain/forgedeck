@@ -497,7 +497,12 @@ public struct Portfolio: Codable, Sendable {
 
     public func product(slug: String) -> Product? {
         let wanted = slug.lowercased()
-        return products.first { $0.slug == wanted } ?? products.first { $0.id.uuidString.lowercased().hasPrefix(wanted) }
+        guard !wanted.isEmpty else { return nil }
+        if let exact = products.first(where: { $0.slug == wanted }) { return exact }
+        // An id prefix must be long enough to mean one product.
+        guard wanted.count >= 8 else { return nil }
+        let matches = products.filter { $0.id.uuidString.lowercased().hasPrefix(wanted) }
+        return matches.count == 1 ? matches[0] : nil
     }
 
     public func product(id: UUID?) -> Product? { products.first { $0.id == id } }

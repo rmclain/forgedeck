@@ -70,10 +70,10 @@ public enum AlertEngine {
                     }
                 }
                 if remote.problem == .unauthorized {
-                    open(.authFailure, subject: "github", product: product, title: "GitHub rejected the token",
+                    open(.authFailure, subject: subject, product: product, title: "GitHub rejected the token",
                          detail: "Reconnect GitHub in Connections.", at: remote.provenance.observedAt, cache: &cache)
                 } else if remote.problem == nil {
-                    resolve(.authFailure, subject: "github", product: product, title: "GitHub is connected again", at: now, cache: &cache)
+                    resolve(.authFailure, subject: subject, product: product, title: "GitHub is connected again", at: now, cache: &cache)
                 }
             }
             for environment in product.environments {

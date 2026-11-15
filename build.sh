@@ -6,6 +6,7 @@
 # Usage: ./build.sh            release build, install
 #        ./build.sh --debug    debug build, install
 #        ./build.sh --open     install, then quit the running copy and open the new one
+#        ./build.sh --link-cli also link ~/.local/bin/forgedeck to the app binary (the CLI)
 set -euo pipefail
 here=${0:A:h}
 name="ForgeDeck"
@@ -49,6 +50,12 @@ fi
 xattr -cr "$app"
 codesign --force --sign "$identity" "$app" 2>&1 | grep -v "replacing existing signature" || true
 echo "installed $app (signed: ${identity})"
+
+if [[ " $* " == *" --link-cli "* ]]; then
+  mkdir -p "$HOME/.local/bin"
+  ln -sfn "$app/Contents/MacOS/$name" "$HOME/.local/bin/forgedeck"
+  echo "linked ~/.local/bin/forgedeck"
+fi
 
 if [[ " $* " == *" --open "* ]]; then
   osascript -e "quit app \"$name\"" 2>/dev/null || true

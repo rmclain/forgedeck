@@ -216,14 +216,15 @@ public struct RepositoryURL: Hashable, Sendable {
             host = "github.com"
             path = trimmed
         }
-        if path.hasSuffix(".git") { path.removeLast(4) }
         while path.hasSuffix("/") { path.removeLast() }
+        if path.hasSuffix(".git") { path.removeLast(4) }
         let parts = path.split(separator: "/").map(String.init)
         guard parts.count >= 2, !host.isEmpty else { return nil }
         let valid = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
         let owner = parts[parts.count - 2], name = parts[parts.count - 1]
         guard owner.unicodeScalars.allSatisfy(valid.contains), name.unicodeScalars.allSatisfy(valid.contains),
-              host.unicodeScalars.allSatisfy(valid.contains) else { return nil }
+              host.unicodeScalars.allSatisfy(valid.contains),
+              !owner.hasPrefix("-"), !name.hasPrefix("-"), !host.hasPrefix("-") else { return nil }
         return RepositoryURL(host: host.lowercased(), owner: owner, name: name)
     }
 }

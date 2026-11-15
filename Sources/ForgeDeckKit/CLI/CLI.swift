@@ -69,7 +69,7 @@ public struct CLI: Sendable {
 
     /// True when the process arguments ask for the CLI instead of the window.
     public static func isInvocation(arguments: [String]) -> Bool {
-        let name = (arguments.first.map { ($0 as NSString).lastPathComponent } ?? "").lowercased()
+        let name = arguments.first.map { ($0 as NSString).lastPathComponent } ?? ""
         if name == Brand.cliName { return true }
         guard arguments.count > 1 else { return false }
         return commands.contains(arguments[1]) || ["--help", "-h", "--version"].contains(arguments[1])

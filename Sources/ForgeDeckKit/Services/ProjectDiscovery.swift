@@ -14,6 +14,19 @@ public struct DiscoveredProject: Sendable, Hashable, Identifiable {
     public var repository: RepositoryURL?
     public var metadata: DetectedMetadata
     public var description: String?
+
+    public init(path: String, name: String, isGitRepository: Bool, isWorktree: Bool, mainWorktreePath: String?, remoteURL: String?,
+                repository: RepositoryURL?, metadata: DetectedMetadata, description: String?) {
+        self.path = path
+        self.name = name
+        self.isGitRepository = isGitRepository
+        self.isWorktree = isWorktree
+        self.mainWorktreePath = mainWorktreePath
+        self.remoteURL = remoteURL
+        self.repository = repository
+        self.metadata = metadata
+        self.description = description
+    }
 }
 
 public struct DiscoveryLimits: Sendable {
@@ -293,6 +306,12 @@ public struct ImportProposal: Sendable, Identifiable, Hashable {
     public var project: DiscoveredProject
     public var action: Action
     public var isSelected = true
+
+    public init(project: DiscoveredProject, action: Action, isSelected: Bool = true) {
+        self.project = project
+        self.action = action
+        self.isSelected = isSelected
+    }
 }
 
 public enum ImportPlanner {

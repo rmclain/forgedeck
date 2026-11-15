@@ -95,9 +95,10 @@ public struct SystemProcessRunner: ProcessRunning {
                     timer.cancel()
                     out.fileHandleForReading.readabilityHandler = nil
                     err.fileHandleForReading.readabilityHandler = nil
-                    // Whatever is still buffered in the pipes.
-                    box.append((try? out.fileHandleForReading.readToEnd()) ?? Data(), stream: .out)
-                    box.append((try? err.fileHandleForReading.readToEnd()) ?? Data(), stream: .err)
+                    // Whatever is still buffered in the pipes. Read without blocking: a background
+                    // process the child started (an agent, a daemon) can hold the pipe open forever.
+                    box.append(Self.drain(out.fileHandleForReading), stream: .out)
+                    box.append(Self.drain(err.fileHandleForReading), stream: .err)
                     continuation.resume(returning: box.result(exitCode: finished.terminationStatus))
                 }
                 do {
@@ -118,6 +119,23 @@ public struct SystemProcessRunner: ProcessRunning {
         } onCancel: {
             if process.isRunning { process.terminate() }
         }
+    }
+}
+
+extension SystemProcessRunner {
+    /// Reads what is already in a pipe and returns without waiting for it to close.
+    static func drain(_ handle: FileHandle) -> Data {
+        let fd = handle.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return Data() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let count = read(fd, &buffer, buffer.count)
+            guard count > 0 else { break }
+            data.append(buffer, count: count)
+        }
+        return data
     }
 }
 

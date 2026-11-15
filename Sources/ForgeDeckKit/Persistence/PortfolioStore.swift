@@ -186,7 +186,10 @@ public struct PortfolioStore: Sendable {
 
     public func loadPortfolio() throws -> Portfolio {
         guard let data = FileManager.default.contents(atPath: location.portfolioURL.path) else { return Portfolio() }
-        let migrated = try PortfolioMigrator.migrate(data)
+        let migrated: Data
+        do { migrated = try PortfolioMigrator.migrate(data) } catch let error as StoreError { throw error } catch {
+            throw StoreError.corrupt(error.localizedDescription)
+        }
         do {
             return IntegrityChecker.repair(try JSONCoding.decoder().decode(Portfolio.self, from: migrated))
         } catch {
@@ -242,7 +245,11 @@ public enum PortfolioExporter {
     public static func export(_ portfolio: Portfolio, includeDemo: Bool = false) throws -> Data {
         var out = PortfolioExport()
         var copy = portfolio
-        if !includeDemo { copy.products.removeAll(where: \.isDemo) }
+        if !includeDemo {
+            copy.products.removeAll(where: \.isDemo)
+            let kept = Set(copy.products.map(\.id))
+            copy.variables.removeAll { $0.scope.productID.map { !kept.contains($0) } ?? false }
+        }
         for p in copy.products.indices {
             for c in copy.products[p].checkouts.indices { copy.products[p].checkouts[c].bookmark = nil }
         }

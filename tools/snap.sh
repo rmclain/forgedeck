@@ -1,14 +1,15 @@
 #!/bin/zsh
-# Snapshots of every page in light and dark, with seed data, on a fresh test store.
-# Usage: tools/snap.sh            all pages
-#        APP_SNAPSHOT_PAGES=all,settings tools/snap.sh
+# Snapshots of every page, tab, sheet, and Settings tab in light and dark, on a fresh
+# temporary data folder filled with the demo fixtures.
+# Usage: tools/snap.sh                                   all pages, demo data
+#        APP_SNAPSHOT_PAGES=overview,settings tools/snap.sh
+#        APP_SEED=empty tools/snap.sh                    the first-run state
+#        APP_SNAPSHOT_SIZE=1050x700 tools/snap.sh        another window size
+#        SHOTS=/tmp/other tools/snap.sh                  another output folder
 set -u
 app=~/Applications/ForgeDeck.app/Contents/MacOS/ForgeDeck
-store=/tmp/ForgeDeck-test.store
-shots=/tmp/ForgeDeck-shots
-# A crashed run leaves saved window state, and the next launch would wait on a "reopen windows?" alert.
+home=/tmp/ForgeDeck-snap-home
+shots=${SHOTS:-/tmp/ForgeDeck-shots}
 rm -rf ~/Library/Saved\ Application\ State/com.forgedeck.app.savedState
-# Seed data only fills an empty store, so start from nothing.
-rm -f $store $store-shm $store-wal
-rm -rf $shots
-APP_STORE=$store APP_SEED=1 APP_SNAPSHOT=$shots $app
+rm -rf $home $shots
+FORGEDECK_HOME=$home APP_SEED=${APP_SEED:-demo} APP_SNAPSHOT=$shots $app

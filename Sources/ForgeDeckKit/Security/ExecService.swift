@@ -116,10 +116,12 @@ public struct ExecService: Sendable {
         }
         guard let program = request.command.first, !program.isEmpty else { throw deny(.executableNotAllowed("", allowed: profile.allowedExecutables), product: product) }
         let programName = (program as NSString).lastPathComponent
-        guard profile.allowedExecutables.contains(programName) else {
+        // A bare name only: a path would let a look-alike binary anywhere pass the allowlist.
+        guard !program.contains("/"), profile.allowedExecutables.contains(program) else {
             throw deny(.executableNotAllowed(programName, allowed: profile.allowedExecutables), product: product)
         }
-        guard let executable = ExecutableLocator.find(program, environment: baseEnvironment) else {
+        // Found in fixed folders, never through the caller's PATH, which the caller controls.
+        guard let executable = ExecutableLocator.find(program, environment: [:]) else {
             throw deny(.executableNotFound(programName), product: product)
         }
 
