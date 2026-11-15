@@ -116,7 +116,14 @@ enum Snapshot {
         profile.environmentID = development.id
         profile.allowedExecutables = ["pnpm", "node"]
         profile.variableAllowlist = ["DATABASE_URL", "LOG_LEVEL"]
-        model.portfolio.products[lumen].recipes = [recipe, suggested, migrate]
+        var mobile = ActionRecipe()
+        mobile.label = "Build and Run on iPhone 17 Pro Simulator"
+        mobile.setSteps([["npm", "run", "build:app"], ["npx", "cap", "run", "ios", "--target", "2F36B191-186F-4F24-8FE5-D91A35997D87", "--no-sync"]])
+        mobile.environmentID = development.id
+        mobile.safety = .localWrite
+        mobile.isSuggested = true
+        mobile.opensInTerminal = true
+        model.portfolio.products[lumen].recipes = [recipe, suggested, mobile, migrate]
         model.portfolio.products[lumen].profiles = [profile]
     }
 

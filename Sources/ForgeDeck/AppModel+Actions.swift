@@ -128,6 +128,20 @@ extension AppModel {
 
     var contextLocation: ContextLocation { ContextLocation(store: store.location) }
 
+    /// Adds Capacitor or Xcode recipes for the product's checkouts, naming a simulator and an emulator on this Mac.
+    func suggestMobileRecipes(_ product: Product) {
+        Task {
+            let devices = await MobileDevices.detect()
+            MobileDevices.cached = devices
+            var added = 0
+            update(product.id) { product in
+                for checkout in product.checkouts { added += MobileRecipes.add(to: &product, checkout: checkout, devices: devices) }
+            }
+            show(added == 0 ? "No new mobile recipes: \(product.name) has them, or has no Capacitor or Xcode project."
+                            : "Added \(added) suggested recipe\(added == 1 ? "" : "s"). Review and approve them before they run.")
+        }
+    }
+
     func link(_ related: Product, to product: Product) {
         guard related.id != product.id, !product.contextLinks.contains(where: { $0.productID == related.id }) else { return }
         update(product.id) { $0.contextLinks.append(ContextLink(productID: related.id)) }
@@ -489,7 +503,7 @@ extension AppModel {
                 title: "Run \"\(recipe.label)\"",
                 message: "\(recipe.safety.title) action for \(product.name)\(environment.map { " in \($0.name)" } ?? "").",
                 checks: [.init(label: "Target", meta: target, ok: true),
-                         .init(label: "Command", meta: ([(recipe.executable as NSString).lastPathComponent] + recipe.arguments).joined(separator: " "), ok: true),
+                         .init(label: recipe.steps.count > 1 ? "Steps" : "Command", meta: recipe.steps.map { $0.joined(separator: " ") }.joined(separator: " → "), ok: true),
                          .init(label: "Variables", meta: recipe.variableKeys.isEmpty ? "none" : recipe.variableKeys.joined(separator: ", "), ok: recipe.variableKeys.isEmpty)],
                 footnote: "This is written to the audit log.",
                 isProduction: production,
@@ -521,9 +535,15 @@ extension AppModel {
             let base = URL(fileURLWithPath: checkout.path, isDirectory: true)
             let directory = recipe.workingSubdirectory.isEmpty ? base : base.appending(path: recipe.workingSubdirectory, directoryHint: .isDirectory)
             if recipe.opensInTerminal {
-                guard let program = ExecutableLocator.find(recipe.executable) else { return show("\(recipe.executable) is not installed.", isError: true) }
+                var resolved: [[String]] = []
+                for step in recipe.steps {
+                    guard let name = step.first, let program = ExecutableLocator.find(name) else {
+                        return show("\(step.first ?? "A program") is not installed.", isError: true)
+                    }
+                    resolved.append([program.path] + step.dropFirst())
+                }
                 Task {
-                    let outcome = await launcher.run(command: [program.path] + recipe.arguments, in: directory.path, terminalBundleID: terminalForCommands)
+                    let outcome = await launcher.run(commands: resolved, in: directory.path, terminalBundleID: terminalForCommands)
                     if outcome.didOpen {
                         session("terminal", product: product, checkout: checkout, command: recipe.label)
                         record("recipe.run", product: product, environment: product.environment(id: recipe.environmentID)?.name, detail: "recipe=\(recipe.label) mode=terminal")
@@ -540,6 +560,9 @@ extension AppModel {
                     return
                 }
                 var environment = ProcessInfo.processInfo.environment
+                // An app opened from Finder has a short PATH. Tools like npm need node next to them.
+                environment["PATH"] = ([program.deletingLastPathComponent().path] + ExecutableLocator.searchPaths
+                                       + ["\(NSHomeDirectory())/.local/bin", environment["PATH"] ?? ""]).joined(separator: ":")
                 var secrets: [String] = []
                 if !recipe.variableKeys.isEmpty, let target = product.environment(id: recipe.environmentID) ?? product.environment(tier: .development) {
                     let context = ResolutionContext(product: product, environment: target, allowlist: Set(recipe.variableKeys))
@@ -566,15 +589,31 @@ extension AppModel {
                         }
                     }
                 }
-                do {
-                    let result = try await SystemProcessRunner().run(ProcessRequest(executable: program, arguments: recipe.arguments, workingDirectory: directory,
-                                                                                    environment: environment, timeout: recipe.timeoutSeconds, maxOutputBytes: 400_000))
-                    let text = Redactor(knownValues: secrets).redact(result.stdout + (result.stderr.isEmpty ? "" : "\n" + result.stderr))
-                    finishLog(logID, output: text + (result.timedOut ? "\nStopped: the action ran longer than its time limit." : "") + (result.truncated ? "\nOutput was cut at 400 KB." : ""),
-                              exit: result.exitCode, recipe: recipe, product: product)
-                } catch {
-                    finishLog(logID, output: String(describing: error), exit: 126, recipe: recipe, product: product)
+                // Each step runs in turn; the first failure stops the recipe.
+                var transcript = ""
+                var code: Int32 = 0
+                for (index, step) in recipe.steps.enumerated() {
+                    if Task.isCancelled { break }
+                    let executable = index == 0 ? program : ExecutableLocator.find(step.first ?? "")
+                    guard let executable else {
+                        transcript += "\(step.first ?? "A program") is not installed.\n"
+                        code = 127
+                        break
+                    }
+                    if recipe.steps.count > 1 { transcript += "▸ \(step.joined(separator: " "))\n" }
+                    do {
+                        let result = try await SystemProcessRunner().run(ProcessRequest(executable: executable, arguments: Array(step.dropFirst()), workingDirectory: directory,
+                                                                                        environment: environment, timeout: recipe.timeoutSeconds, maxOutputBytes: 400_000))
+                        transcript += Redactor(knownValues: secrets).redact(result.stdout + (result.stderr.isEmpty ? "" : "\n" + result.stderr))
+                        transcript += (result.timedOut ? "\nStopped: the step ran longer than its time limit." : "") + (result.truncated ? "\nOutput was cut at 400 KB." : "") + "\n"
+                        code = result.timedOut ? 124 : result.exitCode
+                    } catch {
+                        transcript += String(describing: error) + "\n"
+                        code = 126
+                    }
+                    if code != 0 { break }
                 }
+                finishLog(logID, output: transcript, exit: code, recipe: recipe, product: product)
             }
             sheet = .runLog(logID)
         }

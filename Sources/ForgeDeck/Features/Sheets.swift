@@ -651,8 +651,9 @@ struct RecipeSheet: View {
                 SegmentedPill(options: [(.local, "Run on this Mac"), (.ssh, "Read-only SSH probe"), (.openURL, "Open a link")], selection: $recipe.executor, stretch: true)
                 switch recipe.executor {
                 case .local:
-                    LabeledField(label: "Command", hint: "Program and arguments, separated by spaces. Quote an argument that has spaces. No pipes, redirects, or && : this is not a shell.") {
-                        KitField(placeholder: "npm test", text: $commandLine, monospaced: true)
+                    LabeledField(label: "Commands", hint: "One command per line, run in order; the first failure stops the rest. Quote an argument that has spaces. No pipes, redirects, or && : this is not a shell.") {
+                        TextEditor(text: $commandLine).font(KitType.mono.font).scrollContentBackground(.hidden).padding(Space.xs)
+                            .frame(height: 76).background(Ink.field, in: RoundedRectangle(cornerRadius: Metric.controlRadius))
                     }
                     HStack(alignment: .top, spacing: Space.md) {
                         LabeledField(label: "Checkout") {
@@ -711,7 +712,7 @@ struct RecipeSheet: View {
         .onAppear {
             if let existing = product?.recipes.first(where: { $0.id == recipeID }) {
                 recipe = existing
-                commandLine = ShellQuote.join([existing.executable] + existing.arguments)
+                commandLine = existing.steps.map(ShellQuote.join).joined(separator: "\n")
                 variables = existing.variableKeys.joined(separator: ", ")
             } else {
                 recipe.checkoutID = product?.primaryCheckout?.id
@@ -723,13 +724,17 @@ struct RecipeSheet: View {
     private func saveRecipe() {
         switch recipe.executor {
         case .local:
-            guard let words = CommandWords.split(commandLine), let program = words.first else { error = "Enter a program. Check the quotes."; return }
-            if words.contains(where: { ["|", "&&", "||", ";", ">", "<", ">>"].contains($0) }) {
-                error = "Pipes, redirects, and && are shell features. Put them in a script and run the script."
-                return
+            var steps: [[String]] = []
+            for line in commandLine.split(separator: "\n").map(String.init) where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                guard let words = CommandWords.split(line), !words.isEmpty else { error = "Check the quotes in: \(line)"; return }
+                if words.contains(where: { ["|", "&&", "||", ";", ">", "<", ">>"].contains($0) }) {
+                    error = "Pipes, redirects, and && are shell features. Put each command on its own line, or put them in a script."
+                    return
+                }
+                steps.append(words)
             }
-            recipe.executable = program
-            recipe.arguments = Array(words.dropFirst())
+            guard !steps.isEmpty else { error = "Enter a program."; return }
+            recipe.setSteps(steps)
             recipe.variableKeys = variables.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             if let bad = recipe.variableKeys.first(where: { !VariableResolver.isValidKey($0) }) { error = "\(bad) is not a variable name."; return }
         case .ssh:

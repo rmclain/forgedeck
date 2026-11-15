@@ -229,7 +229,21 @@ public struct ActionRecipe: Codable, Identifiable, Hashable, Sendable {
     public var isApproved = false
     public var isSuggested = false
     public var opensInTerminal = false
+    /// More commands after the first, run in order. The recipe stops at the first that fails.
+    /// Optional so files written before steps existed still load.
+    public var extraSteps: [[String]]?
     public init() {}
+
+    /// Every command the recipe runs, first to last.
+    public var steps: [[String]] { [[executable] + arguments] + (extraSteps ?? []) }
+
+    public mutating func setSteps(_ steps: [[String]]) {
+        guard let first = steps.first, let program = first.first else { return }
+        executable = program
+        arguments = Array(first.dropFirst())
+        let rest = Array(steps.dropFirst()).filter { !$0.isEmpty }
+        extraSteps = rest.isEmpty ? nil : rest
+    }
 }
 
 public struct TerminalProfile: Codable, Identifiable, Hashable, Sendable {

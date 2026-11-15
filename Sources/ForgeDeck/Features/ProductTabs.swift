@@ -387,6 +387,11 @@ struct RecipeList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             CardHeader(title: "Action recipes", subtitle: "Only approved recipes run") {
+                if product.checkouts.contains(where: { MobileRecipes.inspect($0.path) != nil }) {
+                    Button("Suggest Mobile Recipes") { model.suggestMobileRecipes(product) }
+                        .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo)
+                        .help("Reads the Capacitor or Xcode project and the simulators on this Mac, and adds recipes for you to review")
+                }
                 Button("Add Recipe") { model.sheet = .recipe(productID: product.id, recipeID: nil) }.buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo)
             }
             .padding(Space.lg)
@@ -397,7 +402,7 @@ struct RecipeList: View {
             ForEach(product.recipes) { recipe in
                 let environment = product.environment(id: recipe.environmentID)
                 let command = recipe.executor == .openURL ? (recipe.url ?? "") : recipe.executor == .ssh ? "ssh \(recipe.sshAlias ?? "?"): \(SSHProbeCommand.find(recipe.executable)?.title ?? recipe.executable)"
-                    : ShellQuote.join([recipe.executable] + recipe.arguments)
+                    : recipe.steps.map(ShellQuote.join).joined(separator: " → ")
                 ActionRow(icon: recipe.executor == .openURL ? .external : recipe.executor == .ssh ? .infra : .play,
                           tone: recipe.safety == .productionCritical ? .prod : recipe.safety == .remoteWrite ? .warn : .muted,
                           title: recipe.label, subtitle: "\(command)\(environment.map { " · \($0.name)" } ?? "")\(recipe.variableKeys.isEmpty ? "" : " · receives \(recipe.variableKeys.joined(separator: ", "))")") {

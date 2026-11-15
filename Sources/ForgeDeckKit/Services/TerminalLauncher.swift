@@ -125,19 +125,33 @@ public struct TerminalLauncher: Sendable {
 
     /// The text of a launch script. Every dynamic word is single-quoted.
     public static func script(directory: String, command: [String]) -> String {
-        """
-        #!/bin/zsh
-        # Written by \(Brand.name). Holds no secrets. Safe to delete.
-        cd -- \(ShellQuote.quote(directory)) || exit 1
-        exec \(ShellQuote.join(command))
+        script(directory: directory, commands: [command])
+    }
 
-        """
+    /// Several commands in order. Each word is quoted; the script stops at the first failure.
+    public static func script(directory: String, commands: [[String]]) -> String {
+        var lines = ["#!/bin/zsh", "# Written by \(Brand.name). Holds no secrets. Safe to delete.", "cd -- \(ShellQuote.quote(directory)) || exit 1"]
+        let steps = commands.filter { !$0.isEmpty }
+        for (index, step) in steps.enumerated() {
+            if index == steps.count - 1 {
+                lines.append("exec \(ShellQuote.join(step))")
+            } else {
+                lines.append("print -r -- \(ShellQuote.quote("▸ " + step.joined(separator: " ")))")
+                lines.append("\(ShellQuote.join(step)) || exit $?")
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
     }
 
     /// Runs a command in a terminal window, in a folder.
     public func run(command: [String], in directory: String, terminalBundleID: String) async -> LaunchOutcome {
-        let fallback = Self.copyCommand(directory: directory, command: command)
-        guard !command.isEmpty else { return .failed(reason: "The command is empty.", copyCommand: nil) }
+        await run(commands: [command], in: directory, terminalBundleID: terminalBundleID)
+    }
+
+    public func run(commands: [[String]], in directory: String, terminalBundleID: String) async -> LaunchOutcome {
+        let steps = commands.filter { !$0.isEmpty }
+        let fallback = "cd -- " + ShellQuote.quote(directory) + steps.map { " && " + ShellQuote.join($0) }.joined()
+        guard !steps.isEmpty else { return .failed(reason: "The command is empty.", copyCommand: nil) }
         let descriptor = KnownApps.descriptor(bundleID: terminalBundleID)
         let name = descriptor?.name ?? terminalBundleID
         guard let app = opener.applicationURL(bundleID: terminalBundleID) else {
@@ -151,7 +165,7 @@ public struct TerminalLauncher: Sendable {
                                                     attributes: [.posixPermissions: 0o700])
             sweep()
             let file = launchDirectory.appending(path: "run-\(UUID().uuidString.prefix(8)).command")
-            try Self.script(directory: directory, command: command).write(to: file, atomically: true, encoding: .utf8)
+            try Self.script(directory: directory, commands: steps).write(to: file, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
             try await opener.open([file], withApplicationAt: app)
             return .opened(app: name)
