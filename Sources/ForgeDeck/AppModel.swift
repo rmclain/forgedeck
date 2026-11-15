@@ -114,6 +114,7 @@ enum SheetKind: Identifiable {
     case connectGitHub
     case doctor(DoctorTarget)
     case runLog(UUID)
+    case ciFailure(productID: UUID, runID: Int?)
 
     var id: String {
         switch self {
@@ -129,6 +130,7 @@ enum SheetKind: Identifiable {
         case .connectGitHub: "github"
         case .doctor(let target): "doctor-\(target.id)"
         case .runLog(let id): "log-\(id)"
+        case .ciFailure(let p, let r): "ci-\(p)-\(r.map(String.init) ?? "latest")"
         }
     }
 }

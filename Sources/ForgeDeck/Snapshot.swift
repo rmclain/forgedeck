@@ -10,6 +10,7 @@ import SwiftUI
 enum Snapshot {
     struct Shot {
         var name: String
+        var wait: Double = 0.7
         var prepare: @MainActor (AppModel) -> Void
     }
 
@@ -48,6 +49,13 @@ enum Snapshot {
                                                    footnote: "This is written to the audit log.", isProduction: true, confirmLabel: "Hold to Run") {})
             },
             Shot(name: "toast") { $0.sheet = nil; $0.show("Opened lumen in Terminal") },
+            // Needs a real GitHub product in the data folder; skipped with demo data.
+            Shot(name: "sheet-ci", wait: 12) { model in
+                model.toast = nil
+                if let product = model.products.first(where: { !$0.isDemo && model.ciRepository($0) != nil }) {
+                    model.sheet = .ciFailure(productID: product.id, runID: nil)
+                }
+            },
             Shot(name: "terminal-dock") { model in
                 model.toast = nil
                 model.route = .overview
@@ -174,7 +182,7 @@ enum Snapshot {
                 model.paletteOpen = false
                 for shot in shots(model) where only?.contains(shot.name) ?? true {
                     shot.prepare(model)
-                    try? await Task.sleep(for: .seconds(0.7))
+                    try? await Task.sleep(for: .seconds(shot.wait))
                     capture(to: "\(dir)/\(shot.name)-\(mode).png")
                 }
                 model.sheet = nil

@@ -455,7 +455,10 @@ struct GitPage: View {
                             }
                             .frame(width: 168, alignment: .leading)
                             Group {
-                                if let run { StatusPill(run.failed ? "Failing" : run.succeeded ? "Passing" : run.status, tone: run.failed ? .err : run.succeeded ? .ok : .muted) }
+                                if let run, run.failed, !product.isDemo {
+                                    Button { model.sheet = .ciFailure(productID: product.id, runID: run.id) } label: { StatusPill("Failing · Logs", tone: .err) }
+                                        .buttonStyle(.plain).help("Show the failing log and a fix prompt")
+                                } else if let run { StatusPill(run.failed ? "Failing" : run.succeeded ? "Passing" : run.status, tone: run.failed ? .err : run.succeeded ? .ok : .muted) }
                                 else { Text("—").kitType(.label, Ink.text3) }
                             }
                             .frame(width: 96, alignment: .leading)

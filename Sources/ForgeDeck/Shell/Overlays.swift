@@ -40,6 +40,12 @@ extension AppModel {
             for link in product.links where !product.isDemo {
                 commands.append(PaletteCommand(id: "link-\(link.id)", label: "Open \(link.label) · \(product.name)", group: "Links", icon: .external) { self.openLink(link.url) })
             }
+            if !product.isDemo, product.repositories.contains(where: { $0.provider == "github" }) {
+                commands.append(PaletteCommand(id: "ci-\(product.id)", label: "Show Last CI Failure · \(product.name)", group: "CI", icon: .error) {
+                    self.paletteOpen = false
+                    self.sheet = .ciFailure(productID: product.id, runID: nil)
+                })
+            }
             commands.append(PaletteCommand(id: "refresh-\(product.id)", label: "Refresh \(product.name)", group: "Product", icon: .sync, kbd: "⌘R") { Task { await self.refresh(product) } })
         }
         for product in activeProducts where product.id != current?.id {
@@ -240,6 +246,7 @@ struct SheetHost: View {
                     case .connectGitHub: GitHubSheet()
                     case .doctor(let target): DoctorSheet(target: target)
                     case .runLog(let id): RunLogSheet(logID: id)
+                    case .ciFailure(let productID, let runID): CIFailureSheet(productID: productID, runID: runID)
                     }
                 }
                 .id(sheet.id)

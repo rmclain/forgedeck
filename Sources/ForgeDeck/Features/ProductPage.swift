@@ -722,7 +722,13 @@ struct DevelopmentTab: View {
     private var runs: some View {
         let runs = product.repositories.flatMap { model.cache.remotes[$0.id]?.runs ?? [] }.sorted { $0.createdAt > $1.createdAt }
         return VStack(alignment: .leading, spacing: Space.sm) {
-            CardHeader(title: "CI runs", subtitle: "A passing run is a build, not a deployment")
+            CardHeader(title: "CI runs", subtitle: "A passing run is a build, not a deployment") {
+                if product.repositories.contains(where: { $0.provider == "github" }) {
+                    Button("Last Failure Logs") { model.sheet = .ciFailure(productID: product.id, runID: nil) }
+                        .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo)
+                        .help("The newest failed deploy or release run, else the newest failed run, with its failing log and a fix prompt")
+                }
+            }
             if runs.isEmpty {
                 Text(product.hasRemote ? "No workflow runs were returned." : "Link a GitHub repository to see CI.").kitType(.label, Ink.text2)
             }
@@ -730,6 +736,9 @@ struct DevelopmentTab: View {
                 ActionRow(icon: run.failed ? .error : run.succeeded ? .check : .clock, tone: run.failed ? .err : run.succeeded ? .ok : .muted,
                           title: run.name.isEmpty ? "Workflow" : run.name,
                           subtitle: "\(run.branch) · \(shortSHA(run.headSHA)) · \(run.conclusion.isEmpty ? run.status : run.conclusion) · \(RelativeTime.short(run.createdAt, now: model.now))") {
+                    if run.failed, !product.isDemo {
+                        Button("Logs") { model.sheet = .ciFailure(productID: product.id, runID: run.id) }.buttonStyle(.kit(.secondary, compact: true))
+                    }
                     if !run.url.isEmpty, !product.isDemo { IconButton(.external, label: "Open run") { model.openLink(run.url) } }
                 }
             }

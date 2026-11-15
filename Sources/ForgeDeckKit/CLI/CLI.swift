@@ -46,7 +46,7 @@ public enum CLIExit {
 
 public struct CLI: Sendable {
     public static let version = "0.1"
-    public static let commands = ["list", "status", "open", "doctor", "env", "actions", "exec", "context", "pack", "agent", "links", "link", "help", "version"]
+    public static let commands = ["list", "status", "open", "doctor", "env", "actions", "exec", "context", "pack", "agent", "links", "link", "ci", "help", "version"]
 
     public var store: PortfolioStore
     public var io: CLIOutput
@@ -89,6 +89,7 @@ public struct CLI: Sendable {
       \(Brand.cliName) context <product> [--write]
       \(Brand.cliName) pack <product> [--related] [--checkout <name>]
       \(Brand.cliName) agent <product> [--agent claude|codex|opencode] [--print]
+      \(Brand.cliName) ci <product> [--run <id>] [--brief | --fix [--agent <name>] [--print]]
       \(Brand.cliName) links <product> [--json]
       \(Brand.cliName) link <product> --site <local site> [--checkout <name>] [--remove]
       \(Brand.cliName) help | version
@@ -180,7 +181,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -199,6 +200,7 @@ public struct CLI: Sendable {
         case "pack": return await pack(args)
         case "agent": return await agent(args)
         case "links": return links(args)
+        case "ci": return await ci(args)
         case "link": return link(args)
         default:
             io.err("error: unknown command \"\(command)\". Run `\(Brand.cliName) help`.")
@@ -530,6 +532,63 @@ public struct CLI: Sendable {
     // MARK: context
 
     private var contextLocation: ContextLocation { ContextLocation(store: store.location) }
+
+    /// The newest failed deploy run (else the newest failed run): its failing log, or the fix brief with --brief.
+    private func ci(_ args: Arguments) async -> Int32 {
+        guard let portfolio = loadPortfolio(), let product = product(args.positional.first, in: portfolio) else { return CLIExit.failure }
+        guard let repo = product.repositories.first(where: { $0.provider == "github" && !$0.owner.isEmpty }) else {
+            io.err("error: \(CIError.noRepository)")
+            return CLIExit.failure
+        }
+        do {
+            let source = GHActionsSource()
+            let runs = try await source.runs(repository: repo.fullName)
+            let wanted = args.flags["run"].flatMap(Int.init)
+            guard let run = wanted.flatMap({ id in runs.first { $0.id == id } }) ?? CILogDigest.pick(runs) else { throw CIError.noFailedRun }
+            let report = try await source.report(repository: repo.fullName, run: run)
+            let checkout = product.checkouts.first { $0.repositoryID == repo.id } ?? product.primaryCheckout
+            if args.switches.contains("fix") {
+                guard let checkout, !product.isDemo else {
+                    io.err("error: \(product.name) has no local checkout to fix it in.")
+                    return CLIExit.failure
+                }
+                let name = args.flags["agent"] ?? portfolio.settings.aiAgentProgram
+                guard AgentPrograms.known.contains(name), let program = ExecutableLocator.find(name, environment: [:]) else {
+                    io.err("error: \(name) is not installed.")
+                    return CLIExit.failure
+                }
+                let cache = store.loadCache()
+                let brief = try CIFixPrompt.write(report, product: product, checkout: checkout, git: cache.git[checkout.id], location: contextLocation)
+                let bundle = try AgentContextBundle.write(for: product, checkout: checkout, portfolio: portfolio, cache: cache, location: contextLocation)
+                let command = CIFixPrompt.command(program: program, bundle: bundle, brief: brief, run: run)
+                if args.switches.contains("print") {
+                    io.out(TerminalLauncher.copyCommand(directory: checkout.path, command: command))
+                    return CLIExit.ok
+                }
+                exec.audit.record(AuditEvent(actor: "cli", action: "ci.fix", product: product.slug, detail: "run=\(run.id) agent=\(name)"))
+                guard FileManager.default.changeCurrentDirectoryPath(checkout.path) else {
+                    io.err("error: cannot enter \(checkout.path)")
+                    return CLIExit.failure
+                }
+                let argv = command.map { strdup($0) } + [nil]
+                execv(program.path, argv)
+                io.err("error: could not start \(name)")
+                return CLIExit.failure
+            }
+            if args.switches.contains("brief") {
+                io.out(CIFixPrompt.brief(report, product: product, checkout: checkout, git: checkout.flatMap { store.loadCache().git[$0.id] }))
+            } else {
+                io.out("\(run.workflow) · \(run.conclusion) · \(run.branch) \(shortSHA(run.sha)) · \(run.url)")
+                for job in report.failedJobs { io.out("failed: \(job.name)\(job.failedSteps.isEmpty ? "" : " › \(job.failedSteps.joined(separator: ", "))")") }
+                io.out("")
+                io.out(report.excerpt)
+            }
+            return CLIExit.ok
+        } catch {
+            io.err("error: \(error)")
+            return CLIExit.failure
+        }
+    }
 
     public struct LinkRow: Codable, Sendable {
         public var site: String
