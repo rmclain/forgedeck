@@ -268,7 +268,7 @@ struct ProjectIcon: View {
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
             .fill(LinearGradient(colors: Ink.iconGradient(hue: hue), startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.25, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
+            .overlay(RoundedRectangle(cornerRadius: size * 0.25, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.5)) // grid: ok drawing size from the design, not layout spacing
             .overlay {
                 Text(size < 20 ? String(monogram.prefix(1)).uppercased() : monogram)
                     .font(.system(size: size * 0.36, weight: size < 20 ? .bold : .semibold))
@@ -586,9 +586,9 @@ struct Sparkline: View {
                     context.fill(area, with: .color(color.opacity(0.12)))
                 }
                 if run.count == 1, let only = run.first {
-                    context.fill(Path(ellipseIn: CGRect(x: only.x - 1.5, y: only.y - 1.5, width: 3, height: 3)), with: .color(color))
+                    context.fill(Path(ellipseIn: CGRect(x: only.x - 1.5, y: only.y - 1.5, width: 3, height: 3)), with: .color(color)) // grid: ok drawing size from the design, not layout spacing
                 } else {
-                    context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+                    context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round)) // grid: ok drawing size from the design, not layout spacing
                 }
             }
         }
@@ -673,12 +673,13 @@ struct MetricTile: View {
                                 .padding(.horizontal, 6).padding(.vertical, 1) // grid: ok delta inset from the design
                                 .background(Ink.tone(deltaTone).soft(), in: RoundedRectangle(cornerRadius: Metric.chipRadius))
                         }
-                        if isDemo { DemoBadge() }
                     }
                     Text(value).kitType(.metric).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                     HStack(spacing: Space.xs) {
                         Dot(color: Ink.tone(tone))
                         Text(sub).kitType(.meta, Ink.text3).lineLimit(1)
+                        Spacer(minLength: 0)
+                        if isDemo { DemoBadge() }
                     }
                     Sparkline(values: spark, color: Ink.tone(tone)).frame(height: 28).padding(.top, Space.xs)
                 }

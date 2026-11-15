@@ -82,7 +82,7 @@ public struct CLI: Sendable {
       \(Brand.cliName) list [--json]
       \(Brand.cliName) status <product> [--json]
       \(Brand.cliName) open <product> [--checkout <name>] [--terminal <name>] [--editor]
-      \(Brand.cliName) doctor [--product <product>] [--json]
+      \(Brand.cliName) doctor [--product <product>] [--ssh <host-alias>] [--json]
       \(Brand.cliName) env list <product> --environment <name> [--profile <name>] [--json]
       \(Brand.cliName) actions list <product> [--json]
       \(Brand.cliName) exec --product <product> --environment <name> --profile <name> -- <program> [args...]
@@ -168,7 +168,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -288,7 +288,7 @@ public struct CLI: Sendable {
         for stage in report.stages {
             let what = stage.version ?? shortSHA(stage.commit)
             let when = stage.observedAt.map { ", seen \(RelativeTime.short($0))" } ?? ""
-            io.out("  \(stage.stage.uppercased().padding(toLength: 10, withPad: " ", startingAt: 0)) \(what.padding(toLength: 14, withPad: " ", startingAt: 0)) \(stage.evidence) (\(stage.source)\(when))\(stage.problem.map { " — \($0)" } ?? "")")
+            io.out("  \(stage.stage.uppercased().padding(toLength: 10, withPad: " ", startingAt: 0)) \(what.padding(toLength: 14, withPad: " ", startingAt: 0)) \(stage.evidence) (\(stage.source)\(when))\(stage.problem.flatMap { ObservationProblem(rawValue: $0)?.title }.map { " — \($0)" } ?? "")")
         }
         for relation in report.relations { io.out("  \(relation)") }
         for incident in report.openIncidents { io.out("  ! \(incident)") }
@@ -376,6 +376,10 @@ public struct CLI: Sendable {
                     add(DoctorStep("Evidence \(stage.stage.rawValue)", state, "\(stage.level.title): \(stage.detail)"))
                 }
             }
+        }
+        if let alias = args.flags["ssh"] {
+            // Read-only: resolves the alias, checks known_hosts, and runs `uptime` with strict host key checking.
+            for step in await doctor.diagnoseSSH(alias: alias) { add(DoctorStep("SSH \(alias): \(step.title)", step.state, step.detail)) }
         }
         if args.switches.contains("json") {
             io.out(json(rows))
@@ -528,43 +532,43 @@ public enum ChildProcess {
         process.currentDirectoryURL = plan.workingDirectory
         process.standardInput = FileHandle.standardInput
         let redactor = Redactor(knownValues: plan.secretValues)
-        var pipes: [Pipe] = []
+        var streams: [(pipe: Pipe, target: FileHandle, buffer: LineBuffer)] = []
         if redactOutput {
             for (target, isError) in [(FileHandle.standardOutput, false), (FileHandle.standardError, true)] {
                 let pipe = Pipe()
-                pipes.append(pipe)
-                if isError { process.standardError = pipe } else { process.standardOutput = pipe }
                 let buffer = LineBuffer()
+                streams.append((pipe, target, buffer))
+                if isError { process.standardError = pipe } else { process.standardOutput = pipe }
                 pipe.fileHandleForReading.readabilityHandler = { handle in
                     let data = handle.availableData
+                    // Empty data means end of file. Without this the handler would spin.
+                    guard !data.isEmpty else { handle.readabilityHandler = nil; return }
                     for line in buffer.feed(data) { target.write(Data((redactor.redact(line) + "\n").utf8)) }
                 }
-                _ = isError
             }
         }
         // Ctrl-C reaches the child through the terminal's process group. The parent waits for it.
         signal(SIGINT, SIG_IGN)
         defer { signal(SIGINT, SIG_DFL) }
-        do {
-            try process.run()
-        } catch {
-            FileHandle.standardError.write(Data("error: could not start \(plan.executable.lastPathComponent): \(error.localizedDescription)\n".utf8))
-            return CLIExit.failure
-        }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async {
-                process.waitUntilExit()
-                continuation.resume()
+        let status: Int32? = await withCheckedContinuation { (continuation: CheckedContinuation<Int32?, Never>) in
+            process.terminationHandler = { finished in continuation.resume(returning: finished.terminationStatus) }
+            do {
+                try process.run()
+            } catch {
+                process.terminationHandler = nil
+                FileHandle.standardError.write(Data("error: could not start \(plan.executable.lastPathComponent): \(error.localizedDescription)\n".utf8))
+                continuation.resume(returning: nil)
             }
         }
-        for pipe in pipes {
-            pipe.fileHandleForReading.readabilityHandler = nil
-            if let rest = try? pipe.fileHandleForReading.readToEnd(), !rest.isEmpty {
-                let target = pipe === pipes.first ? FileHandle.standardOutput : FileHandle.standardError
-                target.write(Data(redactor.redact(String(decoding: rest, as: UTF8.self)).utf8))
-            }
+        for stream in streams {
+            let handle = stream.pipe.fileHandleForReading
+            handle.readabilityHandler = nil
+            // What is still in the pipe, read without blocking, then the last unfinished line.
+            for line in stream.buffer.feed(SystemProcessRunner.drain(handle)) { stream.target.write(Data((redactor.redact(line) + "\n").utf8)) }
+            let rest = stream.buffer.flush()
+            if !rest.isEmpty { stream.target.write(Data(redactor.redact(rest).utf8)) }
         }
-        return process.terminationStatus
+        return status ?? CLIExit.failure
     }
 }
 
@@ -582,6 +586,14 @@ final class LineBuffer: @unchecked Sendable {
                 pending.removeSubrange(pending.startIndex...newline)
             }
             return lines
+        }
+    }
+
+    /// The text after the last newline.
+    func flush() -> String {
+        lock.withLock {
+            defer { pending = Data() }
+            return String(decoding: pending, as: UTF8.self)
         }
     }
 }

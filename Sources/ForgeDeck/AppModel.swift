@@ -158,6 +158,7 @@ enum Runtime {
     static let isSnapshot = !(environment["APP_SNAPSHOT"] ?? "").isEmpty
     static let isSelfTest = CommandLine.arguments.contains("--selftest")
     static let isGallery = environment["APP_KIT_GALLERY"] == "1"
+    static let usesRealKeychain = isSelfTest && environment["APP_SELFTEST_KEYCHAIN"] == "1"
     /// Test runs never touch the network or the real data folder.
     static var isAutomated: Bool { isSnapshot || isSelfTest || isGallery }
 }
@@ -218,7 +219,8 @@ final class AppModel {
     init(store: PortfolioStore = PortfolioStore()) {
         self.store = store
         audit = AuditLog(location: store.location)
-        let keychain: any SecretStore = Runtime.isAutomated ? MemorySecretStore() : KeychainSecretStore()
+        // Test runs keep secrets in memory, except the self-test's Keychain pass, which asks for the real one.
+        let keychain: any SecretStore = Runtime.isAutomated && !Runtime.usesRealKeychain ? MemorySecretStore() : KeychainSecretStore()
         self.keychain = keychain
         credentials = CredentialResolver(keychain: keychain)
         engine = RefreshEngine(credentials: credentials)

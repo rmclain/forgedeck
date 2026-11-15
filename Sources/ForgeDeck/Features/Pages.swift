@@ -89,7 +89,8 @@ struct DeploymentsPage: View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 CardHeader(title: "Drift", subtitle: "Stages that differ, from known evidence").padding(Space.lg)
-                ForEach(items.prefix(8), id: \.1.id) { product, relation in
+                ForEach(Array(items.prefix(8).enumerated()), id: \.offset) { _, item in
+                    let (product, relation) = item
                     Button { model.open(product, tab: .development) } label: {
                         HStack(spacing: Space.sm) {
                             ProjectIcon(product, size: 16)
@@ -588,7 +589,7 @@ struct SecretsPage: View {
                 SegmentedPill(options: ["All", "Global", "Organization", "Product", "Production"].map { ($0, $0) }, selection: $scope)
             }
             ForEach(warnings, id: \.self) { warning in ErrorState(title: "Check this", detail: warning) }
-            HStack(alignment: .top, spacing: Space.lg) {
+            AdaptiveColumns {
                 VStack(alignment: .leading, spacing: 0) {
                     CardHeader(title: "Variables", subtitle: "\(variables.count)") {
                         Button("Add Variable") { model.sheet = .variable(VariableDraft()) }.buttonStyle(.kit(.secondary, compact: true))
@@ -602,7 +603,7 @@ struct SecretsPage: View {
                     ForEach(variables) { VariableRowView(variable: $0).hairlineAbove() }
                 }
                 .card()
-                .frame(maxWidth: .infinity)
+                .frame(minWidth: 520, maxWidth: .infinity)
                 VStack(spacing: Space.lg) {
                     if let product = model.product(previewProduct) ?? model.activeProducts.first(where: { !$0.environments.isEmpty }) {
                         VStack(alignment: .leading, spacing: Space.sm) {
@@ -614,7 +615,7 @@ struct SecretsPage: View {
                         }
                     }
                 }
-                .frame(width: 320)
+                .frame(minWidth: 320)
             }
             VStack(alignment: .leading, spacing: 0) {
                 CardHeader(title: "Access audit", subtitle: "Reveals, copies, grants, and denials. Names only.") {

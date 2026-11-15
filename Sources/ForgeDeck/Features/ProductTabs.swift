@@ -236,7 +236,7 @@ struct VariableRowView: View {
             ToneIcon(icon: variable.isSecret ? .key : .code, tone: production && variable.isSecret ? .prod : .muted)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: Space.sm) {
-                    Text(variable.key).kitType(.mono).lineLimit(1)
+                    Text(variable.key).kitType(.mono).lineLimit(1).fixedSize()
                     ForEach(variable.allowedTiers, id: \.self) { tier in TagBadge(tier.title, tone: tier.isProduction ? .prod : .muted) }
                     if overdue { TagBadge("Rotate", tone: .warn) }
                     if credential?.isExpired(now: model.now) == true { TagBadge("Expired", tone: .err) }
@@ -250,7 +250,7 @@ struct VariableRowView: View {
             if variable.isSecret {
                 // The value is shown only after a deliberate click, and never to assistive snapshots.
                 Text(model.revealed[variable.id] ?? "••••••••••••").kitType(.mono, Ink.text2).lineLimit(1).truncationMode(.middle)
-                    .frame(maxWidth: 220, alignment: .trailing)
+                    .frame(maxWidth: model.revealed[variable.id] == nil ? 96 : 220, alignment: .trailing)
                     .accessibilityLabel(model.revealed[variable.id] == nil ? "Hidden secret" : "Secret value shown on screen")
                 IconButton(model.revealed[variable.id] == nil ? .eye : .eyeSlash,
                            label: model.revealed[variable.id] == nil ? "Reveal for \(model.portfolio.settings.revealTimeoutSeconds) seconds\(production ? " (asks for Touch ID)" : "")" : "Hide") {
@@ -314,6 +314,18 @@ struct ResolutionPreview: View {
     }
 }
 
+/// Two columns side by side when there is room, stacked when there is not.
+struct AdaptiveColumns<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: Space.lg) { content }
+            VStack(alignment: .leading, spacing: Space.lg) { content }
+        }
+    }
+}
+
 struct VariablesPanel: View {
     @Environment(AppModel.self) private var model
     let product: Product
@@ -322,7 +334,7 @@ struct VariablesPanel: View {
     var body: some View {
         let variables = model.portfolio.variables.filter { $0.scope.productID == product.id }.sorted { $0.key < $1.key }
         let inherited = model.portfolio.variables.filter { $0.scope.productID == nil }
-        HStack(alignment: .top, spacing: Space.lg) {
+        AdaptiveColumns {
             VStack(alignment: .leading, spacing: 0) {
                 CardHeader(title: "Variables for \(product.name)", subtitle: "\(variables.count)") {
                     Button("Add Variable") {
@@ -345,8 +357,8 @@ struct VariablesPanel: View {
                 }
             }
             .card()
-            .frame(maxWidth: .infinity)
-            ResolutionPreview(product: product, tier: $tier).frame(width: 320)
+            .frame(minWidth: 520, maxWidth: .infinity)
+            ResolutionPreview(product: product, tier: $tier).frame(minWidth: 320)
         }
         .onAppear { tier = product.environment(tier: model.context) != nil ? model.context : (product.environments.first?.tier ?? .development) }
     }

@@ -299,7 +299,7 @@ struct OverviewPage: View {
         let change = MetricMath.change(current: Double(leads), previous: hasEarlier ? Double(previous) : nil)
         let sources = Set(cache.leads.map(\.sourceID)).count
         let withProduction = products.filter(\.hasProduction).count
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: Space.md)], spacing: Space.md) {
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: Space.md)], spacing: Space.md) {
             MetricTile(label: "Active products", value: "\(products.count)", sub: "\(withProduction) with production", tone: .accent, isDemo: demoOnly) { model.go(.projects) }
             MetricTile(label: "Healthy environments", value: monitored == 0 ? "—" : "\(healthy)/\(monitored)",
                        sub: monitored == 0 ? "No health source connected" : unhealthyName.map { "\($0) needs a look" } ?? "All monitored are healthy",

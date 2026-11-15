@@ -88,6 +88,7 @@ enum SelfTest {
                 check("development resolves its own token", resolved.first { $0.key == "API_TOKEN" }?.state == .direct)
                 let export = (try? PortfolioExporter.export(model.portfolio)).map { String(decoding: $0, as: UTF8.self) } ?? ""
                 check("the export holds no secret value", !export.contains("selftest-value") && export.contains("API_TOKEN"))
+                if Runtime.usesRealKeychain { await keychainPass(model: model, productID: product.id) }
             }
             check("the palette never lists a secret", !model.paletteCommands {}.contains { $0.label.contains("selftest-value") })
             model.removeDemo()
@@ -96,6 +97,78 @@ enum SelfTest {
             print(failures == 0 ? "SELFTEST PASS \(count) checks" : "SELFTEST FAIL \(failures) of \(count) checks")
             finish(code: failures == 0 ? 0 : 1)
         }
+    }
+
+    /// Walkthrough 7 with the real Keychain and the real CLI: this binary, started as
+    /// `forgedeck exec`, gives a child process the development token and refuses the production one.
+    private static func keychainPass(model: AppModel, productID: UUID) async {
+        guard let binary = Bundle.main.executableURL, let product = model.product(productID),
+              let development = product.environment(tier: .development) else { return }
+        var profile = TerminalProfile()
+        profile.name = "tests"
+        profile.environmentID = development.id
+        profile.checkoutID = product.primaryCheckout?.id
+        profile.allowedExecutables = ["awk"]
+        profile.variableAllowlist = ["API_TOKEN"]
+        var greedy = profile
+        greedy.id = UUID()
+        greedy.name = "greedy"
+        greedy.variableAllowlist = ["API_TOKEN", "PROD_ONLY"]
+        model.update(productID) { $0.profiles = [profile, greedy] }
+        var prodOnly = VariableDraft()
+        prodOnly.key = "PROD_ONLY"
+        prodOnly.value = "prodonly-selftest-value"
+        prodOnly.scope = .product(productID)
+        prodOnly.allowedTiers = [.production]
+        check("a production-only secret saves to the Keychain", model.saveVariable(prodOnly) == nil)
+        model.saveNow()
+        let stored = model.portfolio.variables.compactMap(\.credential).allSatisfy { model.keychain.exists($0.locator) }
+        check("each secret is a Keychain item", stored)
+
+        let slug = product.slug
+        let home = model.store.location.directory.path
+        func cli(_ arguments: [String]) async -> ProcessResult? {
+            var environment = ProcessInfo.processInfo.environment
+            environment["FORGEDECK_HOME"] = home
+            return try? await SystemProcessRunner().run(ProcessRequest(executable: binary, arguments: arguments, environment: environment, timeout: 30))
+        }
+        // awk prints the length of what it received: proof of delivery without printing the value.
+        let program = ["awk", "BEGIN { print length(ENVIRON[\"API_TOKEN\"]) \":\" length(ENVIRON[\"PROD_ONLY\"]) }"]
+        let granted = await cli(["exec", "--product", slug, "--environment", "development", "--profile", "tests", "--"] + program)
+        check("forgedeck exec gives the child the development token", granted?.stdout.contains("\("dev-selftest-value".count):0") == true,
+              "exit \(granted?.exitCode ?? -1) out=\(granted?.stdout ?? "") err=\(granted?.stderr ?? "")")
+        check("exec names what it granted, not the value", granted?.stderr.contains("API_TOKEN") == true && granted?.stderr.contains("selftest-value") == false)
+        let forged = await cli(["exec", "--product", slug, "--environment", "production", "--profile", "tests", "--"] + program)
+        check("a development profile cannot be pointed at production", forged?.exitCode == CLIExit.denied, "exit \(forged?.exitCode ?? -1)")
+        let blocked = await cli(["exec", "--product", slug, "--environment", "development", "--profile", "greedy", "--"] + program)
+        check("a production secret is denied in development", blocked?.exitCode == CLIExit.denied && blocked?.stderr.contains("PROD_ONLY") == true,
+              "exit \(blocked?.exitCode ?? -1) err=\(blocked?.stderr ?? "")")
+        let shell = await cli(["exec", "--product", slug, "--environment", "development", "--profile", "tests", "--", "sh", "-c", "env"])
+        check("a program the profile does not list is denied", shell?.exitCode == CLIExit.denied)
+        let printed = await cli(["env", "list", slug, "--environment", "development", "--json"])
+        check("env list shows names without values", printed?.stdout.contains("API_TOKEN") == true && printed?.stdout.contains("selftest-value") == false)
+        let audit = (try? String(contentsOf: model.store.location.auditURL, encoding: .utf8)) ?? ""
+        check("the audit log records the grant and the denials", audit.contains("exec.granted") && audit.contains("exec.denied"))
+        check("the audit log holds no secret value", !audit.contains("selftest-value"))
+        let saved = [model.store.location.portfolioURL, model.store.location.cacheURL].compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined()
+        check("the saved files hold no secret value", !saved.contains("selftest-value"))
+
+        // Rotation replaces the Keychain item in place, and the next run sees the new value.
+        if let variable = model.portfolio.variables.first(where: { $0.key == "API_TOKEN" && $0.allowedTiers == [.development] }) {
+            var rotate = VariableDraft()
+            rotate.existingID = variable.id
+            rotate.key = variable.key
+            rotate.scope = variable.scope
+            rotate.allowedTiers = [.development]
+            rotate.value = "rotated-selftest-value-longer"
+            check("rotating a secret saves", model.saveVariable(rotate) == nil)
+            model.saveNow()
+            let after = await cli(["exec", "--product", slug, "--environment", "development", "--profile", "tests", "--"] + program)
+            check("the next run receives the rotated value", after?.stdout.contains("\("rotated-selftest-value-longer".count):0") == true, after?.stdout ?? "")
+        }
+        for variable in model.portfolio.variables { model.deleteVariable(variable) }
+        let leftovers = model.portfolio.variables.isEmpty
+        check("deleting the variables removes their Keychain items", leftovers)
     }
 
     private static func check(_ name: String, _ ok: Bool, _ detail: String = "") {

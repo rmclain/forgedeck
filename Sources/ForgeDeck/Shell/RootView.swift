@@ -326,8 +326,19 @@ struct TopBar: View {
     }
 
     var body: some View {
+        // The full bar when it fits, otherwise one without the search field's text and the check count.
+        ViewThatFits(in: .horizontal) {
+            bar(compact: false)
+            bar(compact: true)
+        }
+        .frame(height: Metric.toolbarHeight)
+        .background { ZStack { WindowDragArea(); Ink.toolbar.allowsHitTesting(false) } }
+        .hairlineBelow()
+    }
+
+    private func bar(compact: Bool) -> some View {
         @Bindable var model = model
-        HStack(spacing: Space.sm) {
+        return HStack(spacing: Space.sm) {
             HStack(spacing: 2) {
                 IconButton(.chevronLeft, label: "Back (⌘[)", kind: .toolbar) { model.goBack() }.disabled(!model.canGoBack)
                 IconButton(.chevronRight, label: "Forward (⌘])", kind: .toolbar) { model.goForward() }.disabled(!model.canGoForward)
@@ -336,37 +347,42 @@ struct TopBar: View {
                 Text(titles.0).kitType(.section).lineLimit(1)
                 Text(titles.1).kitType(.meta, Ink.text3).lineLimit(1)
             }
-            .frame(minWidth: 120, alignment: .leading)
+            .frame(minWidth: compact ? 80 : 120, alignment: .leading)
             .accessibilityElement(children: .combine)
             Spacer(minLength: Space.sm)
-            Button { model.paletteOpen = true } label: {
-                HStack(spacing: Space.sm) {
-                    Icon(.search, size: 12).foregroundStyle(Ink.text3)
-                    Text("Search or run a command").font(.system(size: 12.5)).foregroundStyle(Ink.text3).lineLimit(1)
-                    Spacer(minLength: 0)
-                    Text("⌘K").kitType(.meta, Ink.text3)
-                        .padding(.horizontal, Space.xs).padding(.vertical, 2)
-                        .background(Ink.panel, in: RoundedRectangle(cornerRadius: 4))
-                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Ink.line, lineWidth: Metric.hairline))
+            if compact {
+                IconButton(.search, label: "Search or run a command (⌘K)", kind: .toolbar) { model.paletteOpen = true }
+            } else {
+                Button { model.paletteOpen = true } label: {
+                    HStack(spacing: Space.sm) {
+                        Icon(.search, size: 12).foregroundStyle(Ink.text3)
+                        Text("Search or run a command").font(.system(size: 12.5)).foregroundStyle(Ink.text3).lineLimit(1).fixedSize()
+                        Spacer(minLength: 0)
+                        Text("⌘K").kitType(.meta, Ink.text3)
+                            .padding(.horizontal, Space.xs).padding(.vertical, 2)
+                            .background(Ink.panel, in: RoundedRectangle(cornerRadius: 4))
+                            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Ink.line, lineWidth: Metric.hairline))
+                    }
+                    .padding(.leading, Space.sm).padding(.trailing, Space.xs)
+                    .frame(minWidth: 240, idealWidth: 300, maxWidth: 300).frame(height: Metric.controlHeight)
+                    .background(Ink.field, in: RoundedRectangle(cornerRadius: Metric.controlRadius, style: .continuous))
+                    .contentShape(Rectangle())
                 }
-                .padding(.leading, Space.sm).padding(.trailing, Space.xs)
-                .frame(minWidth: 160, idealWidth: 300, maxWidth: 300).frame(height: Metric.controlHeight)
-                .background(Ink.field, in: RoundedRectangle(cornerRadius: Metric.controlRadius, style: .continuous))
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel("Command palette")
+                Spacer(minLength: Space.sm)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Command palette")
-            Spacer(minLength: Space.sm)
             EnvironmentPicker(selection: $model.context)
             HStack(spacing: Space.sm) {
                 Dot(color: Ink.tone(services.1), size: 7) // grid: ok status dot size from the design
-                Text(services.0).kitType(.label, Ink.text2).lineLimit(1)
+                if !compact { Text(services.0).kitType(.label, Ink.text2).lineLimit(1) }
             }
             .fixedSize()
             .help(services.2)
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(services.2)
             Ink.line.frame(width: Metric.hairline, height: 16)
-            IconButton(.bolt, label: "Quick actions (⌘K)", kind: .toolbar) { model.paletteOpen = true }
+            if !compact { IconButton(.bolt, label: "Quick actions (⌘K)", kind: .toolbar) { model.paletteOpen = true } }
             IconButton(.bell, label: "\(model.attentionIncidents.count) alerts need attention", kind: .toolbar) { model.go(.activity) }
                 .overlay(alignment: .topTrailing) {
                     if !model.attentionIncidents.isEmpty {
@@ -376,12 +392,9 @@ struct TopBar: View {
                             .allowsHitTesting(false)
                     }
                 }
-            primaryAction
+            primaryAction.fixedSize()
         }
         .padding(.leading, Space.md).padding(.trailing, Space.md)
-        .frame(height: Metric.toolbarHeight)
-        .background { ZStack { WindowDragArea(); Ink.toolbar.allowsHitTesting(false) } }
-        .hairlineBelow()
     }
 
     /// One primary action, chosen by the page.

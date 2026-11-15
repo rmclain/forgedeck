@@ -42,6 +42,41 @@ struct ProductPage: View {
         }
     }
 
+    private func headerActions(compact: Bool) -> some View {
+        HStack(spacing: Space.sm) {
+            IconButton(product.isFavorite ? .starFill : .star, label: product.isFavorite ? "Remove from Favorites" : "Add to Favorites") {
+                model.update(product.id) { $0.isFavorite.toggle() }
+            }
+            if compact {
+                IconButton(.code, label: "Open in Editor (⌘⇧O)") { model.openEditor(product) }.disabled(product.isDemo || !product.hasLocal)
+                IconButton(.external, label: "Open Dashboard") { model.openDashboard(product) }
+                    .disabled(product.isDemo || (product.links.isEmpty && product.repositories.isEmpty))
+                IconButton(.sync, label: "Refresh (⌘R)") { Task { await model.refresh(product) } }
+                    .disabled(product.isDemo || model.refreshing.contains(product.id))
+            } else {
+                Button { model.openEditor(product) } label: {
+                    HStack(spacing: Space.sm) { Icon(.code, size: 12); Text("Editor"); Kbd("⌘⇧O") }
+                }
+                .buttonStyle(.kit(.secondary)).disabled(product.isDemo || !product.hasLocal)
+                Button { model.openDashboard(product) } label: {
+                    HStack(spacing: Space.sm) { Icon(.external, size: 12); Text("Dashboard") }
+                }
+                .buttonStyle(.kit(.secondary)).disabled(product.isDemo || (product.links.isEmpty && product.repositories.isEmpty))
+                Ink.line.frame(width: Metric.hairline, height: 20)
+                Button { Task { await model.refresh(product) } } label: {
+                    HStack(spacing: Space.sm) {
+                        Icon(.sync, size: 12)
+                        Text(model.refreshing.contains(product.id) ? "Refreshing…" : "Refresh")
+                        Kbd("⌘R")
+                    }
+                }
+                .buttonStyle(.kit(.secondary)).disabled(product.isDemo || model.refreshing.contains(product.id))
+                .help(product.isDemo ? "Demo data comes from a fixture and is not refreshed" : "Check Git, GitHub, and status endpoints now")
+            }
+        }
+        .fixedSize()
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: Space.lg) {
             HStack(alignment: .top, spacing: Space.lg) {
@@ -62,31 +97,12 @@ struct ProductPage: View {
                     }
                     .padding(.top, Space.sm)
                 }
+                .frame(minWidth: 260, alignment: .leading)
                 Spacer(minLength: Space.sm)
-                HStack(spacing: Space.sm) {
-                    IconButton(product.isFavorite ? .starFill : .star, label: product.isFavorite ? "Remove from Favorites" : "Add to Favorites") {
-                        model.update(product.id) { $0.isFavorite.toggle() }
-                    }
-                    Button { model.openEditor(product) } label: {
-                        HStack(spacing: Space.sm) { Icon(.code, size: 12); Text("Editor"); Kbd("⌘⇧O") }
-                    }
-                    .buttonStyle(.kit(.secondary)).disabled(product.isDemo || !product.hasLocal)
-                    Button { model.openDashboard(product) } label: {
-                        HStack(spacing: Space.sm) { Icon(.external, size: 12); Text("Dashboard") }
-                    }
-                    .buttonStyle(.kit(.secondary)).disabled(product.isDemo || (product.links.isEmpty && product.repositories.isEmpty))
-                    Ink.line.frame(width: Metric.hairline, height: 20)
-                    Button { Task { await model.refresh(product) } } label: {
-                        HStack(spacing: Space.sm) {
-                            Icon(.sync, size: 12)
-                            Text(model.refreshing.contains(product.id) ? "Refreshing…" : "Refresh")
-                            Kbd("⌘R")
-                        }
-                    }
-                    .buttonStyle(.kit(.secondary)).disabled(product.isDemo || model.refreshing.contains(product.id))
-                    .help(product.isDemo ? "Demo data comes from a fixture and is not refreshed" : "Check Git, GitHub, and status endpoints now")
+                ViewThatFits(in: .horizontal) {
+                    headerActions(compact: false)
+                    headerActions(compact: true)
                 }
-                .fixedSize()
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Space.xl) {
@@ -129,7 +145,7 @@ struct ProductOverviewTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.lg) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: Space.lg, alignment: .top)], spacing: Space.lg) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: Space.lg, alignment: .top)], spacing: Space.lg) {
                 LocalCard(product: product)
                 EnvironmentCard(product: product, tier: .staging)
                 EnvironmentCard(product: product, tier: .production)
@@ -208,7 +224,7 @@ struct LocalCard: View {
                 }
                 KeyValueRow(key: "Checkout", value: abbreviate(checkout.path), mono: true)
                 KeyValueRow(key: "HEAD", value: git?.recentCommits.first.map { "\(shortSHA($0.sha)) · \($0.subject)" } ?? shortSHA(git?.headSHA), mono: true)
-                KeyValueRow(key: "Upstream", value: git?.upstream.map { "\($0) · \(git?.ahead ?? 0) ahead, \(git?.behind ?? 0) behind" } ?? "No tracking branch")
+                KeyValueRow(key: "Upstream", value: git?.upstream.map { "\(git?.ahead ?? 0)↑ \(git?.behind ?? 0)↓ \($0)" } ?? "No tracking branch")
                 if product.checkouts.count > 1 { KeyValueRow(key: "More checkouts", value: "\(product.checkouts.count - 1) in Development") }
             } else {
                 Text("No local checkout").kitType(.monoTitle, Ink.text3)
@@ -366,7 +382,7 @@ struct DeploymentTimeline: View {
                                 Circle().strokeBorder(Ink.tone(tone), lineWidth: 2)
                                     .background(Circle().fill(tone == .accent || tone == .muted ? Ink.panel : Ink.tone(tone)))
                                     .frame(width: 10, height: 10).padding(.top, Space.xs) // grid: ok timeline dot from the design
-                                if index < history.count - 1 { Ink.line.frame(width: 1.5).frame(maxHeight: .infinity) }
+                                if index < history.count - 1 { Ink.line.frame(width: 1.5).frame(maxHeight: .infinity) } // grid: ok drawing size from the design, not layout spacing
                             }
                             .frame(width: 12)
                             VStack(alignment: .leading, spacing: 2) {
