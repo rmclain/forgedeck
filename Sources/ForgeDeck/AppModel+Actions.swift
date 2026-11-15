@@ -109,10 +109,71 @@ extension AppModel {
             show("\(program) is not installed. Choose another agent in Settings.", isError: true)
             return
         }
+        let bundle: AgentContextBundle
+        do {
+            bundle = try AgentContextBundle.write(for: product, checkout: checkout, portfolio: portfolio, cache: cache, location: contextLocation)
+        } catch {
+            return show("Could not write the context file: \(error.localizedDescription)", isError: true)
+        }
         Task {
-            let outcome = await launcher.run(command: [url.path], in: checkout.path, terminalBundleID: terminalForCommands)
-            if outcome.didOpen { session(program, product: product, checkout: checkout, command: "ai-agent") }
-            report(outcome, success: "Started \(program) in \(checkout.name)")
+            let outcome = await launcher.run(command: bundle.command(program: url), in: checkout.path, terminalBundleID: terminalForCommands)
+            if outcome.didOpen {
+                session(program, product: product, checkout: checkout, command: "ai-agent")
+                record("agent.start", product: product, detail: "agent=\(program) related=\(bundle.relatedNames.joined(separator: ","))")
+            }
+            report(outcome, success: bundle.relatedNames.isEmpty ? "Started \(program) in \(checkout.name)"
+                                                                 : "Started \(program) with context for \(bundle.relatedNames.joined(separator: ", "))")
+        }
+    }
+
+    var contextLocation: ContextLocation { ContextLocation(store: store.location) }
+
+    func link(_ related: Product, to product: Product) {
+        guard related.id != product.id, !product.contextLinks.contains(where: { $0.productID == related.id }) else { return }
+        update(product.id) { $0.contextLinks.append(ContextLink(productID: related.id)) }
+    }
+
+    func unlink(_ link: ContextLink, from product: Product) {
+        update(product.id) { $0.contextLinks.removeAll { $0.id == link.id } }
+    }
+
+    func setPack(_ include: Bool, for link: ContextLink, in product: Product) {
+        update(product.id) { product in
+            if let index = product.contextLinks.firstIndex(where: { $0.id == link.id }) { product.contextLinks[index].includePack = include }
+        }
+    }
+
+    /// Runs repomix on a related product's checkouts. Started only by the user: it runs a third-party tool.
+    func buildPacks(for related: Product) {
+        guard !related.isDemo else { return show("\(related.name) is a demo product. It has no code to pack.", isError: true) }
+        guard !related.checkouts.isEmpty else { return show("\(related.name) has no local checkout to pack.", isError: true) }
+        packing.insert(related.id)
+        Task {
+            defer { packing.remove(related.id) }
+            let builder = PackBuilder(location: contextLocation)
+            for checkout in related.checkouts {
+                do {
+                    let info = try await builder.build(checkout, git: cache.git[checkout.id])
+                    record("context.pack", product: related, detail: "checkout=\(checkout.name) bytes=\(info.bytes)")
+                    show(info.packKept ? "Packed \(checkout.name): ~\(max(1, info.approxTokens / 1_000))k tokens, map ~\(RepoMap.defaultBudgetTokens / 1_000)k"
+                                       : "Mapped \(checkout.name). The full pack was \(info.bytes / 1_000_000) MB, too large to keep.")
+                } catch {
+                    show(String(describing: error), isError: true)
+                }
+            }
+            now = .now
+        }
+    }
+
+    func copyAgentCommand(_ product: Product) {
+        guard let checkout = checkout(for: product), let url = ExecutableLocator.find(portfolio.settings.aiAgentProgram) else {
+            return show("\(portfolio.settings.aiAgentProgram) is not installed.", isError: true)
+        }
+        do {
+            let bundle = try AgentContextBundle.write(for: product, checkout: checkout, portfolio: portfolio, cache: cache, location: contextLocation)
+            copy(TerminalLauncher.copyCommand(directory: checkout.path, command: bundle.command(program: url)), message: "Copied the agent command")
+        } catch {
+            show("Could not write the context file: \(error.localizedDescription)", isError: true)
         }
     }
 

@@ -99,3 +99,6 @@ Results today: 353 kit tests in 45 suites pass, `SELFTEST PASS 35 checks`, lint 
 | UI tests (XCUITest), VoiceOver audit | Not done |
 
 No production system, real private repository, DNS record, or remote data was touched while building or testing.
+
+
+Agent context across repositories: [docs/AGENT_CONTEXT.md](docs/AGENT_CONTEXT.md).

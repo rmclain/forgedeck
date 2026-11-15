@@ -308,3 +308,8 @@ Read the reason after `denied:`. The usual ones:
 **Why:** `portfolio.json` is damaged or was written by a newer version. ForgeDeck does not overwrite it in this state.
 
 **Fix:** Restore the file from a backup, or move it aside to start empty. `forgedeck doctor` prints the same error.
+
+
+## Agent context for related repositories
+
+Link related products under Development > Agent context, then start your agent from there or with `forgedeck agent <product>`. See [AGENT_CONTEXT.md](AGENT_CONTEXT.md) for what the agent receives and what it costs.

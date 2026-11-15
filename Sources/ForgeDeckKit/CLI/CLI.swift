@@ -46,7 +46,7 @@ public enum CLIExit {
 
 public struct CLI: Sendable {
     public static let version = "0.1"
-    public static let commands = ["list", "status", "open", "doctor", "env", "actions", "exec", "context", "help", "version"]
+    public static let commands = ["list", "status", "open", "doctor", "env", "actions", "exec", "context", "pack", "agent", "help", "version"]
 
     public var store: PortfolioStore
     public var io: CLIOutput
@@ -86,7 +86,9 @@ public struct CLI: Sendable {
       \(Brand.cliName) env list <product> --environment <name> [--profile <name>] [--json]
       \(Brand.cliName) actions list <product> [--json]
       \(Brand.cliName) exec --product <product> --environment <name> --profile <name> -- <program> [args...]
-      \(Brand.cliName) context <product>
+      \(Brand.cliName) context <product> [--write]
+      \(Brand.cliName) pack <product> [--related] [--checkout <name>]
+      \(Brand.cliName) agent <product> [--agent claude|codex|opencode] [--print]
       \(Brand.cliName) help | version
 
     <product> is a slug from `\(Brand.cliName) list`.
@@ -99,6 +101,14 @@ public struct CLI: Sendable {
       Values reach the program through its environment, in memory. They are never printed,
       written to a file, or placed on a command line. The program and anything it starts
       can read them: grant only what the program needs.
+
+    AGENT CONTEXT
+      `agent` writes CONTEXT.md for the product (a short brief of it and of each related product
+      you linked in \(Brand.name)), then starts the agent in the product's checkout. Claude Code
+      also gets each related checkout with --add-dir, so it reads the real files when needed.
+      `pack` builds a compressed code pack and a ranked repo map with repomix (needs Node).
+      Packs and context files stay in \(Brand.name)'s data folder. No repository is changed.
+      --print shows the agent command instead of starting it.
 
     OUTPUT
       --json prints stable, documented JSON. Secret values never appear in any output.
@@ -168,7 +178,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -184,6 +194,8 @@ public struct CLI: Sendable {
         case "actions": return actions(args)
         case "exec": return await execute(args)
         case "context": return context(args)
+        case "pack": return await pack(args)
+        case "agent": return await agent(args)
         default:
             io.err("error: unknown command \"\(command)\". Run `\(Brand.cliName) help`.")
             return CLIExit.usage
@@ -513,10 +525,105 @@ public struct CLI: Sendable {
 
     // MARK: context
 
+    private var contextLocation: ContextLocation { ContextLocation(store: store.location) }
+
     private func context(_ args: Arguments) -> Int32 {
         guard let portfolio = loadPortfolio(), let product = product(args.positional.first, in: portfolio) else { return CLIExit.failure }
+        if args.switches.contains("write") {
+            do {
+                let bundle = try AgentContextBundle.write(for: product, portfolio: portfolio, cache: store.loadCache(), location: contextLocation)
+                io.out(bundle.contextFile.path)
+                io.err("about \(bundle.approxTokens) tokens\(bundle.relatedNames.isEmpty ? "" : ", related: \(bundle.relatedNames.joined(separator: ", "))")")
+            } catch {
+                io.err("error: \(error)")
+                return CLIExit.failure
+            }
+            return CLIExit.ok
+        }
         io.out(AgentPrograms.contextFile(for: product, cache: store.loadCache()))
         return CLIExit.ok
+    }
+
+    private func pack(_ args: Arguments) async -> Int32 {
+        guard let portfolio = loadPortfolio(), let product = product(args.positional.first, in: portfolio) else { return CLIExit.failure }
+        var targets: [(Product, LocalCheckout)] = []
+        if args.switches.contains("related") {
+            for link in product.contextLinks {
+                if let related = portfolio.product(id: link.productID), !related.isDemo {
+                    targets += related.checkouts.map { (related, $0) }
+                }
+            }
+        } else if let name = args.flags["checkout"] {
+            guard let checkout = product.checkouts.first(where: { $0.name.lowercased() == name.lowercased() }) else {
+                io.err("error: no checkout \"\(name)\".")
+                return CLIExit.failure
+            }
+            targets = [(product, checkout)]
+        } else {
+            targets = product.checkouts.map { (product, $0) }
+        }
+        guard !product.isDemo, !targets.isEmpty else {
+            io.err("error: nothing to pack. \(product.isDemo ? "\(product.name) is a demo product." : "Link a checkout first.")")
+            return CLIExit.failure
+        }
+        let builder = PackBuilder(location: contextLocation)
+        let cache = store.loadCache()
+        let git = GitService()
+        var failed = false
+        for (owner, checkout) in targets {
+            io.err("packing \(owner.name) · \(checkout.name)…")
+            do {
+                let snapshot = cache.git[checkout.id]?.headSHA == nil ? await git.snapshot(path: checkout.path) : cache.git[checkout.id]
+                let info = try await builder.build(checkout, git: snapshot)
+                io.out(info.packKept ? "\(builder.location.pack(checkout).path)  ~\(info.approxTokens) tokens, map ~\(RepoMap.defaultBudgetTokens)"
+                                     : "\(builder.location.map(checkout).path)  map only: the pack was \(info.bytes / 1_000_000) MB")
+            } catch {
+                io.err("error: \(owner.name) · \(checkout.name): \(error)")
+                failed = true
+            }
+        }
+        return failed ? CLIExit.failure : CLIExit.ok
+    }
+
+    private func agent(_ args: Arguments) async -> Int32 {
+        guard let portfolio = loadPortfolio(), let product = product(args.positional.first, in: portfolio) else { return CLIExit.failure }
+        guard !product.isDemo else {
+            io.err("error: \(product.name) is a demo product. It has no folder on this Mac.")
+            return CLIExit.failure
+        }
+        let name = args.flags["agent"] ?? portfolio.settings.aiAgentProgram
+        guard AgentPrograms.known.contains(name) else {
+            io.err("error: unknown agent \"\(name)\". Known: \(AgentPrograms.known.joined(separator: ", "))")
+            return CLIExit.usage
+        }
+        guard let program = ExecutableLocator.find(name, environment: [:]) else {
+            io.err("error: \(name) is not installed.")
+            return CLIExit.failure
+        }
+        let bundle: AgentContextBundle
+        do {
+            bundle = try AgentContextBundle.write(for: product, portfolio: portfolio, cache: store.loadCache(), location: contextLocation)
+        } catch {
+            io.err("error: \(error)")
+            return CLIExit.failure
+        }
+        let command = bundle.command(program: program)
+        if args.switches.contains("print") {
+            io.out(TerminalLauncher.copyCommand(directory: bundle.workingDirectory, command: command))
+            return CLIExit.ok
+        }
+        exec.audit.record(AuditEvent(actor: "cli", action: "agent.start", product: product.slug,
+                                     detail: "agent=\(name) related=\(bundle.relatedNames.joined(separator: ","))"))
+        io.err("\(name) in \(bundle.workingDirectory)\(bundle.relatedNames.isEmpty ? "" : " with context for \(bundle.relatedNames.joined(separator: ", "))")")
+        // Replace this process with the agent, so it owns the terminal.
+        guard FileManager.default.changeCurrentDirectoryPath(bundle.workingDirectory) else {
+            io.err("error: cannot enter \(bundle.workingDirectory)")
+            return CLIExit.failure
+        }
+        let argv = command.map { strdup($0) } + [nil]
+        execv(program.path, argv)
+        io.err("error: could not start \(name): \(String(cString: strerror(errno)))")
+        return CLIExit.failure
     }
 }
 

@@ -246,6 +246,21 @@ public struct TerminalProfile: Codable, Identifiable, Hashable, Sendable {
     public init() {}
 }
 
+/// Another product whose code an AI agent should know about when it works on this one.
+public struct ContextLink: Codable, Identifiable, Hashable, Sendable {
+    public var id = UUID()
+    public var productID = UUID()
+    /// Also point the agent at a compressed pack of that product's code, when one is built.
+    public var includePack = false
+    public var note = ""
+    public init() {}
+    public init(productID: UUID, includePack: Bool = false, note: String = "") {
+        self.productID = productID
+        self.includePack = includePack
+        self.note = note
+    }
+}
+
 public struct Product: Codable, Identifiable, Hashable, Sendable {
     public var id = UUID()
     public var slug = ""
@@ -272,6 +287,8 @@ public struct Product: Codable, Identifiable, Hashable, Sendable {
     public var environments: [ProductEnvironment] = []
     public var recipes: [ActionRecipe] = []
     public var profiles: [TerminalProfile] = []
+    /// Related products an agent gets context for when it starts in this product.
+    public var contextLinks: [ContextLink] = []
 
     public init() {}
 
@@ -486,7 +503,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
 }
 
 public struct Portfolio: Codable, Sendable {
-    public static let currentSchemaVersion = 2
+    public static let currentSchemaVersion = 3
     public var schemaVersion = Portfolio.currentSchemaVersion
     public var organizations: [Organization] = [Organization()]
     public var products: [Product] = []

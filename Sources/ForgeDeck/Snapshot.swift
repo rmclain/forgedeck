@@ -105,6 +105,11 @@ enum Snapshot {
         migrate.variableKeys = ["DATABASE_URL"]
         migrate.safety = .productionCritical
         migrate.isApproved = true
+        if let beacon = model.portfolio.products.first(where: { $0.slug == "beacon" }),
+           let parcelwise = model.portfolio.products.first(where: { $0.slug == "parcelwise" }) {
+            model.portfolio.products[lumen].contextLinks = [ContextLink(productID: beacon.id, includePack: true, note: "Shares the status API"),
+                                                            ContextLink(productID: parcelwise.id)]
+        }
         var profile = TerminalProfile()
         profile.name = "tests"
         profile.environmentID = development.id

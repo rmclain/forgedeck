@@ -507,11 +507,9 @@ struct EvidenceChain: View {
                 ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
                     if index > 0 { Icon(.chevronRight, size: 10, weight: .semibold).foregroundStyle(Ink.text3).padding(.top, Space.xl) }
                     VStack(alignment: .leading, spacing: Space.xs) {
-                        HStack(spacing: Space.xs) {
-                            Text(node.stage.rawValue.uppercased()).kitType(.badge, node.stage == .production ? Ink.prod : Ink.text3)
-                            Spacer(minLength: 0)
-                            SourceBadge(level: node.level, source: node.sourceTitle, observedAt: node.observedAt, isDemo: node.isDemo)
-                        }
+                        Text(node.stage.rawValue.uppercased()).kitType(.badge, node.stage == .production ? Ink.prod : Ink.text3)
+                            .lineLimit(1).fixedSize()
+                        SourceBadge(level: node.level, source: node.sourceTitle, observedAt: node.observedAt, isDemo: node.isDemo)
                         Text(node.headline).kitType(.monoTitle, node.sha == nil && node.version == nil ? Ink.text3 : Ink.text).lineLimit(1).minimumScaleFactor(0.7)
                         if node.version != nil, node.sha != nil { Text(shortSHA(node.sha)).kitType(.monoSmall, Ink.text3) }
                         Text(node.detail).kitType(.label, node.problem != nil && node.problem != .notConfigured ? Ink.warn : Ink.text2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
@@ -547,6 +545,7 @@ struct DevelopmentTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.lg) {
             EvidenceChain(product: product)
+            AgentContextCard(product: product)
             checkouts
             repositories
             HStack(alignment: .top, spacing: Space.lg) {

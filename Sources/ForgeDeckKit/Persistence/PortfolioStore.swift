@@ -101,6 +101,14 @@ public enum PortfolioMigrator {
                 }
                 json["products"] = products
             }
+        case 2:
+            // v3 adds context links between products.
+            if var products = json["products"] as? [JSON] {
+                for index in products.indices where products[index]["contextLinks"] == nil {
+                    products[index]["contextLinks"] = [JSON]()
+                }
+                json["products"] = products
+            }
         default:
             break
         }
@@ -131,6 +139,9 @@ public enum IntegrityChecker {
             for recipe in product.recipes {
                 if let id = recipe.checkoutID, !checkouts.contains(id) { problems.append("\(product.slug): recipe \(recipe.label) points at a missing checkout") }
                 if let id = recipe.environmentID, !environments.contains(id) { problems.append("\(product.slug): recipe \(recipe.label) points at a missing environment") }
+            }
+            for link in product.contextLinks where link.productID == product.id {
+                problems.append("\(product.slug): links to itself for context")
             }
             for profile in product.profiles {
                 if let id = profile.checkoutID, !checkouts.contains(id) { problems.append("\(product.slug): profile \(profile.name) points at a missing checkout") }
@@ -173,6 +184,10 @@ public enum IntegrityChecker {
             portfolio.products[index] = product
         }
         let productIDs = Set(portfolio.products.map(\.id))
+        for index in portfolio.products.indices {
+            let own = portfolio.products[index].id
+            portfolio.products[index].contextLinks.removeAll { !productIDs.contains($0.productID) || $0.productID == own }
+        }
         portfolio.variables.removeAll { $0.scope.productID.map { !productIDs.contains($0) } ?? false }
         for index in portfolio.variables.indices where portfolio.variables[index].isSecret { portfolio.variables[index].plainValue = nil }
         return portfolio

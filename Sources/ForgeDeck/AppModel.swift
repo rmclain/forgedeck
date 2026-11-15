@@ -201,6 +201,7 @@ final class AppModel {
 
     // Work in progress
     var refreshing: Set<UUID> = []
+    var packing: Set<UUID> = []
     var isRefreshingAll = false
     var lastRefresh: Date?
     var isOnline = true
