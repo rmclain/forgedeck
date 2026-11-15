@@ -169,3 +169,16 @@ If automatic updates are added later, the plan is a signed appcast checked over 
 ## Rollback
 
 Install an older build with `./build.sh` from an older commit, or unzip an older package over the app. If the newer version raised the schema version, the older build refuses the newer `portfolio.json`. Keep a copy of the data folder before upgrading across a schema change, or export the configuration first (Settings > Privacy & Data > Export) and import it into the older version.
+
+
+## Sharing a build with a friend (0.2, 2026-11-15)
+
+`scripts/package.sh` now builds one universal binary (Apple silicon and Intel), signs it with
+the hardened runtime, and zips a folder holding `ForgeDeck.app` and `Read Me First.txt`
+(`scripts/README-friend.txt`) to `dist/ForgeDeck-<version>.zip`. The 0.2 zip is 12.3 MB.
+
+Checked on this Mac after unzipping: both architectures present, signature valid, `version`
+prints 0.2, and the self-test passes. Gatekeeper rejects it (`spctl`), as expected without a
+Developer ID and notarization: the friend allows it once in System Settings > Privacy &
+Security > Open Anyway, as the read-me explains. The signature shows the Apple Development
+certificate's name. The binary holds no home-folder paths.

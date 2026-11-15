@@ -10,7 +10,7 @@
 set -euo pipefail
 here=${0:A:h:h}
 name=ForgeDeck
-scratch="$HOME/Library/Developer/$name/build"
+scratch="$HOME/Library/Developer/$name/universal"
 version=$(sed -n 's/.*<key>CFBundleShortVersionString<\/key><string>\(.*\)<\/string>.*/\1/p' "$here/Info.plist.in")
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -21,8 +21,10 @@ find_identity() { security find-identity -v -p codesigning 2>/dev/null | grep -m
 [[ -n "$identity" ]] || identity=$(find_identity "Apple Development")
 [[ -n "$identity" ]] || identity=-
 
-swift build -c release --package-path "$here" --scratch-path "$scratch" 2>&1 | grep -E "error|Build complete" || true
-bin="$scratch/release/$name"
+# One binary for Apple silicon and Intel Macs.
+swift build -c release --arch arm64 --arch x86_64 --package-path "$here" --scratch-path "$scratch" 2>&1 | grep -E "error|Build complete" || true
+bin="$scratch/out/Products/Release/$name"
+[[ -x "$bin" ]] || bin="$scratch/apple/Products/Release/$name"
 [[ -x "$bin" ]] || { echo "build failed"; exit 1; }
 
 app="$stage/$name.app"
@@ -43,7 +45,12 @@ codesign --verify --strict "$app"
 mkdir -p "$here/dist"
 zip="$here/dist/$name-$version.zip"
 rm -f "$zip"
-ditto -c -k --keepParent "$app" "$zip"
+# The app and a short read-me, in one folder.
+folder="$stage/$name $version"
+mkdir -p "$folder"
+ditto "$app" "$folder/$name.app"
+cp "$here/scripts/README-friend.txt" "$folder/Read Me First.txt"
+ditto -c -k --keepParent "$folder" "$zip"
 echo "signed:    $identity"
 echo "packaged:  $zip"
 
@@ -51,7 +58,8 @@ if [[ "$identity" == Developer\ ID\ Application* && -n "${NOTARY_PROFILE:-}" ]];
   xcrun notarytool submit "$zip" --keychain-profile "$NOTARY_PROFILE" --wait
   xcrun stapler staple "$app"
   rm -f "$zip"
-  ditto -c -k --keepParent "$app" "$zip"
+  rm -rf "$folder/$name.app" && ditto "$app" "$folder/$name.app"
+  ditto -c -k --keepParent "$folder" "$zip"
   spctl --assess --type execute --verbose "$app"
   echo "notarized: yes, stapled, repackaged"
 else
