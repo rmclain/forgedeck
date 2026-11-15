@@ -161,7 +161,7 @@ struct LeadsContent: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: Space.md)], spacing: Space.md) {
                     tile("Leads", [.lead], leads, seconds)
                     tile("Signups", [.signup], leads, seconds)
-                    tile("Paid conversions", [.paidConversion], leads, seconds)
+                    tile("Paid", [.paidConversion], leads, seconds)
                     tile("Cancellations", [.cancellation], leads, seconds)
                 }
                 funnel(leads, seconds: seconds)
@@ -179,7 +179,7 @@ struct LeadsContent: View {
         let bad = label == "Cancellations"
         let up = (change ?? 0) >= 0
         return MetricTile(label: "\(label) · \(window)", value: "\(current)",
-                          sub: change == nil ? "No earlier period to compare" : "vs. \(previous) the period before",
+                          sub: change == nil ? "No earlier period" : "\(previous) the period before",
                           tone: bad ? .warn : .ok, delta: change.map { String(format: "%+.0f%%", $0 * 100) },
                           deltaTone: up == bad ? .warn : .ok,
                           spark: MetricMath.dailyCounts(leads, kinds: kinds, days: max(7, min(days, 30)), now: model.now),

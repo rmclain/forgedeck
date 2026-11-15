@@ -160,7 +160,8 @@ enum Snapshot {
                     for tab in SettingsTab.allCases {
                         SettingsState.shared.tab = tab
                         try? await Task.sleep(for: .seconds(0.7))
-                        let settings = NSApp.windows.first { $0.isVisible && $0 !== main && !$0.isSheet && $0.canBecomeKey && $0.className.contains("Window") && $0.frame.width < 800 }
+                        let settings = NSApp.windows.first { $0.isVisible && $0 !== main && $0.identifier?.rawValue.contains("Settings") == true }
+                            ?? NSApp.windows.first { $0.isVisible && $0 !== main && $0.canBecomeKey && $0.title == tab.title }
                         capture(to: "\(dir)/settings-\(tab.rawValue)-\(mode).png", window: settings)
                     }
                 }

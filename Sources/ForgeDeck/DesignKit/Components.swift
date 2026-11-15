@@ -662,35 +662,42 @@ struct MetricTile: View {
     var action: (() -> Void)?
 
     var body: some View {
-        Button { action?() } label: {
-            SurfaceCard(padding: 0, lifts: action != nil) {
-                VStack(alignment: .leading, spacing: Space.xs) {
-                    HStack(spacing: Space.xs) {
-                        Text(label).kitType(.labelMedium, Ink.text2).lineLimit(1)
-                        Spacer(minLength: 0)
-                        if let delta {
-                            Text(delta).kitType(.metaStrong, Ink.tone(deltaTone))
-                                .padding(.horizontal, 6).padding(.vertical, 1) // grid: ok delta inset from the design
-                                .background(Ink.tone(deltaTone).soft(), in: RoundedRectangle(cornerRadius: Metric.chipRadius))
-                        }
-                    }
-                    Text(value).kitType(.metric).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-                    HStack(spacing: Space.xs) {
-                        Dot(color: Ink.tone(tone))
-                        Text(sub).kitType(.meta, Ink.text3).lineLimit(1)
-                        Spacer(minLength: 0)
-                        if isDemo { DemoBadge() }
-                    }
-                    Sparkline(values: spark, color: Ink.tone(tone)).frame(height: 28).padding(.top, Space.xs)
-                }
-                .padding(.horizontal, Space.md).padding(.top, Space.md).padding(.bottom, Space.sm)
+        Group {
+            // A tile that goes nowhere is not a button: a disabled button would dim its numbers.
+            if let action {
+                Button(action: action) { tile }.buttonStyle(.plain)
+            } else {
+                tile
             }
         }
-        .buttonStyle(.plain)
-        .disabled(action == nil)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(label): \(value). \(sub)\(isDemo ? ". Demo data" : "")")
         .accessibilityAddTraits(action == nil ? [] : .isButton)
+    }
+
+    private var tile: some View {
+        SurfaceCard(padding: 0, lifts: action != nil) {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                HStack(spacing: Space.xs) {
+                    Text(label).kitType(.labelMedium, Ink.text2).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let delta {
+                        Text(delta).kitType(.metaStrong, Ink.tone(deltaTone))
+                            .padding(.horizontal, 6).padding(.vertical, 1) // grid: ok delta inset from the design
+                            .background(Ink.tone(deltaTone).soft(), in: RoundedRectangle(cornerRadius: Metric.chipRadius))
+                    }
+                }
+                Text(value).kitType(.metric).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                HStack(spacing: Space.xs) {
+                    Dot(color: Ink.tone(tone))
+                    Text(sub).kitType(.meta, Ink.text3).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if isDemo { DemoBadge() }
+                }
+                Sparkline(values: spark, color: Ink.tone(tone)).frame(height: 28).padding(.top, Space.xs)
+            }
+            .padding(.horizontal, Space.md).padding(.top, Space.md).padding(.bottom, Space.sm)
+        }
     }
 }
 

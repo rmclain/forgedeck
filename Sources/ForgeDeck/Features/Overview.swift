@@ -389,6 +389,7 @@ struct FirstRun: View {
                         .help("Adds sample products from checked-in fixtures. They are labeled Demo and connect to nothing.")
                     Button("Check This Mac's Tools") { model.sheet = .doctor(.toolchain) }.buttonStyle(.kit(.secondary))
                 }
+                .padding(.top, -64)
             }
             .frame(maxWidth: .infinity)
             .padding(.top, Space.section)
