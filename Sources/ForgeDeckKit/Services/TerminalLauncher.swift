@@ -209,7 +209,7 @@ public struct TerminalLauncher: Sendable {
 
 /// AI coding agents that can be started in a project folder.
 public enum AgentPrograms {
-    public static let known = ["claude", "codex", "opencode"]
+    public static var known: [String] { AgentCatalog.all.map(\.program) }
 
     public static func installed() -> [String] { known.filter { ExecutableLocator.find($0) != nil } }
 

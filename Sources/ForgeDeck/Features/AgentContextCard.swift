@@ -10,7 +10,7 @@ struct AgentContextCard: View {
         let candidates = model.activeProducts.filter { candidate in candidate.id != product.id && !product.contextLinks.contains { $0.productID == candidate.id } }
         let agent = model.portfolio.settings.aiAgentProgram
         VStack(alignment: .leading, spacing: 0) {
-            CardHeader(title: "Agent context", subtitle: "Related repositories \(agent) can read when it starts here") {
+            CardHeader(title: "Agent context", subtitle: "Related repositories \(AgentCatalog.name(agent)) can read when it starts here") {
                 Menu("Link Product") {
                     ForEach(candidates) { candidate in Button(candidate.name) { model.link(candidate, to: product) } }
                 }
@@ -18,7 +18,7 @@ struct AgentContextCard: View {
                 Button("Copy Command") { model.copyAgentCommand(product) }.buttonStyle(.kit(.secondary, compact: true))
                     .disabled(product.isDemo || !product.hasLocal).help("Copies the agent command with its context flags, to paste in any terminal")
                 Button { model.openAgent(product) } label: {
-                    HStack(spacing: Space.xs) { Icon(.sparkle, size: 11); Text("Open \(agent)") }
+                    HStack(spacing: Space.xs) { Icon(.sparkle, size: 11); Text("Open \(AgentCatalog.name(agent))") }
                 }
                 .buttonStyle(.kit(.primary, compact: true)).disabled(product.isDemo || !product.hasLocal)
             }

@@ -99,10 +99,13 @@ struct SettingsView: View {
                         ForEach(editors) { Text($0.name).tag($0.bundleID) }
                     }
                     Picker("AI agent", selection: $model.portfolio.settings.aiAgentProgram) {
-                        ForEach(AgentPrograms.known, id: \.self) { Text(ExecutableLocator.find($0) == nil ? "\($0) (not installed)" : $0).tag($0) }
+                        ForEach(AgentCatalog.all) { spec in
+                            Text(ExecutableLocator.find(spec.program) == nil ? "\(spec.name) (not installed)" : spec.name).tag(spec.program)
+                        }
                     }
+                    AgentModelPicker(agent: model.portfolio.settings.aiAgentProgram)
                 } header: { Text("Open with") } footer: {
-                    Text("Folders open through macOS, so no Automation or Accessibility permission is needed. Ghostty, Warp, and Zed follow their documentation and were not exercised on a test Mac. An AI agent starts in the project folder: \(Brand.name) sends it nothing.")
+                    Text("The model applies each time the agent starts from \(Brand.name); Default uses the agent's own setting. Folders open through macOS, so no Automation or Accessibility permission is needed. Ghostty, Warp, and Zed follow their documentation and were not exercised on a test Mac. An AI agent starts in the project folder: \(Brand.name) sends it nothing.")
                 }
                 Section {
                     ForEach(model.portfolio.settings.projectRoots, id: \.self) { root in
@@ -201,6 +204,40 @@ struct SettingsView: View {
         .fitsContent(max: 620)
         .onChange(of: model.portfolio.settings) { model.save() }
         .onAppear { if tab == .diagnostics, model.doctorSteps[DoctorTarget.toolchain.id] == nil, !Runtime.isAutomated { model.runDoctor(.toolchain) } }
+    }
+}
+
+/// The model for one agent: the agent's own list when it has one, a few suggestions, or any name typed in.
+struct AgentModelPicker: View {
+    @Environment(AppModel.self) private var model
+    let agent: String
+    @State private var options: [(id: String, name: String)] = []
+    @State private var custom = ""
+
+    private var current: String { model.portfolio.settings.agentModels?[agent] ?? "" }
+
+    private func set(_ value: String) {
+        var models = model.portfolio.settings.agentModels ?? [:]
+        models[agent] = value.isEmpty ? nil : value
+        model.portfolio.settings.agentModels = models.isEmpty ? nil : models
+    }
+
+    var body: some View {
+        LabeledContent("Model") {
+            HStack {
+                Picker("", selection: Binding(get: { current }, set: { set($0) })) {
+                    Text("Default").tag("")
+                    ForEach(options, id: \.id) { option in Text(option.name == option.id ? option.id : "\(option.name)").tag(option.id) }
+                    if !current.isEmpty, !options.contains(where: { $0.id == current }) { Text(current).tag(current) }
+                }
+                .labelsHidden()
+                TextField("or type a model", text: $custom).frame(width: 140).onSubmit { set(custom.trimmingCharacters(in: .whitespaces)); custom = "" }
+            }
+        }
+        .task(id: agent) {
+            guard let spec = AgentCatalog.spec(agent) else { return }
+            options = Runtime.isAutomated ? spec.suggestedModels.map { (id: $0, name: $0) } : await AgentCatalog.models(spec)
+        }
     }
 }
 

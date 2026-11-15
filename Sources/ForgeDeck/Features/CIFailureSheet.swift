@@ -40,7 +40,7 @@ extension AppModel {
         do {
             let brief = try ciBrief(report, product: product)
             let bundle = try AgentContextBundle.write(for: product, checkout: checkout, portfolio: portfolio, cache: cache, location: contextLocation)
-            let command = CIFixPrompt.command(program: url, bundle: bundle, brief: brief, run: report.run)
+            let command = CIFixPrompt.command(program: url, bundle: bundle, brief: brief, run: report.run, model: portfolio.settings.model(for: program))
             sheet = nil
             if terminalsInApp {
                 runInTerminal(command, kind: .agent, title: "Fix \(report.run.workflow) · \(product.name)", product: product, checkout: checkout, directory: checkout.path)
@@ -126,7 +126,7 @@ struct CIFailureSheet: View {
                 Button("Close") { model.sheet = nil }.buttonStyle(.kit(.secondary)).keyboardShortcut(.cancelAction)
                 if let report, let product {
                     Button { model.fixWithAgent(report, product: product) } label: {
-                        HStack(spacing: Space.xs) { Icon(.sparkle, size: 11); Text("Fix with \(agent)") }
+                        HStack(spacing: Space.xs) { Icon(.sparkle, size: 11); Text("Fix with \(AgentCatalog.name(agent))") }
                     }
                     .buttonStyle(.kit(.primary)).keyboardShortcut(.defaultAction)
                     .disabled(!product.hasLocal || product.isDemo)

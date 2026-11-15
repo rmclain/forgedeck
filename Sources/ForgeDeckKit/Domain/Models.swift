@@ -503,6 +503,10 @@ public struct VariableDefinition: Codable, Identifiable, Hashable, Sendable {
 // MARK: Settings
 
 public struct AppSettings: Codable, Hashable, Sendable {
+    public func model(for agent: String) -> String? {
+        agentModels?[agent].flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+    }
+
     public var preferredTerminalBundleID = "com.apple.Terminal"
     public var preferredEditorBundleID = "com.microsoft.VSCode"
     public var projectRoots: [String] = []
@@ -516,6 +520,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
     /// "external" opens terminals in the preferred terminal app. nil or "embedded" opens them inside ForgeDeck.
     /// Optional so settings written before the in-app terminal still load.
     public var terminalPlacement: String?
+    /// The model each agent starts with, by program name. Missing or empty uses the agent's default.
+    public var agentModels: [String: String]?
     public var trustedExecutables: [String] = ["git", "npm", "pnpm", "yarn", "node", "swift", "python3", "php", "composer", "docker", "make", "cargo", "go"]
     public var appearance = "system"
     public init() {}

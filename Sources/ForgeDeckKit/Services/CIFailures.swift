@@ -325,17 +325,10 @@ public enum CIFixPrompt {
     }
 
     /// The agent's command with the opening message. Claude Code and Codex take it as their first prompt; OpenCode with --prompt.
-    public static func command(program: URL, bundle: AgentContextBundle, brief: URL, run: CIRun) -> [String] {
-        let message = opening(brief, run: run)
-        switch program.lastPathComponent {
-        case "claude":
-            return [program.path] + bundle.readableFolders.flatMap { ["--add-dir", $0] } + ["--append-system-prompt", bundle.pointer, message]
-        case "codex":
-            return [program.path, message]
-        case "opencode":
-            return [program.path, "--prompt", message, bundle.workingDirectory]
-        default:
-            return [program.path]
-        }
+    public static func command(program: URL, bundle: AgentContextBundle, brief: URL, run: CIRun, model: String? = nil) -> [String] {
+        // Agents without a system-prompt flag get the brief pointer alone: the brief already names the run.
+        let hasSystemPrompt = AgentCatalog.spec(program.lastPathComponent)?.systemPromptFlag != nil
+        return AgentCatalog.command(program: program, folders: bundle.readableFolders, pointer: hasSystemPrompt ? bundle.pointer : nil,
+                                    message: opening(brief, run: run), model: model, workingDirectory: bundle.workingDirectory)
     }
 }

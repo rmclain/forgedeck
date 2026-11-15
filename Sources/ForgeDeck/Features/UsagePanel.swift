@@ -47,6 +47,11 @@ struct UsagePanel: View {
                         EmptyState(icon: .chart, title: "No AI tools found", message: "Claude Code, Codex, and OpenCode keep usage logs on this Mac. None were found.", compact: true)
                     }
                     ForEach(model.usage) { tool in UsageCard(tool: tool) }
+                    let quiet = AgentCatalog.installed().filter { ["gemini", "agy"].contains($0.program) }.map(\.name)
+                    if !quiet.isEmpty, !Runtime.isSnapshot {
+                        Text("\(quiet.joined(separator: " and ")) \(quiet.count == 1 ? "is" : "are") installed but \(quiet.count == 1 ? "keeps" : "keep") no token counts on this Mac, so \(quiet.count == 1 ? "it is" : "they are") not shown.")
+                            .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
+                    }
                     Text("Read from the files these tools keep on this Mac: token counts and limits only, never message text. Nothing is sent anywhere. Updated every 5 minutes while open\(model.usageUpdatedAt.map { ", last \(RelativeTime.short($0, now: max(model.now, $0)))" } ?? "").")
                         .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
                 }

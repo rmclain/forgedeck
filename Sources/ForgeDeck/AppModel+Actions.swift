@@ -140,14 +140,14 @@ extension AppModel {
             return show("Could not write the context file: \(error.localizedDescription)", isError: true)
         }
         if terminalsInApp {
-            if runInTerminal(bundle.command(program: url), kind: .agent, title: "\(program) · \(product.name)", product: product, checkout: checkout, directory: checkout.path) {
+            if runInTerminal(bundle.command(program: url, model: portfolio.settings.model(for: program)), kind: .agent, title: "\(AgentCatalog.name(program)) · \(product.name)", product: product, checkout: checkout, directory: checkout.path) {
                 session(program, product: product, checkout: checkout, command: "ai-agent")
                 record("agent.start", product: product, detail: "agent=\(program) related=\(bundle.relatedNames.joined(separator: ",")) app=ForgeDeck")
             }
             return
         }
         Task {
-            let outcome = await launcher.run(command: bundle.command(program: url), in: checkout.path, terminalBundleID: terminalForCommands)
+            let outcome = await launcher.run(command: bundle.command(program: url, model: portfolio.settings.model(for: program)), in: checkout.path, terminalBundleID: terminalForCommands)
             if outcome.didOpen {
                 session(program, product: product, checkout: checkout, command: "ai-agent")
                 record("agent.start", product: product, detail: "agent=\(program) related=\(bundle.relatedNames.joined(separator: ","))")
@@ -216,7 +216,7 @@ extension AppModel {
         }
         do {
             let bundle = try AgentContextBundle.write(for: product, checkout: checkout, portfolio: portfolio, cache: cache, location: contextLocation)
-            copy(TerminalLauncher.copyCommand(directory: checkout.path, command: bundle.command(program: url)), message: "Copied the agent command")
+            copy(TerminalLauncher.copyCommand(directory: checkout.path, command: bundle.command(program: url, model: portfolio.settings.model(for: portfolio.settings.aiAgentProgram))), message: "Copied the agent command")
         } catch {
             show("Could not write the context file: \(error.localizedDescription)", isError: true)
         }

@@ -469,16 +469,7 @@ public struct AgentContextBundle: Sendable, Equatable {
 
     /// The agent's command line, as an argument array. Claude Code gets the folders with --add-dir and the
     /// pointer with --append-system-prompt. Codex and OpenCode get the pointer as their first prompt.
-    public func command(program: URL) -> [String] {
-        switch program.lastPathComponent {
-        case "claude":
-            return [program.path] + readableFolders.flatMap { ["--add-dir", $0] } + ["--append-system-prompt", pointer]
-        case "opencode":
-            return [program.path, "--prompt", pointer, workingDirectory]
-        case "codex":
-            return [program.path, pointer]
-        default:
-            return [program.path]
-        }
+    public func command(program: URL, model: String? = nil) -> [String] {
+        AgentCatalog.command(program: program, folders: readableFolders, pointer: pointer, message: nil, model: model, workingDirectory: workingDirectory)
     }
 }

@@ -88,7 +88,7 @@ public struct CLI: Sendable {
       \(Brand.cliName) exec --product <product> --environment <name> --profile <name> -- <program> [args...]
       \(Brand.cliName) context <product> [--write]
       \(Brand.cliName) pack <product> [--related] [--checkout <name>]
-      \(Brand.cliName) agent <product> [--agent claude|codex|opencode] [--print]
+      \(Brand.cliName) agent <product> [--agent claude|codex|opencode|gemini|agy] [--model <name>] [--print]
       \(Brand.cliName) usage                      (AI tool usage and limits on this Mac)
       \(Brand.cliName) ci <product> [--run <id>] [--brief | --fix [--agent <name>] [--print]]
       \(Brand.cliName) links <product> [--json]
@@ -182,7 +182,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -562,7 +562,7 @@ public struct CLI: Sendable {
                 let cache = store.loadCache()
                 let brief = try CIFixPrompt.write(report, product: product, checkout: checkout, git: cache.git[checkout.id], location: contextLocation)
                 let bundle = try AgentContextBundle.write(for: product, checkout: checkout, portfolio: portfolio, cache: cache, location: contextLocation)
-                let command = CIFixPrompt.command(program: program, bundle: bundle, brief: brief, run: run)
+                let command = CIFixPrompt.command(program: program, bundle: bundle, brief: brief, run: run, model: args.flags["model"] ?? portfolio.settings.model(for: name))
                 if args.switches.contains("print") {
                     io.out(TerminalLauncher.copyCommand(directory: checkout.path, command: command))
                     return CLIExit.ok
@@ -778,7 +778,7 @@ public struct CLI: Sendable {
             io.err("error: \(error)")
             return CLIExit.failure
         }
-        let command = bundle.command(program: program)
+        let command = bundle.command(program: program, model: args.flags["model"] ?? portfolio.settings.model(for: name))
         if args.switches.contains("print") {
             io.out(TerminalLauncher.copyCommand(directory: bundle.workingDirectory, command: command))
             return CLIExit.ok

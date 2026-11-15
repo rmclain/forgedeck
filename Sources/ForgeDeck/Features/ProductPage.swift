@@ -608,7 +608,7 @@ struct DevelopmentTab: View {
                             IconButton(.terminal, label: "Open Terminal") { model.openTerminal(product, checkout: checkout) }
                             IconButton(.code, label: "Open in Editor") { model.openEditor(product, checkout: checkout) }
                             IconButton(.finder, label: "Reveal in Finder") { model.reveal(product, checkout: checkout) }
-                            IconButton(.sparkle, label: "Open with \(model.portfolio.settings.aiAgentProgram)") { model.openAgent(product, checkout: checkout) }
+                            IconButton(.sparkle, label: "Open with \(AgentCatalog.name(model.portfolio.settings.aiAgentProgram))") { model.openAgent(product, checkout: checkout) }
                             IconButton(.download, label: "Fetch from the remote") { model.fetch(checkout, in: product) }
                         }
                         .disabled(product.isDemo)

@@ -62,11 +62,23 @@ with `graphify query`. A graph answers structural questions more cheaply than re
 
 ## Agents
 
-- **Claude Code:** `--add-dir` for the context folder, the pack folder (when a pack is used),
-  and each related checkout, plus `--append-system-prompt` with the pointer.
-- **Codex:** started in the checkout with the pointer as its first prompt. It has no `--add-dir`,
-  so related checkouts are reachable only by path.
-- **OpenCode:** `--prompt` with the pointer, and the checkout as its directory.
+Choose the agent and its model in Settings > Launching. A model left on Default uses the agent's
+own setting. Antigravity's list comes from `agy models`; Claude Code offers opus, sonnet, and
+haiku; any other name can be typed. `forgedeck agent <product> --agent <name> --model <model>`
+overrides both for one run. The catalog is `Sources/ForgeDeckKit/Services/AgentLaunch.swift`.
+
+| Agent | Related folders | First message | Model |
+| --- | --- | --- | --- |
+| Claude Code (`claude`) | `--add-dir` | positional; the CONTEXT.md pointer goes in `--append-system-prompt` | `--model` |
+| Codex (`codex`) | none: reachable by path | positional | `--model` |
+| OpenCode (`opencode`) | none | `--prompt`, then the folder | `--model` |
+| Gemini CLI (`gemini`) | `--include-directories` | `--prompt-interactive` | `--model` |
+| Antigravity (`agy`) | `--add-dir` | `--prompt-interactive` | `--model` |
+
+Agents without a system-prompt flag get the pointer at the start of their first message. On
+2026-11-15, agy accepted `--add-dir` and `--model gemini-3.8-flash-low` and answered a one-line
+prompt. Gemini CLI accepted its flags but was not signed in on this Mac: run `gemini` once to
+log in.
 
 ## Safety
 
