@@ -212,6 +212,11 @@ final class AppModel {
     var toolsVersion = 0
     /// Bumped after a link changes, to re-read the file system.
     var linksVersion = 0
+    // AI usage panel
+    var usage: [ToolUsage] = []
+    var usageUpdatedAt: Date?
+    var usageLoading = false
+    var usagePanelVisible = !Runtime.isAutomated && UserDefaults.standard.bool(forKey: "usage.panel")
     var isRefreshingAll = false
     var lastRefresh: Date?
     var isOnline = true

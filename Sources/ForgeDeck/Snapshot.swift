@@ -56,7 +56,14 @@ enum Snapshot {
                     model.sheet = .ciFailure(productID: product.id, runID: nil)
                 }
             },
+            Shot(name: "usage-panel", wait: 1.2) { model in
+                model.toast = nil
+                model.route = .overview
+                model.usagePanelVisible = true
+                model.refreshUsage()
+            },
             Shot(name: "terminal-dock") { model in
+                model.usagePanelVisible = false
                 model.toast = nil
                 model.route = .overview
                 guard model.terminals.sessions.isEmpty else { return }

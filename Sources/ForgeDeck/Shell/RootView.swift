@@ -17,7 +17,9 @@ struct RootView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Ink.window)
+            if model.usagePanelVisible { UsagePanel().transition(.move(edge: .trailing)) }
         }
+        .animation(Motion.pop, value: model.usagePanelVisible)
         .overlay { SheetHost() }
         .overlay { if model.paletteOpen { CommandPalette() } }
         .overlay(alignment: .bottom) {
@@ -403,6 +405,7 @@ struct TopBar: View {
                         .padding(.top, 2).allowsHitTesting(false)
                 }
             }
+            IconButton(.gauge, label: model.usagePanelVisible ? "Hide AI usage (⌘⇧U)" : "Show AI usage (⌘⇧U)", kind: .toolbar) { model.toggleUsagePanel() }
             IconButton(.bell, label: "\(model.attentionIncidents.count) alerts need attention", kind: .toolbar) { model.go(.activity) }
                 .overlay(alignment: .topTrailing) {
                     if !model.attentionIncidents.isEmpty {

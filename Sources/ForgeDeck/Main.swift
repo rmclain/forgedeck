@@ -138,6 +138,8 @@ struct AppCommands: Commands {
                 else { model.terminals.isVisible.toggle() }
             }
             .keyboardShortcut("`")
+            Button(model.usagePanelVisible ? "Hide AI Usage" : "Show AI Usage") { model.toggleUsagePanel() }
+                .keyboardShortcut("u", modifiers: [.command, .shift])
             Button("Refresh") { model.refreshCurrentPage() }.keyboardShortcut("r")
             Divider()
             Button("Overview") { model.go(.overview) }.keyboardShortcut("1")

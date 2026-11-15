@@ -46,7 +46,7 @@ public enum CLIExit {
 
 public struct CLI: Sendable {
     public static let version = "0.1"
-    public static let commands = ["list", "status", "open", "doctor", "env", "actions", "exec", "context", "pack", "agent", "links", "link", "ci", "help", "version"]
+    public static let commands = ["list", "status", "open", "doctor", "env", "actions", "exec", "context", "pack", "agent", "links", "link", "ci", "usage", "help", "version"]
 
     public var store: PortfolioStore
     public var io: CLIOutput
@@ -89,6 +89,7 @@ public struct CLI: Sendable {
       \(Brand.cliName) context <product> [--write]
       \(Brand.cliName) pack <product> [--related] [--checkout <name>]
       \(Brand.cliName) agent <product> [--agent claude|codex|opencode] [--print]
+      \(Brand.cliName) usage                      (AI tool usage and limits on this Mac)
       \(Brand.cliName) ci <product> [--run <id>] [--brief | --fix [--agent <name>] [--print]]
       \(Brand.cliName) links <product> [--json]
       \(Brand.cliName) link <product> --site <local site> [--checkout <name>] [--remove]
@@ -201,6 +202,7 @@ public struct CLI: Sendable {
         case "agent": return await agent(args)
         case "links": return links(args)
         case "ci": return await ci(args)
+        case "usage": return usage()
         case "link": return link(args)
         default:
             io.err("error: unknown command \"\(command)\". Run `\(Brand.cliName) help`.")
@@ -588,6 +590,33 @@ public struct CLI: Sendable {
             io.err("error: \(error)")
             return CLIExit.failure
         }
+    }
+
+    /// AI tool usage from the logs those tools keep on this Mac. Numbers only.
+    private func usage() -> Int32 {
+        let tools = AIUsageReader.all()
+        guard !tools.isEmpty else {
+            io.out("No Claude Code, Codex, or OpenCode data was found on this Mac.")
+            return CLIExit.ok
+        }
+        for tool in tools {
+            io.out("\(tool.tool)\(tool.plan.map { " (\($0))" } ?? "") · \(tool.source == .reportedByTool ? "limits reported by the tool" : "counted from local logs")")
+            for window in tool.windows {
+                if window.hasReset() {
+                    io.out("  \(window.name): reset \(RelativeTime.short(window.resetsAt)) (was \(Int(window.usedPercent))% used when last seen \(RelativeTime.short(window.observedAt)))")
+                } else {
+                    io.out("  \(window.name): \(Int(window.usedPercent))% used, \(Int(100 - window.usedPercent))% left, resets \(RelativeTime.short(window.resetsAt))")
+                }
+            }
+            if let block = tool.block, let end = tool.blockEnd {
+                io.out("  This 5-hour block: \(TokenFormat.short(block.fresh)) tokens\(tool.largestBlock.map { " (\(Int(Double(block.fresh) / Double(max(1, $0)) * 100))% of your largest block)" } ?? ""), ends \(RelativeTime.short(end))")
+            }
+            io.out("  Today: \(TokenFormat.short(tool.today.fresh)) tokens + \(TokenFormat.short(tool.today.cacheRead)) cache reads\(tool.costToday.map { String(format: ", $%.2f est.", $0) } ?? "")")
+            for model in tool.byModel.prefix(3) { io.out("    \(model.model): \(TokenFormat.short(model.tokens.fresh))") }
+            io.out("  Last 7 days: " + tool.daily.map { $0.map(TokenFormat.short) ?? "—" }.joined(separator: " "))
+            if let last = tool.lastActivity { io.out("  Last activity: \(RelativeTime.short(last))") }
+        }
+        return CLIExit.ok
     }
 
     public struct LinkRow: Codable, Sendable {
