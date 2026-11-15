@@ -54,11 +54,12 @@ struct RootView: View {
             case .infrastructure: InfrastructurePage()
             case .git: GitPage()
             case .terminals: TerminalsPage()
+            case .toolbox: ToolboxPage()
             case .secrets: SecretsPage()
             case .activity: ActivityPage()
             case .product(let id):
                 if let product = model.product(id) { ProductPage(product: product) } else {
-                    EmptyState(icon: .projects, title: "This product is gone", message: "It was removed.", cta: "All Projects") { model.go(.projects) }
+                    EmptyState(icon: .projects, title: "This product is gone", message: "It was removed.", cta: "All Products") { model.go(.projects) }
                 }
             }
         }
@@ -182,7 +183,7 @@ struct Sidebar: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack {
-                    Text("Projects").kitType(.metaStrong, Ink.text3)
+                    Text("Products").kitType(.metaStrong, Ink.text3)
                     Spacer()
                     Button { model.sheet = .addProduct } label: { Icon(.plus, size: 11, weight: .semibold).foregroundStyle(Ink.text3) }
                         .buttonStyle(.plain).help("Add Product (⌘N)").accessibilityLabel("Add Product")
@@ -294,16 +295,17 @@ struct TopBar: View {
     @Environment(AppModel.self) private var model
 
     private var titles: (String, String) {
-        if let product = model.currentProduct { return (product.name, "Projects › \(product.group)") }
+        if let product = model.currentProduct { return (product.name, "Products › \(product.group)") }
         let count = model.activeProducts.count
         switch model.route {
         case .overview: return ("Overview", model.organizationName)
-        case .projects: return ("Projects", "\(count) active · \(model.portfolio.groups.count) group\(model.portfolio.groups.count == 1 ? "" : "s")")
+        case .projects: return ("Products", "\(count) active · \(model.portfolio.groups.count) group\(model.portfolio.groups.count == 1 ? "" : "s")")
         case .deployments: return ("Deployments", "What runs where, and how we know")
         case .leads: return ("Leads & Metrics", "From connected sources")
         case .infrastructure: return ("Infrastructure", "Health, connections, hosts")
         case .git: return ("Git & CI", "\(model.activeProducts.flatMap(\.checkouts).count) checkouts")
         case .terminals: return ("Terminals & Actions", "Launchers, profiles, recipes")
+        case .toolbox: return ("Toolbox", "Tools that save tokens or check repositories")
         case .secrets: return ("Secrets Vault", "\(model.portfolio.variables.count) variables")
         case .activity: return ("Activity", "\(model.attentionIncidents.count) need attention")
         case .product: return ("Product", "")

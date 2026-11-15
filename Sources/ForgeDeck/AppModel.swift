@@ -5,18 +5,19 @@ import Observation
 import SwiftUI
 
 enum Route: Hashable {
-    case overview, projects, deployments, leads, infrastructure, git, terminals, secrets, activity
+    case overview, projects, deployments, leads, infrastructure, git, terminals, toolbox, secrets, activity
     case product(UUID)
 
     var title: String {
         switch self {
         case .overview: "Overview"
-        case .projects: "Projects"
+        case .projects: "Products"
         case .deployments: "Deployments"
         case .leads: "Leads & Metrics"
         case .infrastructure: "Infrastructure"
         case .git: "Git & CI"
         case .terminals: "Terminals & Actions"
+        case .toolbox: "Toolbox"
         case .secrets: "Secrets Vault"
         case .activity: "Activity"
         case .product: "Product"
@@ -32,13 +33,14 @@ enum Route: Hashable {
         case .infrastructure: .infra
         case .git: .branch
         case .terminals: .terminal
+        case .toolbox: .wrench
         case .secrets: .secrets
         case .activity: .activity
         }
     }
 
     /// Pages in the sidebar, in order.
-    static let primary: [Route] = [.overview, .projects, .deployments, .leads, .infrastructure, .git, .terminals, .secrets, .activity]
+    static let primary: [Route] = [.overview, .projects, .deployments, .leads, .infrastructure, .git, .terminals, .toolbox, .secrets, .activity]
 
     var key: String {
         switch self {
@@ -202,6 +204,8 @@ final class AppModel {
     // Work in progress
     var refreshing: Set<UUID> = []
     var packing: Set<UUID> = []
+    /// Bumped to re-check which tools are installed.
+    var toolsVersion = 0
     var isRefreshingAll = false
     var lastRefresh: Date?
     var isOnline = true

@@ -113,7 +113,7 @@ struct SettingsView: View {
                             model.portfolio.settings.projectRoots.append(url.path)
                         }
                     }
-                } header: { Text("Project folders") } footer: {
+                } header: { Text("Code folders") } footer: {
                     Text("A list of the folders you keep projects in, for your own reference. Nothing is scanned until you choose folders in Add Product.")
                 }
             case .data:

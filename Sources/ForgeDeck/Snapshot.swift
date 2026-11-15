@@ -34,6 +34,7 @@ enum Snapshot {
             Shot(name: "infrastructure-connections") { $0.route = .infrastructure; $0.infraTab = .connections },
             Shot(name: "git") { $0.route = .git },
             Shot(name: "terminals") { $0.route = .terminals },
+            Shot(name: "toolbox") { $0.route = .toolbox },
             Shot(name: "secrets") { $0.route = .secrets },
             Shot(name: "activity") { $0.route = .activity },
             Shot(name: "production-context") { $0.route = .overview; $0.context = .production },

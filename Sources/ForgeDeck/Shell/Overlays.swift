@@ -43,7 +43,7 @@ extension AppModel {
             commands.append(PaletteCommand(id: "refresh-\(product.id)", label: "Refresh \(product.name)", group: "Product", icon: .sync, kbd: "⌘R") { Task { await self.refresh(product) } })
         }
         for product in activeProducts where product.id != current?.id {
-            commands.append(PaletteCommand(id: "open-\(product.id)", label: "Open \(product.name)", group: "Projects", icon: .projects) { self.open(product) })
+            commands.append(PaletteCommand(id: "open-\(product.id)", label: "Open \(product.name)", group: "Products", icon: .projects) { self.open(product) })
         }
         for product in activeProducts where product.id != current?.id && product.hasLocal && !product.isDemo {
             commands.append(PaletteCommand(id: "term-\(product.id)", label: "Open Terminal · \(product.name)", group: "Local", icon: .terminal) { self.openTerminal(product) })

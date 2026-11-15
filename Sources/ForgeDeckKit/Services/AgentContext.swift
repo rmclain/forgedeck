@@ -445,7 +445,9 @@ public struct AgentContextBundle: Sendable, Equatable {
         \(names.isEmpty ? "No related products are linked." : "Related products: \(names.joined(separator: ", ")). Their checkouts are readable, so read the real files when you need them; the briefs below are a map, not the source.")
         Use a compressed pack only when you need code detail across a whole repository. Do not change files in a related repository unless asked.
         """
-        let text = Redactor().redact(([header] + sections).joined(separator: "\n\n---\n\n")) + "\n"
+        let hints = Toolbox.agentHints()
+        let tools = hints.isEmpty ? [] : ["## Tools on this Mac\n\nCheaper than reading whole files:\n\n" + hints.map { "- \($0)" }.joined(separator: "\n")]
+        let text = Redactor().redact(([header] + sections + tools).joined(separator: "\n\n---\n\n")) + "\n"
         let folder = location.productFolder(product)
         try location.prepare(folder)
         let file = location.contextFile(product)

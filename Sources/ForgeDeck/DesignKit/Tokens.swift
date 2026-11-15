@@ -225,6 +225,7 @@ enum KitIcon: String {
     case download = "arrow.down.circle"
     case info = "info.circle"
     case hammer = "hammer"
+    case wrench = "wrench.and.screwdriver"
     case xmark = "xmark"
 }
 

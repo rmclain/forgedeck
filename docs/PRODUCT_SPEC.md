@@ -136,3 +136,13 @@ Cmd+O acts only when a product page is open. With several checkouts it opens the
 - Site links use `.example` domains. The fixture repository URLs use the invented owner `northwind-demo` on `github.com`; no request is ever sent to them.
 - Demo products are left out of a configuration export.
 - The demo revenue figures are fixture values labeled Demo. For real products, revenue appears only when the product's own metrics source reports `mrr_cents`.
+
+
+## Words used in the app
+
+- **Product**: one thing you build and run. It can hold several repositories (components), local
+  checkouts, and environments. The app used to say "Projects" for the same list; it now says
+  Products everywhere.
+- **Group**: a collection of products, like "SaaS Products" or "Client Work". Groups are the
+  sidebar sections and the filter chips. A product belongs to one group.
+- **Component / checkout**: a repository inside a product, and a folder on this Mac that holds it.

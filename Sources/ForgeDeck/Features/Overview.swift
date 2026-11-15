@@ -352,7 +352,7 @@ struct OverviewPage: View {
     private var projects: some View {
         VStack(alignment: .leading, spacing: Space.md) {
             HStack(spacing: Space.sm) {
-                Text("Projects").kitType(.cardTitle)
+                Text("Products").kitType(.cardTitle)
                 Text("\(filtered.count)").kitType(.label, Ink.text3)
                 Spacer(minLength: Space.sm)
                 ScrollView(.horizontal, showsIndicators: false) {
