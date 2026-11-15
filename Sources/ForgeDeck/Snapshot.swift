@@ -118,7 +118,7 @@ enum Snapshot {
         let env = Runtime.environment
         guard let dir = env["APP_SNAPSHOT"], !dir.isEmpty else { return }
         guard StoreLocation.isOverridden() else {
-            print("SNAPSHOT refused: set FORGEDECK_HOME to a folder in /tmp")
+            print("SNAPSHOT refused: set FORGEDECK_HOME to a temporary folder")
             NSApp.terminate(nil)
             return
         }

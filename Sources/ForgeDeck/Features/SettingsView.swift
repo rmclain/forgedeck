@@ -114,7 +114,7 @@ struct SettingsView: View {
                         }
                     }
                 } header: { Text("Project folders") } footer: {
-                    Text("Folders you scan often. Add Product offers them first. Nothing is scanned until you ask.")
+                    Text("A list of the folders you keep projects in, for your own reference. Nothing is scanned until you choose folders in Add Product.")
                 }
             case .data:
                 Section {

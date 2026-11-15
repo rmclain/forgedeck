@@ -488,6 +488,12 @@ extension AppModel {
                             return
                         }
                         if definition.isSecret, let reference = definition.credential {
+                            // A production secret needs the person at this Mac, the same as `forgedeck exec`.
+                            if target.tier.isProduction, portfolio.settings.requireAuthForProductionSecrets, secrets.isEmpty,
+                               !(await DeviceOwnerAuthorizer().confirm(reason: "give \(recipe.label) the production secret \(variable.key) for \(product.name)")) {
+                                finishLog(logID, output: "Authentication was cancelled. Nothing ran.", exit: 77, recipe: recipe, product: product)
+                                return
+                            }
                             guard let value = try? await credentials.value(for: reference) else {
                                 finishLog(logID, output: "The secret \(variable.key) could not be read.", exit: 77, recipe: recipe, product: product)
                                 return

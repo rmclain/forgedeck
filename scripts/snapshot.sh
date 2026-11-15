@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Every page in light and dark, at the default size and at the compact size, into docs/screenshots-raw.
+# Every page in light and dark, at the default size and at the compact size, into /tmp/ForgeDeck-shots*.
 set -u
 cd ${0:A:h:h}
 tools/snap.sh

@@ -1,6 +1,5 @@
 import AppKit
 import ForgeDeckKit
-import SwiftData
 import SwiftUI
 
 // ForgeDeck

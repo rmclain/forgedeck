@@ -37,7 +37,7 @@ enum Route: Hashable {
         }
     }
 
-    /// Pages in the sidebar, in order. The last four appear once there is a product.
+    /// Pages in the sidebar, in order.
     static let primary: [Route] = [.overview, .projects, .deployments, .leads, .infrastructure, .git, .terminals, .secrets, .activity]
 
     var key: String {

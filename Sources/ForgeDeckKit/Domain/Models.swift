@@ -156,7 +156,7 @@ public struct SSHHostConfig: Codable, Identifiable, Hashable, Sendable {
     /// A Host alias from the user's own ~/.ssh/config. Keys stay with the SSH agent.
     public var alias = ""
     public var label = ""
-    /// Ids from SSHProbeCommand.catalog. Nothing else can run.
+    /// The probes shown by default for this host. Every probe comes from the fixed SSHProbeCommand.catalog.
     public var allowedProbeIDs: [String] = ["uptime"]
     /// Optional release file the host writes during deploy, read with `cat`.
     public var releaseFilePath: String?

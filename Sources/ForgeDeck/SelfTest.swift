@@ -14,7 +14,7 @@ enum SelfTest {
         guard requested else { return }
         setvbuf(stdout, nil, _IOLBF, 0)
         guard StoreLocation.isOverridden() else {
-            print("SELFTEST refused: set FORGEDECK_HOME to a folder in /tmp")
+            print("SELFTEST refused: set FORGEDECK_HOME to a temporary folder")
             finish(code: 1)
             return
         }

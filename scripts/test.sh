@@ -15,6 +15,6 @@ scripts/acceptance.sh || fail=1
 echo "== app self-test"
 ./build.sh >/dev/null 2>&1 || { echo "build failed"; exit 1; }
 tools/selftest.sh | tail -1 | grep -q "SELFTEST PASS" && echo "SELFTEST PASS" || { echo "SELFTEST FAIL"; fail=1; }
-echo "== grid lint"
-tools/grid-lint.sh | tail -1
+echo "== lint"
+scripts/lint.sh | tail -1 | grep -q "PASS lint" && echo "PASS lint" || { echo "FAIL lint"; fail=1; }
 exit $fail

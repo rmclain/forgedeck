@@ -217,6 +217,8 @@ public struct CompanionMetricsConnector: MetricProvider {
             var title: String?
             var value_cents: Int?
             var contact: String?
+            /// The companion packages send an already-masked contact as `label`.
+            var label: String?
         }
 
         var items: [Item]
@@ -252,7 +254,7 @@ public struct CompanionMetricsConnector: MetricProvider {
                     event.title = item.title ?? event.kind.title
                     event.sourceLabel = item.source ?? source.name
                     // Contact details are masked on arrival. The full value is never stored.
-                    event.maskedContact = item.contact.map { $0.contains("@") ? Masking.email($0) : Masking.generic($0) }
+                    event.maskedContact = item.contact.map { $0.contains("@") ? Masking.email($0) : Masking.generic($0) } ?? item.label
                     event.valueCents = item.value_cents
                     all.append(event)
                 }
