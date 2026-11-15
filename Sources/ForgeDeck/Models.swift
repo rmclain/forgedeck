@@ -53,7 +53,7 @@ final class AppModel {
     }
 
     func addItem(title: String = "") {
-        let item = Item(title: ItemTitle.clean(title))
+        let item = Item(title: title)
         if sidebar == .starred { item.isStarred = true }
         container.mainContext.insert(item)
         selection = item.id

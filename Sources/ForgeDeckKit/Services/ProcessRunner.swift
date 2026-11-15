@@ -1,0 +1,188 @@
+import Foundation
+
+// Every subprocess goes through here: an executable URL, an argument array, and a
+// working directory URL. Nothing is ever joined into a shell string.
+
+public struct ProcessRequest: Sendable {
+    public var executable: URL
+    public var arguments: [String]
+    public var workingDirectory: URL?
+    /// nil inherits the parent's environment. A value replaces it entirely.
+    public var environment: [String: String]?
+    public var timeout: TimeInterval
+    public var stdin: Data?
+    /// Output past this many bytes is dropped and `truncated` is set.
+    public var maxOutputBytes: Int
+
+    public init(executable: URL, arguments: [String] = [], workingDirectory: URL? = nil,
+                environment: [String: String]? = nil, timeout: TimeInterval = 30, stdin: Data? = nil,
+                maxOutputBytes: Int = 1_000_000) {
+        self.executable = executable
+        self.arguments = arguments
+        self.workingDirectory = workingDirectory
+        self.environment = environment
+        self.timeout = timeout
+        self.stdin = stdin
+        self.maxOutputBytes = maxOutputBytes
+    }
+}
+
+public struct ProcessResult: Sendable, Equatable {
+    public var exitCode: Int32
+    public var stdout: String
+    public var stderr: String
+    public var timedOut = false
+    public var truncated = false
+
+    public init(exitCode: Int32, stdout: String = "", stderr: String = "", timedOut: Bool = false, truncated: Bool = false) {
+        self.exitCode = exitCode
+        self.stdout = stdout
+        self.stderr = stderr
+        self.timedOut = timedOut
+        self.truncated = truncated
+    }
+
+    public var ok: Bool { exitCode == 0 && !timedOut }
+}
+
+public enum ProcessError: Error, CustomStringConvertible, Equatable {
+    case notFound(String)
+    case launchFailed(String)
+
+    public var description: String {
+        switch self {
+        case .notFound(let name): "\(name) is not installed or not executable"
+        case .launchFailed(let why): "could not start the process: \(why)"
+        }
+    }
+}
+
+public protocol ProcessRunning: Sendable {
+    func run(_ request: ProcessRequest) async throws -> ProcessResult
+}
+
+public struct SystemProcessRunner: ProcessRunning {
+    public init() {}
+
+    public func run(_ request: ProcessRequest) async throws -> ProcessResult {
+        guard FileManager.default.isExecutableFile(atPath: request.executable.path) else {
+            throw ProcessError.notFound(request.executable.lastPathComponent)
+        }
+        let process = Process()
+        process.executableURL = request.executable
+        process.arguments = request.arguments
+        process.currentDirectoryURL = request.workingDirectory
+        if let environment = request.environment { process.environment = environment }
+        let out = Pipe(), err = Pipe()
+        process.standardOutput = out
+        process.standardError = err
+        let input: Pipe? = request.stdin == nil ? nil : Pipe()
+        process.standardInput = input ?? FileHandle.nullDevice
+
+        let box = OutputBox(limit: request.maxOutputBytes)
+        out.fileHandleForReading.readabilityHandler = { handle in box.append(handle.availableData, stream: .out) }
+        err.fileHandleForReading.readabilityHandler = { handle in box.append(handle.availableData, stream: .err) }
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<ProcessResult, Error>) in
+                let timer = DispatchSource.makeTimerSource(queue: .global())
+                timer.schedule(deadline: .now() + request.timeout)
+                timer.setEventHandler {
+                    box.markTimedOut()
+                    if process.isRunning { process.terminate() }
+                }
+                process.terminationHandler = { finished in
+                    timer.cancel()
+                    out.fileHandleForReading.readabilityHandler = nil
+                    err.fileHandleForReading.readabilityHandler = nil
+                    // Whatever is still buffered in the pipes.
+                    box.append((try? out.fileHandleForReading.readToEnd()) ?? Data(), stream: .out)
+                    box.append((try? err.fileHandleForReading.readToEnd()) ?? Data(), stream: .err)
+                    continuation.resume(returning: box.result(exitCode: finished.terminationStatus))
+                }
+                do {
+                    try process.run()
+                    timer.resume()
+                    if let input, let data = request.stdin {
+                        input.fileHandleForWriting.write(data)
+                        try? input.fileHandleForWriting.close()
+                    }
+                } catch {
+                    timer.cancel()
+                    out.fileHandleForReading.readabilityHandler = nil
+                    err.fileHandleForReading.readabilityHandler = nil
+                    process.terminationHandler = nil
+                    continuation.resume(throwing: ProcessError.launchFailed(error.localizedDescription))
+                }
+            }
+        } onCancel: {
+            if process.isRunning { process.terminate() }
+        }
+    }
+}
+
+private final class OutputBox: @unchecked Sendable {
+    enum Stream { case out, err }
+    private let lock = NSLock()
+    private let limit: Int
+    private var out = Data()
+    private var err = Data()
+    private var truncated = false
+    private var timedOut = false
+
+    init(limit: Int) { self.limit = limit }
+
+    func append(_ data: Data, stream: Stream) {
+        guard !data.isEmpty else { return }
+        lock.withLock {
+            let used = out.count + err.count
+            let room = max(0, limit - used)
+            if data.count > room { truncated = true }
+            let slice = data.prefix(room)
+            if stream == .out { out.append(slice) } else { err.append(slice) }
+        }
+    }
+
+    func markTimedOut() { lock.withLock { timedOut = true } }
+
+    func result(exitCode: Int32) -> ProcessResult {
+        lock.withLock {
+            ProcessResult(exitCode: exitCode, stdout: String(decoding: out, as: UTF8.self),
+                          stderr: String(decoding: err, as: UTF8.self), timedOut: timedOut, truncated: truncated)
+        }
+    }
+}
+
+/// Finds programs without a shell.
+public enum ExecutableLocator {
+    public static let searchPaths = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin"]
+
+    public static func find(_ name: String, extraPaths: [String] = [],
+                            environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
+        if name.contains("/") {
+            return FileManager.default.isExecutableFile(atPath: name) ? URL(fileURLWithPath: name) : nil
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        var paths = extraPaths + searchPaths + ["\(home)/.local/bin", "\(home)/bin"]
+        paths += (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        var seen = Set<String>()
+        for dir in paths where seen.insert(dir).inserted {
+            let candidate = (dir as NSString).appendingPathComponent(name)
+            if FileManager.default.isExecutableFile(atPath: candidate) { return URL(fileURLWithPath: candidate) }
+        }
+        return nil
+    }
+}
+
+/// POSIX single-quote quoting, for the two places a shell string cannot be avoided:
+/// the `.command` launch script and the "Copy command" fallback.
+public enum ShellQuote {
+    public static func quote(_ text: String) -> String {
+        if !text.isEmpty, text.unicodeScalars.allSatisfy({ safe.contains($0) }) { return text }
+        return "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    public static func join(_ words: [String]) -> String { words.map(quote).joined(separator: " ") }
+
+    private static let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./=:@%+,")
+}
