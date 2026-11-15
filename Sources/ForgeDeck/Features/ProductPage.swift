@@ -545,6 +545,7 @@ struct DevelopmentTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.lg) {
             EvidenceChain(product: product)
+            InstallLinksCard(product: product)
             AgentContextCard(product: product)
             checkouts
             repositories

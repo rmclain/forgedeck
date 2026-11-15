@@ -46,7 +46,7 @@ public enum CLIExit {
 
 public struct CLI: Sendable {
     public static let version = "0.1"
-    public static let commands = ["list", "status", "open", "doctor", "env", "actions", "exec", "context", "pack", "agent", "help", "version"]
+    public static let commands = ["list", "status", "open", "doctor", "env", "actions", "exec", "context", "pack", "agent", "links", "link", "help", "version"]
 
     public var store: PortfolioStore
     public var io: CLIOutput
@@ -89,6 +89,8 @@ public struct CLI: Sendable {
       \(Brand.cliName) context <product> [--write]
       \(Brand.cliName) pack <product> [--related] [--checkout <name>]
       \(Brand.cliName) agent <product> [--agent claude|codex|opencode] [--print]
+      \(Brand.cliName) links <product> [--json]
+      \(Brand.cliName) link <product> --site <local site> [--checkout <name>] [--remove]
       \(Brand.cliName) help | version
 
     <product> is a slug from `\(Brand.cliName) list`.
@@ -178,7 +180,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -196,6 +198,8 @@ public struct CLI: Sendable {
         case "context": return context(args)
         case "pack": return await pack(args)
         case "agent": return await agent(args)
+        case "links": return links(args)
+        case "link": return link(args)
         default:
             io.err("error: unknown command \"\(command)\". Run `\(Brand.cliName) help`.")
             return CLIExit.usage
@@ -526,6 +530,85 @@ public struct CLI: Sendable {
     // MARK: context
 
     private var contextLocation: ContextLocation { ContextLocation(store: store.location) }
+
+    public struct LinkRow: Codable, Sendable {
+        public var site: String
+        public var path: String
+        public var checkout: String
+        public var state: String
+        public var tracked: Bool
+    }
+
+    private func links(_ args: Arguments) -> Int32 {
+        guard let portfolio = loadPortfolio(), let product = product(args.positional.first, in: portfolio) else { return CLIExit.failure }
+        let sites = InstallLinks.findWordPressSites(roots: InstallLinks.defaultSearchRoots(extra: portfolio.settings.projectRoots))
+        var rows: [LinkRow] = []
+        for link in product.installLinks {
+            guard let checkout = product.checkout(id: link.checkoutID) else { continue }
+            rows.append(LinkRow(site: link.siteName, path: link.linkPath, checkout: checkout.name, state: InstallLinks.state(of: link, checkout: checkout).title, tracked: true))
+        }
+        for checkout in product.checkouts {
+            for found in InstallLinks.existingLinks(into: checkout, sites: sites) where !rows.contains(where: { $0.path == found.linkPath }) {
+                rows.append(LinkRow(site: found.siteName, path: found.linkPath, checkout: checkout.name, state: "Linked by hand", tracked: false))
+            }
+            for suggestion in InstallLinks.suggestions(for: checkout, existing: product.installLinks, sites: sites) where !rows.contains(where: { $0.path == suggestion.link.linkPath }) {
+                rows.append(LinkRow(site: suggestion.site.name, path: suggestion.link.linkPath, checkout: checkout.name,
+                                    state: suggestion.hasCopy ? "Has its own copy\(suggestion.copyVersion.map { " (\($0))" } ?? "")" : "Not linked", tracked: false))
+            }
+        }
+        if args.switches.contains("json") {
+            io.out(json(rows))
+        } else if rows.isEmpty {
+            io.out("No install links, and no local WordPress site to suggest.")
+        } else {
+            for row in rows { io.out("\(row.state.padding(toLength: 22, withPad: " ", startingAt: 0))  \(row.site) · \(row.path)") }
+        }
+        return CLIExit.ok
+    }
+
+    /// Links a WordPress plugin or theme checkout into a local site, or removes that link. Never overwrites.
+    private func link(_ args: Arguments) -> Int32 {
+        guard let portfolio = loadPortfolio(), let product = product(args.positional.first, in: portfolio) else { return CLIExit.failure }
+        guard let siteName = args.flags["site"] else {
+            io.err("usage: \(Brand.cliName) link <product> --site <local site> [--checkout <name>] [--remove]")
+            return CLIExit.usage
+        }
+        let sites = InstallLinks.findWordPressSites(roots: InstallLinks.defaultSearchRoots(extra: portfolio.settings.projectRoots))
+        guard let site = sites.first(where: { $0.name.lowercased() == siteName.lowercased() }) else {
+            io.err("error: no local WordPress site \"\(siteName)\". Found: \(sites.map(\.name).joined(separator: ", "))")
+            return CLIExit.failure
+        }
+        let checkout = args.flags["checkout"].flatMap { name in product.checkouts.first { $0.name.lowercased() == name.lowercased() } } ?? product.primaryCheckout
+        guard let checkout, !product.isDemo else {
+            io.err("error: \(product.name) has no local checkout.")
+            return CLIExit.failure
+        }
+        guard let package = InstallLinks.package(at: checkout.path) else {
+            io.err("error: \(checkout.name) has no WordPress plugin or theme header. Use the app's Link into Folder for other folders.")
+            return CLIExit.failure
+        }
+        var link = InstallLink()
+        link.checkoutID = checkout.id
+        link.kind = package.kind
+        link.destinationFolder = package.kind == .wordpressTheme ? site.themesFolder : site.pluginsFolder
+        link.linkName = (checkout.path as NSString).lastPathComponent
+        link.siteName = site.name
+        do {
+            if args.switches.contains("remove") {
+                try InstallLinks.remove(link, checkout: checkout)
+                io.out("Removed \(link.linkPath). \(checkout.name) was not touched.")
+            } else {
+                try InstallLinks.create(link, checkout: checkout)
+                io.out("Linked \(link.linkPath) → \(checkout.path)")
+                io.err("Track it in \(Brand.name) from the product's Install links card.")
+            }
+            exec.audit.record(AuditEvent(actor: "cli", action: args.switches.contains("remove") ? "link.remove" : "link.create", product: product.slug, detail: "site=\(site.name)"))
+            return CLIExit.ok
+        } catch {
+            io.err("error: \(error)")
+            return CLIExit.failure
+        }
+    }
 
     private func context(_ args: Arguments) -> Int32 {
         guard let portfolio = loadPortfolio(), let product = product(args.positional.first, in: portfolio) else { return CLIExit.failure }

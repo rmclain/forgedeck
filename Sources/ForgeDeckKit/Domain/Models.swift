@@ -289,6 +289,8 @@ public struct Product: Codable, Identifiable, Hashable, Sendable {
     public var profiles: [TerminalProfile] = []
     /// Related products an agent gets context for when it starts in this product.
     public var contextLinks: [ContextLink] = []
+    /// Symlinks from this product's checkouts into folders that load them, like a local WordPress site.
+    public var installLinks: [InstallLink] = []
 
     public init() {}
 
@@ -503,7 +505,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
 }
 
 public struct Portfolio: Codable, Sendable {
-    public static let currentSchemaVersion = 3
+    public static let currentSchemaVersion = 4
     public var schemaVersion = Portfolio.currentSchemaVersion
     public var organizations: [Organization] = [Organization()]
     public var products: [Product] = []

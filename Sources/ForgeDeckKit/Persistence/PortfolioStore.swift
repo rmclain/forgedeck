@@ -109,6 +109,14 @@ public enum PortfolioMigrator {
                 }
                 json["products"] = products
             }
+        case 3:
+            // v4 adds install links (symlinks into local sites).
+            if var products = json["products"] as? [JSON] {
+                for index in products.indices where products[index]["installLinks"] == nil {
+                    products[index]["installLinks"] = [JSON]()
+                }
+                json["products"] = products
+            }
         default:
             break
         }
@@ -139,6 +147,9 @@ public enum IntegrityChecker {
             for recipe in product.recipes {
                 if let id = recipe.checkoutID, !checkouts.contains(id) { problems.append("\(product.slug): recipe \(recipe.label) points at a missing checkout") }
                 if let id = recipe.environmentID, !environments.contains(id) { problems.append("\(product.slug): recipe \(recipe.label) points at a missing environment") }
+            }
+            for link in product.installLinks where link.checkoutID.map({ !checkouts.contains($0) }) ?? true {
+                problems.append("\(product.slug): install link \(link.linkName) points at a missing checkout")
             }
             for link in product.contextLinks where link.productID == product.id {
                 problems.append("\(product.slug): links to itself for context")
@@ -177,6 +188,7 @@ public enum IntegrityChecker {
                 if !checkouts.contains(product.recipes[i].checkoutID ?? UUID()) { product.recipes[i].checkoutID = nil }
                 if !environments.contains(product.recipes[i].environmentID ?? UUID()) { product.recipes[i].environmentID = nil }
             }
+            product.installLinks.removeAll { link in link.checkoutID.map { !checkouts.contains($0) } ?? true }
             for i in product.profiles.indices {
                 if !checkouts.contains(product.profiles[i].checkoutID ?? UUID()) { product.profiles[i].checkoutID = nil }
                 if !environments.contains(product.profiles[i].environmentID ?? UUID()) { product.profiles[i].environmentID = nil }

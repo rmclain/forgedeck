@@ -175,7 +175,7 @@ import Testing
         let v2 = #"{"schemaVersion":2,"products":[{"id":"6E6B4B9C-1D2B-4D59-9A2E-1C1F8E4A1B01","slug":"a","name":"A","tagline":"","notes":"","group":"G","tags":[],"stack":[],"links":[],"isFavorite":false,"lifecycle":"active","hue":1,"monogram":"A","createdAt":"2026-11-01T00:00:00Z","isDemo":false,"components":[],"repositories":[],"checkouts":[],"environments":[],"recipes":[],"profiles":[]}],"organizations":[],"connections":[],"variables":[],"settings":{}}"#
         let migrated = try PortfolioMigrator.migrate(Data(v2.utf8))
         let json = try JSONSerialization.jsonObject(with: migrated) as! [String: Any]
-        #expect(json["schemaVersion"] as? Int == 3)
+        #expect(json["schemaVersion"] as? Int == Portfolio.currentSchemaVersion)
         #expect(((json["products"] as! [[String: Any]])[0]["contextLinks"] as? [Any])?.isEmpty == true)
 
         var portfolio = Portfolio()

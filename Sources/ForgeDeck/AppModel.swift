@@ -206,6 +206,8 @@ final class AppModel {
     var packing: Set<UUID> = []
     /// Bumped to re-check which tools are installed.
     var toolsVersion = 0
+    /// Bumped after a link changes, to re-read the file system.
+    var linksVersion = 0
     var isRefreshingAll = false
     var lastRefresh: Date?
     var isOnline = true

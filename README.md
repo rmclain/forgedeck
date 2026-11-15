@@ -103,3 +103,4 @@ No production system, real private repository, DNS record, or remote data was to
 
 Agent context across repositories: [docs/AGENT_CONTEXT.md](docs/AGENT_CONTEXT.md).
 Toolbox of token-saving and repository tools: [docs/TOOLBOX.md](docs/TOOLBOX.md).
+Link WordPress plugins and themes into local sites: [docs/INSTALL_LINKS.md](docs/INSTALL_LINKS.md).
