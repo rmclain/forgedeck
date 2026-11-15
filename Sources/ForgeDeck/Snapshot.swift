@@ -48,6 +48,23 @@ enum Snapshot {
                                                    footnote: "This is written to the audit log.", isProduction: true, confirmLabel: "Hold to Run") {})
             },
             Shot(name: "toast") { $0.sheet = nil; $0.show("Opened lumen in Terminal") },
+            Shot(name: "terminal-dock") { model in
+                model.toast = nil
+                model.route = .overview
+                guard model.terminals.sessions.isEmpty else { return }
+                let folder = model.store.location.directory.path
+                // A fixed, harmless script, so the picture is the same on every Mac.
+                let script = "print -P '%F{green}~/code/lumen%f on %F{magenta}main%f'; print 'npm run dev'; print; print '  ▲ Next.js 15 ready on http://localhost:3000'; print '  ✓ Compiled /dashboard in 412 ms'; sleep 600"
+                if let launch = TerminalLaunch.command(["/bin/zsh", "-f", "-c", script], kind: .recipe, title: "Start Dev Server", in: folder),
+                   let lumen = model.products.first(where: { $0.slug == "lumen" }) {
+                    model.terminals.open(launch, productID: lumen.id, checkoutID: lumen.primaryCheckout?.id)
+                }
+                if let shell = TerminalLaunch.command(["/bin/zsh", "-f"], kind: .shell, title: "Beacon", in: folder),
+                   let beacon = model.products.first(where: { $0.slug == "beacon" }) {
+                    model.terminals.open(shell, productID: beacon.id, checkoutID: nil)
+                }
+                if let first = model.terminals.sessions.first { model.terminals.selectedID = first.id }
+            },
         ]
         return shots
     }
@@ -163,6 +180,9 @@ enum Snapshot {
                 model.sheet = nil
                 model.paletteOpen = false
                 model.toast = nil
+                model.terminals.terminateAll()
+                model.terminals.sessions = []
+                model.terminals.isVisible = false
             }
             if only == nil || only?.contains("settings") == true {
                 let main = NSApp.windows.first { $0.canBecomeMain && !$0.isSheet }

@@ -87,6 +87,7 @@ struct ProductPage: View {
                         StatusPill(model.badge(product), large: true)
                         if product.isDemo { DemoBadge() }
                         if product.isArchived { TagBadge("Archived") }
+                        TerminalIndicator(product: product)
                     }
                     Text(product.tagline.isEmpty ? "No description yet" : product.tagline).kitType(.body, Ink.text2).lineLimit(2)
                     HStack(spacing: Space.xs) {

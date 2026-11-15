@@ -47,7 +47,31 @@ extension AppModel {
         return checkout
     }
 
+    var terminalsInApp: Bool { portfolio.settings.terminalPlacement != "external" }
+
+    /// One click: a shell in the checkout, inside ForgeDeck or in the preferred terminal app.
     func openTerminal(_ product: Product, checkout wanted: LocalCheckout? = nil, bundleID: String? = nil) {
+        guard bundleID == nil, terminalsInApp else { return openExternalTerminal(product, checkout: wanted, bundleID: bundleID) }
+        guard let checkout = checkout(for: product, wanted) else { return }
+        guard FileManager.default.fileExists(atPath: checkout.path) else { return show("The folder no longer exists at \(checkout.path).", isError: true) }
+        let title = product.checkouts.count > 1 ? "\(product.name) · \(checkout.name)" : product.name
+        terminals.open(TerminalLaunch.shell(in: checkout.path, title: title), productID: product.id, checkoutID: checkout.id)
+        session("ForgeDeck", product: product, checkout: checkout, command: "open-terminal")
+        record("open.terminal", product: product, detail: "app=ForgeDeck checkout=\(checkout.name)")
+    }
+
+    /// A command in an in-app terminal. Returns false when the program is missing.
+    @discardableResult
+    func runInTerminal(_ argv: [String], kind: TerminalSessionKind, title: String, product: Product?, checkout: LocalCheckout?, directory: String) -> Bool {
+        guard let launch = TerminalLaunch.command(argv, kind: kind, title: title, in: directory) else {
+            show("\(argv.first ?? "The program") is not installed.", isError: true)
+            return false
+        }
+        terminals.open(launch, productID: product?.id, checkoutID: checkout?.id)
+        return true
+    }
+
+    func openExternalTerminal(_ product: Product, checkout wanted: LocalCheckout? = nil, bundleID: String? = nil) {
         guard let checkout = checkout(for: product, wanted) else { return }
         let app = bundleID ?? portfolio.settings.preferredTerminalBundleID
         Task {
@@ -114,6 +138,13 @@ extension AppModel {
             bundle = try AgentContextBundle.write(for: product, checkout: checkout, portfolio: portfolio, cache: cache, location: contextLocation)
         } catch {
             return show("Could not write the context file: \(error.localizedDescription)", isError: true)
+        }
+        if terminalsInApp {
+            if runInTerminal(bundle.command(program: url), kind: .agent, title: "\(program) · \(product.name)", product: product, checkout: checkout, directory: checkout.path) {
+                session(program, product: product, checkout: checkout, command: "ai-agent")
+                record("agent.start", product: product, detail: "agent=\(program) related=\(bundle.relatedNames.joined(separator: ",")) app=ForgeDeck")
+            }
+            return
         }
         Task {
             let outcome = await launcher.run(command: bundle.command(program: url), in: checkout.path, terminalBundleID: terminalForCommands)
@@ -200,6 +231,12 @@ extension AppModel {
     func openSSH(alias: String, product: Product?) {
         guard SSHConfig.isValidAlias(alias) else {
             show("\"\(alias)\" is not a valid host alias.", isError: true)
+            return
+        }
+        if terminalsInApp {
+            if runInTerminal(["/usr/bin/ssh", "--", alias], kind: .ssh, title: "ssh \(alias)", product: product, checkout: nil, directory: NSHomeDirectory()) {
+                record("open.ssh", product: product, detail: "host=\(alias) app=ForgeDeck")
+            }
             return
         }
         Task {
@@ -541,6 +578,19 @@ extension AppModel {
                         return show("\(step.first ?? "A program") is not installed.", isError: true)
                     }
                     resolved.append([program.path] + step.dropFirst())
+                }
+                if terminalsInApp {
+                    // The same quoted script an external terminal would run, started in a PTY.
+                    do {
+                        let script = try launcher.writeScript(commands: resolved, in: directory.path)
+                        if runInTerminal(["/bin/zsh", script.path], kind: .recipe, title: recipe.label, product: product, checkout: checkout, directory: directory.path) {
+                            session("ForgeDeck", product: product, checkout: checkout, command: recipe.label)
+                            record("recipe.run", product: product, environment: product.environment(id: recipe.environmentID)?.name, detail: "recipe=\(recipe.label) mode=in-app")
+                        }
+                    } catch {
+                        show("Could not prepare the recipe: \(error.localizedDescription)", isError: true)
+                    }
+                    return
                 }
                 Task {
                     let outcome = await launcher.run(commands: resolved, in: directory.path, terminalBundleID: terminalForCommands)

@@ -13,6 +13,7 @@ struct RootView: View {
                 if model.context == .production { ProductionBanner() }
                 if !model.isOnline { OfflineBanner() }
                 content
+                if model.terminals.isVisible, !model.terminals.sessions.isEmpty { TerminalDock() }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Ink.window)
@@ -28,6 +29,7 @@ struct RootView: View {
             }
         }
         .animation(Motion.toast, value: model.toast)
+        .animation(Motion.pop, value: model.terminals.isVisible)
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             DropImport.handle(providers, model: model)
         }
@@ -227,6 +229,7 @@ struct Sidebar: View {
                             ProjectIcon(product, size: 16)
                             Text(product.name).kitType(model.route == .product(product.id) ? .bodyMedium : .body).lineLimit(1)
                             Spacer(minLength: 0)
+                            TerminalIndicator(product: product, compact: true)
                             Dot(color: Ink.tone(model.badge(product).tone))
                         }
                         .padding(.leading, Space.xl).padding(.trailing, Space.sm)
@@ -277,6 +280,7 @@ struct ProductMenu: View {
         Button("Open") { model.open(product) }
         Divider()
         Button("Open in Terminal") { model.openTerminal(product) }.disabled(product.isDemo || !product.hasLocal)
+        Button("Open in External Terminal") { model.openExternalTerminal(product) }.disabled(product.isDemo || !product.hasLocal)
         Button("Open in Editor") { model.openEditor(product) }.disabled(product.isDemo || !product.hasLocal)
         Button("Reveal in Finder") { model.reveal(product) }.disabled(product.isDemo || !product.hasLocal)
         if let repo = product.repositories.first, !product.isDemo {
@@ -385,6 +389,20 @@ struct TopBar: View {
             .accessibilityLabel(services.2)
             Ink.line.frame(width: Metric.hairline, height: 16)
             if !compact { IconButton(.bolt, label: "Quick actions (⌘K)", kind: .toolbar) { model.paletteOpen = true } }
+            IconButton(.terminal, label: model.terminals.sessions.isEmpty ? "No terminal sessions (⌘`)" : "\(model.terminals.running.count) terminal session\(model.terminals.running.count == 1 ? "" : "s") running (⌘`)", kind: .toolbar) {
+                if model.terminals.sessions.isEmpty, let product = model.currentProduct, product.hasLocal, !product.isDemo {
+                    model.openTerminal(product)
+                } else {
+                    model.terminals.isVisible.toggle()
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if !model.terminals.running.isEmpty {
+                    Text("\(model.terminals.running.count)").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.onAccent)
+                        .frame(minWidth: 14, minHeight: 14).background(Ink.accent, in: Circle())
+                        .padding(.top, 2).allowsHitTesting(false)
+                }
+            }
             IconButton(.bell, label: "\(model.attentionIncidents.count) alerts need attention", kind: .toolbar) { model.go(.activity) }
                 .overlay(alignment: .topTrailing) {
                     if !model.attentionIncidents.isEmpty {

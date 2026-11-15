@@ -90,6 +90,7 @@ enum SelfTest {
                 check("the export holds no secret value", !export.contains("selftest-value") && export.contains("API_TOKEN"))
                 if Runtime.usesRealKeychain { await keychainPass(model: model, productID: product.id) }
             }
+            await terminalChecks(model: model)
             check("the palette never lists a secret", !model.paletteCommands {}.contains { $0.label.contains("selftest-value") })
             model.removeDemo()
             check("removing the demo leaves real products", !model.hasDemo && model.products.count == 3)
@@ -169,6 +170,42 @@ enum SelfTest {
         for variable in model.portfolio.variables { model.deleteVariable(variable) }
         let leftovers = model.portfolio.variables.isEmpty
         check("deleting the variables removes their Keychain items", leftovers)
+    }
+
+    /// The in-app terminal: a real PTY, the folder with an apostrophe, the running indicator, the exit code.
+    private static func terminalChecks(model: AppModel) async {
+        func wait(_ seconds: Double, until condition: () -> Bool) async -> Bool {
+            for _ in 0..<Int(seconds * 10) {
+                if condition() { return true }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            return condition()
+        }
+        let folder = model.store.location.directory.appending(path: "it's a repo dir").path
+        guard let echo = TerminalLaunch.command(["/bin/echo", "forgedeck-pty-ok"], kind: .command, title: "echo", in: folder) else {
+            return check("a command runs in the in-app terminal", false, "launch could not be built")
+        }
+        let first = model.terminals.open(echo, productID: nil, checkoutID: nil)
+        check("a command runs in the in-app terminal and its output is on screen", await wait(5) { first.text.contains("forgedeck-pty-ok") }, first.text)
+        check("the session records the exit code", await wait(5) { first.state == .exited(0) }, "\(first.state)")
+
+        // A plain shell without the user's startup files, so the check does not depend on them.
+        var shell = TerminalLaunch.shell(in: folder, title: "shell")
+        shell.executable = "/bin/zsh"
+        shell.arguments = ["-f"]
+        shell.execName = nil
+        let second = model.terminals.open(shell, productID: nil, checkoutID: nil)
+        try? await Task.sleep(for: .milliseconds(400))
+        second.send("pwd\r")
+        check("a shell opens in a folder whose name has an apostrophe", await wait(5) { second.text.contains("it's a repo dir") }, second.text)
+        check("an idle shell shows no foreground program", second.foreground == nil && !second.isBusy)
+        second.send("sleep 20\r")
+        check("the indicator names the running program", await wait(5) { second.refreshForeground(); return second.foreground == "sleep" }, second.foreground ?? "nil")
+        check("a busy session counts as running", second.isBusy && model.terminals.running.contains { $0.id == second.id })
+        model.terminals.close(second)
+        check("closing a session ends its processes", await wait(5) { !second.isRunning }, "\(second.state)")
+        model.terminals.close(first)
+        check("closing the last session hides the dock", !model.terminals.isVisible && model.terminals.sessions.isEmpty)
     }
 
     private static func check(_ name: String, _ ok: Bool, _ detail: String = "") {

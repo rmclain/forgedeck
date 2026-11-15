@@ -202,6 +202,7 @@ enum KitIcon: String {
     case chevronRight = "chevron.right"
     case chevronLeft = "chevron.left"
     case chevronUpDown = "chevron.up.chevron.down"
+    case chevronDown = "chevron.down"
     case sync = "arrow.triangle.2.circlepath"
     case star = "star"
     case starFill = "star.fill"

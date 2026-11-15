@@ -143,6 +143,15 @@ public struct TerminalLauncher: Sendable {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /// Writes the launch script for commands and returns its path. The file holds no secrets.
+    public func writeScript(commands: [[String]], in directory: String) throws -> URL {
+        try FileManager.default.createDirectory(at: launchDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let file = launchDirectory.appending(path: "run-\(UUID().uuidString.prefix(8)).command")
+        try Self.script(directory: directory, commands: commands).write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        return file
+    }
+
     /// Runs a command in a terminal window, in a folder.
     public func run(command: [String], in directory: String, terminalBundleID: String) async -> LaunchOutcome {
         await run(commands: [command], in: directory, terminalBundleID: terminalBundleID)

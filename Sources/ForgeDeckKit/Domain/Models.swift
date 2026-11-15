@@ -513,6 +513,9 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var requireAuthForProductionSecrets = true
     public var showMenuBarExtra = true
     public var aiAgentProgram = "claude"
+    /// "external" opens terminals in the preferred terminal app. nil or "embedded" opens them inside ForgeDeck.
+    /// Optional so settings written before the in-app terminal still load.
+    public var terminalPlacement: String?
     public var trustedExecutables: [String] = ["git", "npm", "pnpm", "yarn", "node", "swift", "python3", "php", "composer", "docker", "make", "cargo", "go"]
     public var appearance = "system"
     public init() {}

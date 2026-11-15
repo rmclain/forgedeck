@@ -32,6 +32,7 @@ struct ForgeDeckApp: App {
     @State private var model = AppModel()
 
     var body: some Scene {
+        let _ = { delegate.model = model }()
         Window(Brand.name, id: "main") {
             Group {
                 if Runtime.isGallery { KitGallery() } else { RootView() }
@@ -82,6 +83,23 @@ struct ForgeDeckApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var model: AppModel?
+
+    /// Running terminals end when the app quits, so ask first.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, !Runtime.isAutomated else { return .terminateNow }
+        let running = model.terminals.running
+        guard !running.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "\(running.count) terminal session\(running.count == 1 ? " is" : "s are") still running"
+        alert.informativeText = "Quitting ends: " + running.map { "\($0.title) (\($0.activity))" }.joined(separator: ", ") + "."
+        alert.addButton(withTitle: "Quit and End Sessions")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        model.terminals.terminateAll()
+        return .terminateNow
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
@@ -115,6 +133,11 @@ struct AppCommands: Commands {
         }
         CommandGroup(after: .toolbar) {
             Button("Command Palette…") { model.paletteOpen.toggle() }.keyboardShortcut("k")
+            Button(model.terminals.isVisible ? "Hide Terminal" : "Show Terminal") {
+                if model.terminals.sessions.isEmpty, let product = model.currentProduct, product.hasLocal, !product.isDemo { model.openTerminal(product) }
+                else { model.terminals.isVisible.toggle() }
+            }
+            .keyboardShortcut("`")
             Button("Refresh") { model.refreshCurrentPage() }.keyboardShortcut("r")
             Divider()
             Button("Overview") { model.go(.overview) }.keyboardShortcut("1")

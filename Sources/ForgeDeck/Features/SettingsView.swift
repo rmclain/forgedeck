@@ -87,7 +87,12 @@ struct SettingsView: View {
                 let terminals = model.launcher.installed(KnownApps.terminals)
                 let editors = model.launcher.installed(KnownApps.editors)
                 Section {
-                    Picker("Terminal", selection: $model.portfolio.settings.preferredTerminalBundleID) {
+                    Picker("Open terminals", selection: Binding(get: { model.portfolio.settings.terminalPlacement ?? "embedded" },
+                                                                set: { model.portfolio.settings.terminalPlacement = $0 })) {
+                        Text("Inside \(Brand.name)").tag("embedded")
+                        Text("In the terminal app below").tag("external")
+                    }
+                    Picker("Terminal app", selection: $model.portfolio.settings.preferredTerminalBundleID) {
                         ForEach(terminals) { Text($0.verified ? $0.name : "\($0.name) (not verified)").tag($0.bundleID) }
                     }
                     Picker("Editor", selection: $model.portfolio.settings.preferredEditorBundleID) {

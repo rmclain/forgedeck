@@ -105,3 +105,4 @@ Agent context across repositories: [docs/AGENT_CONTEXT.md](docs/AGENT_CONTEXT.md
 Toolbox of token-saving and repository tools: [docs/TOOLBOX.md](docs/TOOLBOX.md).
 Link WordPress plugins and themes into local sites: [docs/INSTALL_LINKS.md](docs/INSTALL_LINKS.md).
 Mobile app recipes (Xcode, simulators, emulators): [docs/MOBILE_RECIPES.md](docs/MOBILE_RECIPES.md).
+In-app terminal and session indicators: [docs/TERMINAL.md](docs/TERMINAL.md).

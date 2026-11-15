@@ -173,6 +173,8 @@ final class AppModel {
     let launcher: TerminalLauncher
     let keychain: any SecretStore
     let credentials: CredentialResolver
+    /// Terminal sessions inside the app.
+    let terminals = TerminalHost()
 
     var portfolio = Portfolio()
     var cache = ObservationCache()
