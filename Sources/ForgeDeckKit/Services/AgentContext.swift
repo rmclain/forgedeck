@@ -423,6 +423,14 @@ public struct AgentContextBundle: Sendable, Equatable {
     public var relatedNames: [String]
     public var approxTokens: Int
 
+    public init(contextFile: URL, workingDirectory: String, readableFolders: [String], relatedNames: [String], approxTokens: Int) {
+        self.contextFile = contextFile
+        self.workingDirectory = workingDirectory
+        self.readableFolders = readableFolders
+        self.relatedNames = relatedNames
+        self.approxTokens = approxTokens
+    }
+
     public static func write(for product: Product, checkout: LocalCheckout? = nil, portfolio: Portfolio, cache: ObservationCache,
                              location: ContextLocation, mcp: MCPProductInfo? = nil, now: Date = .now) throws -> AgentContextBundle {
         let packs = PackBuilder(location: location)
@@ -466,6 +474,26 @@ public struct AgentContextBundle: Sendable, Equatable {
     public var pointer: String {
         "\(Brand.name) wrote a context file for this session at \(contextFile.path). Read it before working across repositories."
             + (relatedNames.isEmpty ? "" : " Related repositories you may read: \(relatedNames.joined(separator: ", ")).")
+    }
+
+    /// A few lines printed above the agent in the in-app terminal. The system-prompt flag and the folder flags
+    /// are invisible once the agent draws its screen, so this shows what the session was started with.
+    public func banner(product: String, program: String, home: String = NSHomeDirectory()) -> String {
+        let spec = AgentCatalog.spec(program)
+        let agent = spec?.name ?? program
+        func tilde(_ path: String) -> String { path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path }
+        let dim = "\u{1B}[2m", bold = "\u{1B}[1m", reset = "\u{1B}[0m"
+        var rows: [(String, String)] = [("Context", "\(tilde(contextFile.path))  \(dim)~\(max(1, approxTokens / 1_000))k tokens, read when needed\(reset)")]
+        let related = relatedNames.isEmpty ? "none linked. Link products in the Agent context card." : relatedNames.joined(separator: ", ")
+        rows.append(("Related", related))
+        if spec?.addFolderFlag != nil, !readableFolders.isEmpty {
+            rows.append(("Readable", "\(readableFolders.count) folder\(readableFolders.count == 1 ? "" : "s") added with \(spec?.addFolderFlag ?? "")"))
+        }
+        rows.append(("Prompt", spec?.systemPromptFlag != nil ? "a pointer to the context file is in \(agent)'s system prompt" : "the pointer to the context file is the first message"))
+        let lines = ["\(dim)── \(reset)\(bold)\(Brand.name)\(reset)\(dim) · \(agent) with agent context for \(reset)\(bold)\(product)\(reset)"]
+            + rows.map { "\(dim)   \($0.0.padding(toLength: 9, withPad: " ", startingAt: 0))\(reset)\($0.1)" }
+            + ["\(dim)   Ask it to read the context file, or just start: it reads it when the work crosses repositories.\(reset)", ""]
+        return lines.joined(separator: "\r\n") + "\r\n"
     }
 
     /// The agent's command line, as an argument array. Claude Code gets the folders with --add-dir and the
