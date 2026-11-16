@@ -187,4 +187,4 @@ certificate's name. The binary holds no home-folder paths.
 
 The updater asks `api.github.com/repos/<repo>/releases/latest` without credentials, ignores drafts and pre-releases, and takes the first asset named `ForgeDeck*.zip` from github.com. It downloads over https, follows redirects only to GitHub's download hosts, unzips with `ditto`, and runs `codesign --verify --deep --strict`. It installs only when the new app's TeamIdentifier equals the running app's, so a release must be signed with the same team. The old app goes to the Trash, the new one takes its place, and the app relaunches. A copy without a team signature does not update itself.
 
-The website in `site/` deploys to GitHub Pages through `.github/workflows/pages.yml` on every push to `main` that changes it.
+The website in `site/` is served by GitHub Pages from the `gh-pages` branch. After committing a change to `site/`, run `scripts/publish-site.sh`.
