@@ -275,24 +275,24 @@ enum SelfTest {
         model.terminals.close(second)
         check("closing a session ends its processes", await wait(5) { !second.isRunning }, "\(second.state)")
         // The dock follows the product the window shows.
-        let tierbook = UUID(), arcvault = UUID()
+        let productA = UUID(), productB = UUID()
         let host = model.terminals
         host.scope = nil
-        let arcShell = host.open(echo, productID: arcvault, checkoutID: nil)
-        host.scope = tierbook
-        check("on a product page another product's terminal is hidden", !host.visible.contains { $0.id == arcShell.id } && host.hiddenCount == 1)
+        let otherShell = host.open(echo, productID: productB, checkoutID: nil)
+        host.scope = productA
+        check("on a product page another product's terminal is hidden", !host.visible.contains { $0.id == otherShell.id } && host.hiddenCount == 1)
         check("a shell with no product shows on every page", host.visible.contains { $0.id == first.id })
-        let tierShell = host.open(echo, productID: tierbook, checkoutID: nil)
-        check("the dock shows this product's terminal", host.selected?.id == tierShell.id)
+        let ownShell = host.open(echo, productID: productA, checkoutID: nil)
+        check("the dock shows this product's terminal", host.selected?.id == ownShell.id)
         host.showAll = true
-        host.select(arcShell)
+        host.select(otherShell)
         check("All Terminals shows every product's sessions", host.visible.count == host.sessions.count)
-        host.scope = arcvault
-        check("changing page goes back to following the product", host.isScoped && host.selected?.id == arcShell.id)
-        host.scope = tierbook
-        check("coming back to a product shows its own terminal", host.selected?.id == tierShell.id)
-        host.close(arcShell)
-        host.close(tierShell)
+        host.scope = productB
+        check("changing page goes back to following the product", host.isScoped && host.selected?.id == otherShell.id)
+        host.scope = productA
+        check("coming back to a product shows its own terminal", host.selected?.id == ownShell.id)
+        host.close(otherShell)
+        host.close(ownShell)
         host.scope = nil
 
         model.terminals.close(first)

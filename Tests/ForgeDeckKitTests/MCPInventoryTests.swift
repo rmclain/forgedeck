@@ -6,12 +6,12 @@ import Testing
     private let claudeJSON = #"""
     {
       "mcpServers": {
-        "ccr-cme-prod": {"type": "http", "url": "https://www.ccrheumatology.com/wp-json/ccr-cme/mcp", "headers": {"Authorization": "Basic c2VjcmV0"}},
-        "ha-mcp": {"type": "http", "url": "http://192.168.2.29:9583/private_TOKENVALUE"},
+        "orders-prod": {"type": "http", "url": "https://www.shop-example.com/wp-json/orders/mcp", "headers": {"Authorization": "Basic c2VjcmV0"}},
+        "home-mcp": {"type": "http", "url": "http://192.168.1.20:9583/private_TOKENVALUE"},
         "rea": {"command": "npx", "args": ["-y", "rea-agents", "mcp"], "env": {"API_KEY": "sk-secret"}}
       },
       "projects": {
-        "/code/ccr-cme": {"mcpServers": {"ccr-cme": {"type": "http", "url": "http://localhost:10003/wp-json/ccr-cme/mcp?key=abc"}}},
+        "/code/orders": {"mcpServers": {"orders": {"type": "http", "url": "http://localhost:10003/wp-json/orders/mcp?key=abc"}}},
         "/code/other": {"mcpServers": {"coolify": {"command": "/code/other/bin/coolify-mcp"}}}
       }
     }
@@ -41,12 +41,12 @@ import Testing
 
     @Test func claudeCodeConfigKeepsHostsAndDropsSecrets() throws {
         let entries = MCPInventory.parseClaudeCode(Data(claudeJSON.utf8))
-        #expect(entries.map(\.name) == ["ccr-cme-prod", "ha-mcp", "rea", "ccr-cme", "coolify"])
-        let prod = try #require(entries.first { $0.name == "ccr-cme-prod" })
-        #expect(prod.host == "www.ccrheumatology.com" && prod.transport == .http && prod.projectPath == nil)
-        let local = try #require(entries.first { $0.name == "ccr-cme" })
-        #expect(local.host == "localhost:10003" && local.projectPath == "/code/ccr-cme" && local.reach == .thisMac)
-        #expect(entries.first { $0.name == "ha-mcp" }?.reach == .homeNetwork)
+        #expect(entries.map(\.name) == ["home-mcp", "orders-prod", "rea", "orders", "coolify"])
+        let prod = try #require(entries.first { $0.name == "orders-prod" })
+        #expect(prod.host == "www.shop-example.com" && prod.transport == .http && prod.projectPath == nil)
+        let local = try #require(entries.first { $0.name == "orders" })
+        #expect(local.host == "localhost:10003" && local.projectPath == "/code/orders" && local.reach == .thisMac)
+        #expect(entries.first { $0.name == "home-mcp" }?.reach == .homeNetwork)
         let rea = try #require(entries.first { $0.name == "rea" })
         #expect(rea.program == "npx" && rea.package == "rea-agents" && rea.isUnpinned)
         // Nothing a person could read contains a credential or the URL path.
@@ -57,35 +57,35 @@ import Testing
     @Test func productsMatchByProjectAddressNameAndPlugin() throws {
         var entries = MCPInventory.parseClaudeCode(Data(claudeJSON.utf8))
         let plugin = MCPInventory.parsePlugins(
-            installed: Data(#"{"version":2,"plugins":{"unifi-network@unifi-plugins":[{"installPath":"/p/unifi"}]}}"#.utf8),
-            marketplaces: Data(#"{"unifi-plugins":{"source":{"source":"github","repo":"sirkirby/unifi-mcp"}}}"#.utf8)) { path in
-                path == "/p/unifi/.mcp.json" ? Data(#"{"mcpServers":{"unifi-network":{"command":"uvx","args":["unifi-network-mcp@0.36.1"]}}}"#.utf8) : nil
+            installed: Data(#"{"version":2,"plugins":{"netctl@net-plugins":[{"installPath":"/p/netctl"}]}}"#.utf8),
+            marketplaces: Data(#"{"net-plugins":{"source":{"source":"github","repo":"example-org/netctl-mcp"}}}"#.utf8)) { path in
+                path == "/p/netctl/.mcp.json" ? Data(#"{"mcpServers":{"netctl":{"command":"uvx","args":["netctl-mcp@1.2.0"]}}}"#.utf8) : nil
             }
         entries += plugin
 
-        let cme = MCPInventory.connections(for: product(slug: "ccr-cme", checkout: "/code/ccr-cme"), entries: entries)
-        #expect(Set(cme.map(\.entry.name)) == ["ccr-cme", "ccr-cme-prod"])
-        #expect(cme.first { $0.entry.name == "ccr-cme" }?.reason == .projectConfig)
-        let prod = try #require(cme.first { $0.entry.name == "ccr-cme-prod" })
+        let cme = MCPInventory.connections(for: product(slug: "orders", checkout: "/code/orders"), entries: entries)
+        #expect(Set(cme.map(\.entry.name)) == ["orders", "orders-prod"])
+        #expect(cme.first { $0.entry.name == "orders" }?.reason == .projectConfig)
+        let prod = try #require(cme.first { $0.entry.name == "orders-prod" })
         #expect(prod.isProduction && prod.reachTitle == "Production (by name)")
 
-        let withDomain = MCPInventory.connections(for: product(slug: "cme", checkout: "/code/x", domains: ["ccrheumatology.com"]), entries: entries)
-        #expect(withDomain.first { $0.entry.name == "ccr-cme-prod" }?.reason == .domain(.production))
+        let withDomain = MCPInventory.connections(for: product(slug: "shop", checkout: "/code/x", domains: ["shop-example.com"]), entries: entries)
+        #expect(withDomain.first { $0.entry.name == "orders-prod" }?.reason == .domain(.production))
 
-        let ha = MCPInventory.connections(for: product(slug: "ha-mcp", checkout: "/code/ha-mcp"), entries: entries)
-        #expect(ha.map(\.entry.name) == ["ha-mcp"] && ha[0].reason == .named && !ha[0].isProduction)
+        let ha = MCPInventory.connections(for: product(slug: "home-mcp", checkout: "/code/home-mcp"), entries: entries)
+        #expect(ha.map(\.entry.name) == ["home-mcp"] && ha[0].reason == .named && !ha[0].isProduction)
 
-        let unifi = MCPInventory.connections(for: product(slug: "unifi", checkout: "/code/unifi-mcp", repository: ("sirkirby", "unifi-mcp")), entries: entries)
-        #expect(unifi.map(\.entry.name) == ["unifi-network"])
-        #expect(unifi.first?.entry.isUnpinned == false)
+        let netctl = MCPInventory.connections(for: product(slug: "netctl", checkout: "/code/netctl-mcp", repository: ("example-org", "netctl-mcp")), entries: entries)
+        #expect(netctl.map(\.entry.name) == ["netctl"])
+        #expect(netctl.first?.entry.isUnpinned == false)
 
         let coolify = MCPInventory.connections(for: product(slug: "other", checkout: "/code/other"), entries: entries)
         #expect(coolify.map(\.entry.name) == ["coolify"])
 
-        #expect(MCPInventory.connections(for: product(slug: "kidsnom", checkout: "/code/kidsnom"), entries: entries).isEmpty)
+        #expect(MCPInventory.connections(for: product(slug: "recipes", checkout: "/code/recipes"), entries: entries).isEmpty)
         // Every local server shares localhost: only the same port ties one to a product.
         #expect(MCPInventory.connections(for: product(slug: "site", checkout: "/code/s", domains: ["localhost"]), entries: entries).isEmpty)
-        #expect(MCPInventory.connections(for: product(slug: "site", checkout: "/code/s", domains: ["http://localhost:10003"]), entries: entries).map(\.entry.name) == ["ccr-cme"])
+        #expect(MCPInventory.connections(for: product(slug: "site", checkout: "/code/s", domains: ["http://localhost:10003"]), entries: entries).map(\.entry.name) == ["orders"])
     }
 
     @Test func aBareToolDecoratorCountsOnlyInMCPCode() {
@@ -94,9 +94,9 @@ import Testing
     }
 
     @Test func uvxFlagValuesAreNotThePackage() {
-        let entry = MCPInventory.entry(name: "unifi", client: .claudePlugin, projectPath: nil, type: nil, url: nil, command: "uvx",
-                                       args: ["--python-preference", "system", "unifi-network-mcp==0.36.1"], cwd: nil)
-        #expect(entry.package == "unifi-network-mcp==0.36.1" && !entry.isUnpinned)
+        let entry = MCPInventory.entry(name: "netctl", client: .claudePlugin, projectPath: nil, type: nil, url: nil, command: "uvx",
+                                       args: ["--python-preference", "system", "netctl-mcp==1.2.0"], cwd: nil)
+        #expect(entry.package == "netctl-mcp==1.2.0" && !entry.isUnpinned)
     }
 
     @Test func codexTablesSkipTheirEnv() {
@@ -120,7 +120,7 @@ import Testing
 
     @Test func reachComesFromTheHost() {
         #expect(MCPInventory.reach(ofHost: "localhost:8080") == .thisMac)
-        #expect(MCPInventory.reach(ofHost: "tierbook.local") == .thisMac)
+        #expect(MCPInventory.reach(ofHost: "shop.local") == .thisMac)
         #expect(MCPInventory.reach(ofHost: "10.0.0.4") == .homeNetwork)
         #expect(MCPInventory.reach(ofHost: "172.20.1.1") == .homeNetwork)
         #expect(MCPInventory.reach(ofHost: "172.40.1.1") == .internet)
@@ -203,16 +203,16 @@ import Testing
 
     @Test func adviceNamesProductionRisks() {
         let entries = MCPInventory.parseClaudeCode(Data(claudeJSON.utf8))
-        let connections = MCPInventory.connections(for: product(slug: "ccr-cme", checkout: "/code/ccr-cme"), entries: entries)
+        let connections = MCPInventory.connections(for: product(slug: "orders", checkout: "/code/orders"), entries: entries)
         let code = MCPServerCode(language: "PHP", files: [], tools: [MCPTool(name: "a", summary: "", readOnly: true), MCPTool(name: "b", summary: "", readOnly: false)],
                                  instructions: "x", servesMCP: true)
-        let info = MCPProductInfo(connections: connections, code: ["/code/ccr-cme": code])
+        let info = MCPProductInfo(connections: connections, code: ["/code/orders": code])
         let advice = MCPInventory.advice(info)
         #expect(advice.contains { $0.isWarning && $0.text.contains("every Claude Code project") })
-        #expect(advice.contains { $0.text.contains("Try a change with ccr-cme (this Mac)") })
+        #expect(advice.contains { $0.text.contains("Try a change with orders (this Mac)") })
         #expect(advice.contains { $0.text.contains("1 of 2 tools change data") })
         #expect(info.reachesProduction && info.badgeTitle == "MCP · 2 connections")
         let context = MCPInventory.contextSection(info) ?? ""
-        #expect(context.contains("ccr-cme-prod") && context.contains("Writes change production") && !context.contains("wp-json"))
+        #expect(context.contains("orders-prod") && context.contains("Writes change production") && !context.contains("wp-json"))
     }
 }

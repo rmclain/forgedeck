@@ -300,7 +300,7 @@ struct TerminalDock: View {
         .transition(.move(edge: .bottom))
     }
 
-    /// "All terminals (3)" while the dock follows a product; "Only TierBook" while it shows everything.
+    /// "All terminals (3)" while the dock follows a product; "Only Lumen" while it shows everything.
     @ViewBuilder private var scopeToggle: some View {
         let host = model.terminals
         if let product = model.currentProduct {

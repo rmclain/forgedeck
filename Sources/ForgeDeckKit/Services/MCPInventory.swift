@@ -5,8 +5,8 @@ import Foundation
 // answer is the same every time for the same files.
 //
 // Secrets stay out: headers and env values are never parsed into these types, and a URL keeps only
-// its host for display. URL path words are kept for matching (a server at /wp-json/ccr-cme/mcp belongs
-// to ccr-cme) but never shown, because some servers put a private token in the path.
+// its host for display. URL path words are kept for matching (a server at /wp-json/orders/mcp belongs
+// to orders) but never shown, because some servers put a private token in the path.
 
 // MARK: Configured servers
 
@@ -96,7 +96,7 @@ public struct MCPServerEntry: Sendable, Hashable, Identifiable {
         name.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains { $0 == "prod" || $0 == "production" || $0 == "live" }
     }
 
-    /// "Claude Code · every project", "Claude Code · this checkout", "Claude Code plugin unifi-network".
+    /// "Claude Code · every project", "Claude Code · this checkout", "Claude Code plugin net-tools".
     public var whereTitle: String {
         if let plugin { return "\(client.title) \(plugin)" }
         if client == .repository { return "This repository's .mcp.json" }
@@ -476,7 +476,7 @@ public enum MCPInventory {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
-    /// ccr-cme-prod → ccr-cme; ha_mcp_local → ha_mcp.
+    /// orders-prod → orders; home_mcp_local → home_mcp.
     static func baseName(_ name: String) -> String {
         var base = name.lowercased()
         for suffix in ["-production", "_production", "-prod", "_prod", "-staging", "_staging", "-stage", "-dev", "_dev", "-local", "_local", "-live"] where base.hasSuffix(suffix) {
