@@ -52,6 +52,14 @@ enum Snapshot {
                     FoundSkill(name: "template", summary: "A starting point for a new skill.", sources: ["template"], recommended: false),
                 ]))
             },
+            Shot(name: "sheet-release-channel") { model in
+                if let lumen = model.products.first(where: { $0.slug == "lumen" }) { model.sheet = .releaseChannel(lumen.id) }
+            },
+            Shot(name: "sheet-probe") { model in
+                if let lumen = model.products.first(where: { $0.slug == "lumen" }), let production = lumen.environments.first(where: { $0.tier == .production }) {
+                    model.sheet = .probe(productID: lumen.id, environmentID: production.id)
+                }
+            },
             Shot(name: "secrets") { $0.route = .secrets },
             Shot(name: "activity") { $0.route = .activity },
             Shot(name: "production-context") { $0.route = .overview; $0.context = .production },

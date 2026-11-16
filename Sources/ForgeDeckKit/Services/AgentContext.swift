@@ -456,7 +456,8 @@ public struct AgentContextBundle: Sendable, Equatable {
         let hints = Toolbox.agentHints()
         let tools = hints.isEmpty ? [] : ["## Tools on this Mac\n\nCheaper than reading whole files:\n\n" + hints.map { "- \($0)" }.joined(separator: "\n")]
         let servers = mcp.flatMap(MCPInventory.contextSection).map { [$0] } ?? []
-        let text = Redactor().redact(([header] + sections + servers + tools).joined(separator: "\n\n---\n\n")) + "\n"
+        let variables = variablesSection(product, portfolio: portfolio).map { [$0] } ?? []
+        let text = Redactor().redact(([header] + sections + variables + servers + tools).joined(separator: "\n\n---\n\n")) + "\n"
         let folder = location.productFolder(product)
         try location.prepare(folder)
         let file = location.contextFile(product)
@@ -468,6 +469,41 @@ public struct AgentContextBundle: Sendable, Equatable {
         readable = readable.filter { $0 != primary?.path && seen.insert($0).inserted }
         return AgentContextBundle(contextFile: file, workingDirectory: primary?.path ?? NSHomeDirectory(), readableFolders: readable,
                                   relatedNames: names, approxTokens: text.utf8.count / 4)
+    }
+
+    /// Variable names per environment and the exact `forgedeck exec` line for each profile. Never a value:
+    /// the agent learns what exists and how to ask for it, and the values reach only the program it runs.
+    public static func variablesSection(_ product: Product, portfolio: Portfolio) -> String? {
+        guard !product.isDemo else { return nil }
+        var lines: [String] = []
+        for environment in product.environments {
+            let resolved = VariableResolver.resolve(portfolio.variables, context: ResolutionContext(product: product, environment: environment))
+                .filter { $0.state.delivers }
+            guard !resolved.isEmpty else { continue }
+            let names = resolved.map { "`\($0.key)`\($0.isSecret ? " (secret)" : "")" }.joined(separator: ", ")
+            lines.append("- \(environment.name) (\(environment.tier.rawValue)): \(names)")
+        }
+        var profiles: [String] = []
+        for profile in product.profiles {
+            guard let environment = product.environments.first(where: { $0.id == profile.environmentID }), !profile.allowedExecutables.isEmpty else { continue }
+            let program = profile.allowedExecutables[0]
+            let command = ShellQuote.join([Brand.cliName, "exec", "--product", product.slug, "--environment", environment.name, "--profile", profile.name, "--", program])
+            let gets = profile.variableAllowlist.isEmpty ? "no variables" : profile.variableAllowlist.map { "`\($0)`" }.joined(separator: ", ")
+            profiles.append("- `\(command) …` runs \(profile.allowedExecutables.map { "`\($0)`" }.joined(separator: ", ")) with \(gets)"
+                            + (environment.tier == .production ? ". Production: asks the person for Touch ID." : "."))
+        }
+        guard !lines.isEmpty || !profiles.isEmpty else { return nil }
+        var text = """
+        ## Variables and secrets
+
+        Names only. The values live in the macOS Keychain and are never in this file, the prompt, or your shell. \
+        Do not ask the person to paste a secret, and do not read .env files for one.
+        """
+        if !lines.isEmpty { text += "\n\nDefined for this product:\n\n" + lines.joined(separator: "\n") }
+        text += profiles.isEmpty
+            ? "\n\nNo terminal profile exists yet, so nothing can receive them. If a command needs one, ask the person to add a profile in \(Brand.name) (product › Actions › Add Profile)."
+            : "\n\nTo run a command that needs them, use a profile. The program gets the values in its environment; you see only its output, redacted:\n\n" + profiles.joined(separator: "\n")
+        return text
     }
 
     /// One line for the agent's system prompt. The file holds the rest.
