@@ -105,7 +105,8 @@ public struct TerminalLauncher: Sendable {
     }
 
     /// Opens a folder in a terminal or editor.
-    public func openFolder(_ path: String, appBundleID: String) async -> LaunchOutcome {
+    /// `item` is what the app opens, inside the folder: a workspace or project file. It defaults to the folder.
+    public func openFolder(_ path: String, appBundleID: String, item: String? = nil) async -> LaunchOutcome {
         let fallback = Self.copyCommand(directory: path)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
@@ -116,7 +117,8 @@ public struct TerminalLauncher: Sendable {
             return .failed(reason: "\(name) is not installed.", copyCommand: fallback)
         }
         do {
-            try await opener.open([URL(fileURLWithPath: path, isDirectory: true)], withApplicationAt: app)
+            let opened = item.map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: path, isDirectory: true)
+            try await opener.open([opened], withApplicationAt: app)
             return .opened(app: name)
         } catch {
             return .failed(reason: "\(name) could not be opened: \(error.localizedDescription)", copyCommand: fallback)

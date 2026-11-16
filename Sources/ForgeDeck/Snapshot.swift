@@ -48,6 +48,13 @@ enum Snapshot {
                                                             .init(label: "Variables", meta: "DATABASE_URL", ok: false)],
                                                    footnote: "This is written to the audit log.", isProduction: true, confirmLabel: "Hold to Run") {})
             },
+            Shot(name: "sheet-rename-group") { $0.sheet = .rename(.group("SaaS Products")) },
+            Shot(name: "sheet-rename-product") { model in
+                if let product = model.products.first { model.sheet = .rename(.product(product.id)) }
+            },
+            Shot(name: "sheet-remove-product") { model in
+                if let product = model.products.first { model.confirmRemove(product) }
+            },
             Shot(name: "toast") { $0.sheet = nil; $0.show("Opened lumen in Terminal") },
             // Needs a real GitHub product in the data folder; skipped with demo data.
             Shot(name: "sheet-ci", wait: 12) { model in

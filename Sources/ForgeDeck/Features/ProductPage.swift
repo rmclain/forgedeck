@@ -47,6 +47,7 @@ struct ProductPage: View {
             IconButton(product.isFavorite ? .starFill : .star, label: product.isFavorite ? "Remove from Favorites" : "Add to Favorites") {
                 model.update(product.id) { $0.isFavorite.toggle() }
             }
+            playButton(compact: compact)
             if compact {
                 IconButton(.code, label: "Open in Editor (⌘⇧O)") { model.openEditor(product) }.disabled(product.isDemo || !product.hasLocal)
                 IconButton(.external, label: "Open Dashboard") { model.openDashboard(product) }
@@ -75,6 +76,27 @@ struct ProductPage: View {
             }
         }
         .fixedSize()
+    }
+
+    /// Play launches the best option; the menu lists the others.
+    @ViewBuilder private func playButton(compact: Bool) -> some View {
+        let options = product.isDemo ? PlayPlanner.options(for: product, localSites: [], allowDemo: true) : model.playOptions(product)
+        if let first = options.first {
+            Menu {
+                ForEach(options) { option in
+                    Button { model.play(product, option: option) } label: {
+                        Text(option.title + (option.recipeID.flatMap { id in product.recipes.first { $0.id == id } }.map { $0.isApproved ? "" : " (approve first)" } ?? (option.suggestion != nil ? " (approve first)" : "")))
+                    }
+                }
+            } label: {
+                HStack(spacing: Space.sm) { Icon(.play, size: 12); if !compact { Text("Play"); Kbd("⌘⇧P") } }
+            } primaryAction: {
+                model.play(product, option: first)
+            }
+            .menuStyle(.button).buttonStyle(.kit(.secondary)).fixedSize().disabled(product.isDemo)
+            .help(product.isDemo ? "Demo product: there is nothing to launch" : "\(first.title) (⌘⇧P). Open the menu for other ways to launch \(product.name).")
+            .accessibilityLabel("Play: \(first.title)")
+        }
     }
 
     private var header: some View {

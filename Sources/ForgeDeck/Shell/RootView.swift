@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import ForgeDeckKit
 import SwiftUI
 
@@ -110,6 +111,8 @@ extension PageHeader where Trailing == EmptyView {
 struct Sidebar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openSettings) private var openSettings
+    /// The group a dragged product would land in.
+    @State private var dropTarget: String?
 
     private func badge(_ route: Route) -> String? {
         switch route {
@@ -197,7 +200,7 @@ struct Sidebar: View {
                     Text("No products yet").kitType(.label, Ink.text3).padding(.horizontal, Space.sm)
                 }
                 let favorites = model.activeProducts.filter(\.isFavorite)
-                if !favorites.isEmpty { group("Favorites", favorites) }
+                if !favorites.isEmpty { group("Favorites", favorites, isFavorites: true) }
                 ForEach(model.portfolio.groups, id: \.self) { name in
                     let items = model.activeProducts.filter { $0.group == name }
                     if !items.isEmpty { group(name, items) }
@@ -208,22 +211,29 @@ struct Sidebar: View {
         .frame(maxHeight: .infinity)
     }
 
-    private func group(_ name: String, _ items: [Product]) -> some View {
+    private func group(_ name: String, _ items: [Product], isFavorites: Bool = false) -> some View {
         let open = !model.collapsedGroups.contains(name)
+        let targeted = dropTarget == name && !isFavorites
         return VStack(spacing: 1) {
             Button {
                 if open { model.collapsedGroups.insert(name) } else { model.collapsedGroups.remove(name) }
             } label: {
                 HStack(spacing: Space.xs) {
                     Icon(.chevronRight, size: 8, weight: .bold).foregroundStyle(Ink.text3).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 12)
-                    Text(name).kitType(.labelMedium, Ink.text2).lineLimit(1)
+                    Text(name).kitType(.labelMedium, targeted ? Ink.accentText : Ink.text2).lineLimit(1)
                     Spacer(minLength: 0)
                     Text("\(items.count)").kitType(.meta, Ink.text3).monospacedDigit()
                 }
                 .padding(.horizontal, Space.sm)
             }
             .buttonStyle(RowButtonStyle(height: 24))
+            .contextMenu {
+                if !isFavorites {
+                    Button("Rename Group…") { model.sheet = .rename(.group(name)) }
+                }
+            }
             .accessibilityLabel("\(name), \(items.count) products, \(open ? "expanded" : "collapsed")")
+            .accessibilityAction(named: "Rename Group") { if !isFavorites { model.sheet = .rename(.group(name)) } }
             if open {
                 ForEach(items) { product in
                     Button { model.open(product) } label: {
@@ -237,12 +247,30 @@ struct Sidebar: View {
                         .padding(.leading, Space.xl).padding(.trailing, Space.sm)
                     }
                     .buttonStyle(RowButtonStyle(selected: model.route == .product(product.id)))
+                    .draggable(ProductDrag(id: product.id)) {
+                        HStack(spacing: Space.sm) {
+                            ProjectIcon(product, size: 16)
+                            Text(product.name).kitType(.body)
+                        }
+                        .padding(.horizontal, Space.sm).padding(.vertical, Space.xs)
+                        .background(Ink.panel, in: RoundedRectangle(cornerRadius: Metric.rowRadius))
+                    }
                     .contextMenu { ProductMenu(product: product) }
                     .accessibilityLabel("\(product.name), \(model.badge(product).label)")
                 }
             }
         }
         .padding(.bottom, Space.xs)
+        .background {
+            if targeted { RoundedRectangle(cornerRadius: Metric.rowRadius, style: .continuous).strokeBorder(Ink.accent, lineWidth: 1.5) } // grid: ok drop outline weight
+        }
+        .dropDestination(for: ProductDrag.self) { drops, _ in
+            guard !isFavorites else { return false }
+            for drop in drops { model.move(drop.id, toGroup: name) }
+            return !drops.isEmpty
+        } isTargeted: { over in
+            if over { dropTarget = name } else if dropTarget == name { dropTarget = nil }
+        }
     }
 
     private var footer: some View {
@@ -288,11 +316,38 @@ struct ProductMenu: View {
         if let repo = product.repositories.first, !product.isDemo {
             Button("Open on GitHub") { model.openLink(repo.webURL) }
         }
+        let options = product.isDemo ? [] : model.playOptions(product)
+        if !options.isEmpty {
+            Menu("Play") {
+                ForEach(options) { option in Button(option.title) { model.play(product, option: option) } }
+            }
+        }
         Divider()
+        Button("Rename…") { model.sheet = .rename(.product(product.id)) }
+        Menu("Move to Group") {
+            ForEach(model.portfolio.groups, id: \.self) { name in
+                Button(name) { model.move(product.id, toGroup: name) }.disabled(name == product.group)
+            }
+            Divider()
+            Button("New Group…") { model.sheet = .rename(.newGroup(productID: product.id)) }
+        }
         Button(product.isFavorite ? "Remove from Favorites" : "Add to Favorites") { model.update(product.id) { $0.isFavorite.toggle() } }
+        Divider()
         Button("Refresh") { Task { await model.refresh(product) } }.disabled(product.isDemo)
         Button("Copy CLI Name") { model.copy(product.slug, message: "Copied \(product.slug)") }
+        Divider()
+        Button("Remove from \(Brand.name)…") { model.confirmRemove(product) }
     }
+}
+
+/// A product dragged between sidebar groups.
+nonisolated struct ProductDrag: Codable, Transferable {
+    var id: UUID
+    static var transferRepresentation: some TransferRepresentation { CodableRepresentation(contentType: .forgeDeckProduct) }
+}
+
+extension UTType {
+    nonisolated static let forgeDeckProduct = UTType(exportedAs: "com.forgedeck.app.product")
 }
 
 // MARK: Top bar

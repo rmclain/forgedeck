@@ -470,6 +470,10 @@ public enum ImportPlanner {
         if !checkout.detected.startCommand.isEmpty { add("Start Dev Server\(suffix)", checkout.detected.startCommand, safety: .localWrite) }
         if !checkout.detected.composeServices.isEmpty { add("Docker Compose Up\(suffix)", ["docker", "compose", "up"], safety: .localWrite) }
         MobileRecipes.add(to: &product, checkout: checkout, devices: MobileDevices.cached)
+        for recipe in DesktopProject.recipes(for: checkout, environmentID: product.environment(tier: .development)?.id, suffix: suffix)
+        where !product.recipes.contains(where: { $0.label == recipe.label && $0.checkoutID == checkout.id }) {
+            product.recipes.append(recipe)
+        }
     }
 
     /// Resolves a checkout whose folder moved, using its bookmark. Returns the new path, or nil.

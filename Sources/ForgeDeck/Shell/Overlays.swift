@@ -46,6 +46,24 @@ extension AppModel {
                     self.sheet = .ciFailure(productID: product.id, runID: nil)
                 })
             }
+            if !product.isDemo {
+                for (index, option) in playOptions(product).enumerated() {
+                    commands.append(PaletteCommand(id: "play-\(option.id)", label: "Play: \(option.title) · \(product.name)", group: "Play", icon: .play,
+                                                   kbd: index == 0 ? "⌘⇧P" : "") { self.play(product, option: option) })
+                }
+            }
+            commands.append(PaletteCommand(id: "rename-\(product.id)", label: "Rename \(product.name)…", group: "Product", icon: .pencil) {
+                self.paletteOpen = false
+                self.sheet = .rename(.product(product.id))
+            })
+            commands.append(PaletteCommand(id: "regroup-\(product.id)", label: "Rename Group \(product.group)…", group: "Product", icon: .pencil) {
+                self.paletteOpen = false
+                self.sheet = .rename(.group(product.group))
+            })
+            commands.append(PaletteCommand(id: "remove-\(product.id)", label: "Remove \(product.name) from \(Brand.name)…", group: "Product", icon: .trash) {
+                self.paletteOpen = false
+                self.confirmRemove(product)
+            })
             commands.append(PaletteCommand(id: "refresh-\(product.id)", label: "Refresh \(product.name)", group: "Product", icon: .sync, kbd: "⌘R") { Task { await self.refresh(product) } })
         }
         for product in activeProducts where product.id != current?.id {
@@ -247,6 +265,7 @@ struct SheetHost: View {
                     case .doctor(let target): DoctorSheet(target: target)
                     case .runLog(let id): RunLogSheet(logID: id)
                     case .ciFailure(let productID, let runID): CIFailureSheet(productID: productID, runID: runID)
+                    case .rename(let target): RenameSheet(target: target)
                     }
                 }
                 .id(sheet.id)
@@ -291,7 +310,7 @@ struct ConfirmationSheet: View {
     var body: some View {
         let tone: Tone = request.isProduction ? .prod : .accent
         SheetPanel(width: 480, stripe: Ink.tone(tone)) {
-            SheetHeader(icon: request.isProduction ? .globe : .play, tone: tone, title: request.title, message: request.message)
+            SheetHeader(icon: request.icon ?? (request.isProduction ? .globe : .play), tone: tone, title: request.title, message: request.message)
             if !request.checks.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(request.checks.enumerated()), id: \.element.id) { index, check in

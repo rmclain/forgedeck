@@ -634,13 +634,10 @@ struct ProductSettingsTab: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Remove \(product.name)").kitType(.bodyMedium)
-                    Text("Removes it from \(Brand.name) with its cached observations and its scoped secrets. Folders, repositories, and servers are not touched.").kitType(.label, Ink.text2)
+                    Text("Removes it from \(Brand.name) with its cached observations and its scoped secrets. Folders, repositories, and servers are not touched. Rename it or change its group from the sidebar too.").kitType(.label, Ink.text2)
                 }
                 Spacer()
-                Button("Remove Product…") {
-                    model.sheet = .confirm(ConfirmRequest(title: "Remove \(product.name)", message: "Removes the product, its cached observations, and the secrets scoped to it. Folders, repositories, and servers are not touched.",
-                                                          confirmLabel: "Hold to Remove") { model.remove(product) })
-                }
+                Button("Remove Product…") { model.confirmRemove(product) }
                 .buttonStyle(.kit(.secondary))
             }
             .padding(Space.lg).card()

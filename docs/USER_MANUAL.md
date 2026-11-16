@@ -313,3 +313,24 @@ Read the reason after `denied:`. The usual ones:
 ## Agent context for related repositories
 
 Link related products under Development > Agent context, then start your agent from there or with `forgedeck agent <product>`. See [AGENT_CONTEXT.md](AGENT_CONTEXT.md) for what the agent receives and what it costs.
+
+## Organizing products
+
+- **Rename**: right-click a product in the sidebar › Rename…, or use the palette. The display name changes; the CLI name stays the same.
+- **Groups**: right-click a group header › Rename Group…. Renaming onto another group's name merges the two. Drag a product onto a group to move it, or right-click › Move to Group › New Group….
+- **Remove**: right-click › Remove from ForgeDeck…. The folders, repositories, and servers are not touched. Secrets scoped to the product are deleted from the Keychain, and the sheet says how many.
+
+## Editor
+
+Open in Editor (⌘⇧O) opens the current product's checkout. Cursor, VS Code, VSCodium, Windsurf and Zed get it through their own command line tool, so it opens in its own window, or the window that already has it comes forward. A single `.code-workspace` file at the top is opened instead of the folder. Xcode gets the `.xcworkspace`, `.xcodeproj`, or `Package.swift`.
+
+## Play
+
+Play (⌘⇧P, in the product header, the right-click menu, and the palette) launches what the product builds, best option first:
+
+1. Mobile: a "Build and Run on … Simulator/Emulator" recipe.
+2. Desktop: `./build.sh --open`, `npx tauri dev`, `swift run`, or an Electron start script.
+3. Web: the Start Dev Server recipe, then the page opens in the browser once the server answers. The address comes from the Local environment's domain, the script's `--port`, `vite.config`, or the framework's default.
+4. Site: a WordPress plugin or theme inside a Local site opens that site's admin. Local's `sites.json` is only read.
+
+A recipe that is not approved opens for review first. Saving approves it, and Play runs it right away.

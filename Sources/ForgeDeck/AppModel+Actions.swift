@@ -84,13 +84,27 @@ extension AppModel {
         }
     }
 
+    /// Opens the checkout in the preferred editor, in a window of its own. VS Code-family editors get the folder
+    /// through their own command line tool, which focuses the window that already has it open.
     func openEditor(_ product: Product, checkout wanted: LocalCheckout? = nil) {
         guard let checkout = checkout(for: product, wanted) else { return }
-        let app = portfolio.settings.preferredEditorBundleID
+        guard FileManager.default.fileExists(atPath: checkout.path) else { return show("The folder no longer exists at \(checkout.path).", isError: true) }
+        let bundleID = portfolio.settings.preferredEditorBundleID
+        let name = KnownApps.descriptor(bundleID: bundleID)?.name ?? "the editor"
+        let target = EditorTarget.resolve(folder: checkout.path, bundleID: bundleID, appURL: launcher.opener.applicationURL(bundleID: bundleID))
         Task {
-            let outcome = await launcher.openFolder(checkout.path, appBundleID: app)
-            if case .opened(let name) = outcome { session(name, product: product, checkout: checkout, command: "open-editor") }
-            report(outcome, success: "Opened \(checkout.name) in \(KnownApps.descriptor(bundleID: app)?.name ?? "the editor")")
+            if let cli = target.cli {
+                var environment = ProcessInfo.processInfo.environment
+                environment["PATH"] = (ExecutableLocator.searchPaths + [environment["PATH"] ?? ""]).joined(separator: ":")
+                let request = ProcessRequest(executable: cli, arguments: [target.path], workingDirectory: URL(fileURLWithPath: checkout.path), environment: environment, timeout: 30)
+                if let result = try? await SystemProcessRunner().run(request), result.ok {
+                    session(name, product: product, checkout: checkout, command: "open-editor")
+                    return show("Opened \(checkout.name) in \(name)")
+                }
+            }
+            let outcome = await launcher.openFolder(checkout.path, appBundleID: bundleID, item: target.path)
+            if case .opened(let app) = outcome { session(app, product: product, checkout: checkout, command: "open-editor") }
+            report(outcome, success: "Opened \(checkout.name) in \(name)")
         }
     }
 

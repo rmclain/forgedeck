@@ -73,6 +73,7 @@ struct ConfirmRequest: Identifiable {
     var footnote = ""
     var isProduction = false
     var confirmLabel = "Hold to Confirm"
+    var icon: KitIcon?
     var action: @MainActor () async -> Void
 }
 
@@ -115,6 +116,7 @@ enum SheetKind: Identifiable {
     case doctor(DoctorTarget)
     case runLog(UUID)
     case ciFailure(productID: UUID, runID: Int?)
+    case rename(RenameTarget)
 
     var id: String {
         switch self {
@@ -131,6 +133,22 @@ enum SheetKind: Identifiable {
         case .doctor(let target): "doctor-\(target.id)"
         case .runLog(let id): "log-\(id)"
         case .ciFailure(let p, let r): "ci-\(p)-\(r.map(String.init) ?? "latest")"
+        case .rename(let target): "rename-\(target.id)"
+        }
+    }
+}
+
+/// What the rename sheet names: a product, a sidebar group, or a new group for a product.
+enum RenameTarget {
+    case product(UUID)
+    case group(String)
+    case newGroup(productID: UUID)
+
+    var id: String {
+        switch self {
+        case .product(let id): "product-\(id)"
+        case .group(let name): "group-\(name)"
+        case .newGroup(let id): "new-group-\(id)"
         }
     }
 }
@@ -191,6 +209,11 @@ final class AppModel {
     /// The environment new terminals, previews, and actions are aimed at.
     var context: EnvironmentTier = .development
     var collapsedGroups: Set<String> = []
+    @ObservationIgnored var playCache: [UUID: (product: Product, options: [PlayOption])] = [:]
+    /// Sites made with Local, read once at launch. Play opens a plugin's site from here.
+    @ObservationIgnored lazy var localSites: [LocalSite] = Runtime.isAutomated ? [] : LocalSite.load()
+    /// A recipe Play asked to approve. It runs as soon as it is saved.
+    var pendingPlay: (productID: UUID, recipeID: UUID, url: String?)?
 
     // Overlays
     var sheet: SheetKind?

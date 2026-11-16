@@ -754,6 +754,7 @@ struct RecipeSheet: View {
             if let index = product.recipes.firstIndex(where: { $0.id == saved.id }) { product.recipes[index] = saved } else { product.recipes.append(saved) }
         }
         model.sheet = nil
+        model.recipeSaved(saved.id, productID: productID)
     }
 }
 
@@ -860,5 +861,54 @@ struct ProfileSheet: View {
                 profile.checkoutID = product?.primaryCheckout?.id
             }
         }
+    }
+}
+
+// MARK: Rename
+
+/// Names a product, a group, or a new group for a product.
+struct RenameSheet: View {
+    @Environment(AppModel.self) private var model
+    let target: RenameTarget
+    @State private var name = ""
+
+    private var copy: (title: String, message: String, field: String, button: String, original: String) {
+        switch target {
+        case .product(let id):
+            let product = model.product(id)
+            return ("Rename \(product?.name ?? "Product")", "The name shown in \(Brand.name). Folders and repositories keep their names, and the CLI name stays \(product?.slug ?? "the same").",
+                    "Display name", "Rename", product?.name ?? "")
+        case .group(let group):
+            let count = model.products.filter { $0.group == group }.count
+            return ("Rename \(group)", "Renames the sidebar group for its \(count) product\(count == 1 ? "" : "s"). Using the name of another group merges the two.", "Group name", "Rename", group)
+        case .newGroup(let id):
+            return ("New Group", "Moves \(model.product(id)?.name ?? "the product") into a new sidebar group. Drag products onto a group to move more.", "Group name", "Move", "")
+        }
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        let copy = copy
+        SheetPanel(width: 440) {
+            SheetHeader(icon: .pencil, tone: .accent, title: copy.title, message: copy.message)
+            LabeledField(label: copy.field) { KitField(placeholder: copy.original.isEmpty ? "Clients" : copy.original, text: $name) }
+                .padding(.horizontal, Space.xl)
+            SheetFooter {
+                Button("Cancel") { model.sheet = nil }.buttonStyle(.kit(.secondary)).keyboardShortcut(.cancelAction)
+                Button(copy.button) { commit() }.buttonStyle(.kit(.primary)).keyboardShortcut(.defaultAction)
+                    .disabled(trimmed.isEmpty || trimmed == copy.original)
+            }
+        }
+        .onAppear { name = copy.original }
+    }
+
+    private func commit() {
+        switch target {
+        case .product(let id): model.renameProduct(id, to: trimmed)
+        case .group(let group): model.renameGroup(group, to: trimmed)
+        case .newGroup(let id): model.move(id, toGroup: trimmed)
+        }
+        model.sheet = nil
     }
 }
