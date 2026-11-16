@@ -158,13 +158,9 @@ Notes:
 
 ## Update plan
 
-Updates are manual for now.
-
-- **On this Mac:** pull the source and run `./build.sh --open`. The data folder and Keychain items are kept. A portfolio written by an older version is migrated on load. A portfolio written by a newer version is refused and left untouched.
-- **For another Mac:** send the notarized zip. The person replaces the app in `~/Applications` (or `/Applications`) and, if they use the CLI, reinstalls the link from Settings > Command Line when the app's location changed.
-- **Not built:** an update check, an update feed, Sparkle, or any background updater. Settings > Diagnostics > About says "Updates: Manual. Rebuild with ./build.sh".
-
-If automatic updates are added later, the plan is a signed appcast checked over HTTPS, updates verified by Developer ID signature and notarization ticket before install, and no silent install.
+- **Installed copies** update themselves from GitHub releases. See "Publishing a release" below. The install asks first (Install and Relaunch), and the data folder and Keychain items are kept.
+- **On this Mac, from source:** pull and run `./build.sh --open`. A portfolio written by an older version is migrated on load; one written by a newer version is refused and left untouched.
+- Notarization would remove the first-launch "Open Anyway" step; it needs a Developer ID (see Notarization).
 
 ## Rollback
 
@@ -182,3 +178,13 @@ prints 0.2, and the self-test passes. Gatekeeper rejects it (`spctl`), as expect
 Developer ID and notarization: the friend allows it once in System Settings > Privacy &
 Security > Open Anyway, as the read-me explains. The signature shows the Apple Development
 certificate's name. The binary holds no home-folder paths.
+
+## Publishing a release (and how updates work)
+
+1. Raise the version in `Info.plist.in` (`CFBundleShortVersionString`) and `CLI.version` in `Sources/ForgeDeckKit/CLI/CLI.swift`. They must match.
+2. Commit, then run `scripts/release.sh`. It runs `scripts/package.sh` and publishes `v<version>` with `ForgeDeck-<version>.zip` to the repository named by `FDUpdateRepository` in `Info.plist.in`, with notes from the commits since the previous release. `--notes file` uses your own notes; `--draft` makes a draft.
+3. Installed copies find it within a day (Settings › About › Check Now, or ForgeDeck › Check for Updates…, to check at once).
+
+The updater asks `api.github.com/repos/<repo>/releases/latest` without credentials, ignores drafts and pre-releases, and takes the first asset named `ForgeDeck*.zip` from github.com. It downloads over https, follows redirects only to GitHub's download hosts, unzips with `ditto`, and runs `codesign --verify --deep --strict`. It installs only when the new app's TeamIdentifier equals the running app's, so a release must be signed with the same team. The old app goes to the Trash, the new one takes its place, and the app relaunches. A copy without a team signature does not update itself.
+
+The website in `site/` deploys to GitHub Pages through `.github/workflows/pages.yml` on every push to `main` that changes it.

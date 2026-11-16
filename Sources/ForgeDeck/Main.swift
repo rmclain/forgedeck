@@ -87,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Running terminals end when the app quits, so ask first.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model, !Runtime.isAutomated else { return .terminateNow }
+        guard let model, !Runtime.isAutomated, !model.skipQuitConfirmation else { return .terminateNow }
         let running = model.terminals.running
         guard !running.isEmpty else { return .terminateNow }
         let alert = NSAlert()
@@ -121,6 +121,9 @@ struct AppCommands: Commands {
     let model: AppModel
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") { Task { await model.checkForUpdates(userInitiated: true) } }.disabled(model.updateBusy)
+        }
         CommandGroup(replacing: .newItem) {
             Button("Add Product…") { model.sheet = .addProduct }.keyboardShortcut("n")
             Divider()

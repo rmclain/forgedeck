@@ -181,9 +181,15 @@ struct Sidebar: View {
                 Text("\(Brand.name) · \(model.activeProducts.count) product\(model.activeProducts.count == 1 ? "" : "s")").kitType(.meta, Ink.text3).lineLimit(1)
             }
             Spacer(minLength: 0)
+            if let release = model.availableUpdate {
+                Button { model.sheet = .update(release) } label: {
+                    Text("Update").kitType(.metaStrong, Ink.onAccent).padding(.horizontal, Space.sm).padding(.vertical, 2)
+                        .background(Ink.accent, in: Capsule())
+                }
+                .buttonStyle(.plain).help("\(Brand.name) \(release.version) is available").accessibilityLabel("Install \(Brand.name) \(release.version)")
+            }
         }
         .padding(.horizontal, Space.sm).padding(.vertical, Space.xs)
-        .accessibilityElement(children: .combine)
     }
 
     private var projects: some View {

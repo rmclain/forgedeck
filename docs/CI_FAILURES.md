@@ -45,8 +45,8 @@ paste into any assistant.
 
 | Repository | Run picked | Cause in the excerpt | Size |
 | --- | --- | --- | --- |
-| rmclain/crystal-coast-captian | CI (newest failure) | `ccstore.xml` has no Play licence key | a few hundred tokens |
-| CCRheumatology/wp-woo-event-crm | Release (deploy type, over newer CI failures) | `ssh-private-key` secret is empty | 154 lines → about 1,330 tokens |
+| a private mobile game | CI (newest failure) | a store config file had no licence key | a few hundred tokens |
+| a private WordPress plugin | Release (deploy type, over newer CI failures) | `ssh-private-key` secret is empty | 154 lines → about 1,330 tokens |
 
 Both causes are outside the code (a store key and a CI secret), which is the case the brief
 asks the agent to report rather than guess. The agent was not started during development.

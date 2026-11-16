@@ -9,7 +9,7 @@ Press **Suggest Mobile Recipes** on the Actions tab (it appears when a checkout 
 config or an Xcode project). ForgeDeck reads the project and the simulators and emulators on this
 Mac, and adds recipes marked Suggested. Nothing runs until you approve a recipe.
 
-For a Capacitor app like crystal-coast-captian (Capacitor 8, `ios/App/App.xcodeproj`, an Android
+For a Capacitor app (Capacitor 8, `ios/App/App.xcodeproj`, an Android
 project, and `build:app`, `ios`, and `android` scripts in package.json):
 
 | Recipe | Steps |

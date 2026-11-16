@@ -117,6 +117,7 @@ enum SheetKind: Identifiable {
     case runLog(UUID)
     case ciFailure(productID: UUID, runID: Int?)
     case rename(RenameTarget)
+    case update(AppRelease)
 
     var id: String {
         switch self {
@@ -134,6 +135,7 @@ enum SheetKind: Identifiable {
         case .runLog(let id): "log-\(id)"
         case .ciFailure(let p, let r): "ci-\(p)-\(r.map(String.init) ?? "latest")"
         case .rename(let target): "rename-\(target.id)"
+        case .update(let release): "update-\(release.version)"
         }
     }
 }
@@ -212,6 +214,13 @@ final class AppModel {
     @ObservationIgnored var playCache: [UUID: (product: Product, options: [PlayOption])] = [:]
     /// Sites made with Local, read once at launch. Play opens a plugin's site from here.
     @ObservationIgnored lazy var localSites: [LocalSite] = Runtime.isAutomated ? [] : LocalSite.load()
+    // Updates
+    var updateStatus: UpdateCheck?
+    var availableUpdate: AppRelease?
+    var updateBusy = false
+    var updateProgress: String?
+    /// Set when an update relaunches the app, so quitting does not stop to ask.
+    var skipQuitConfirmation = false
     /// A recipe Play asked to approve. It runs as soon as it is saved.
     var pendingPlay: (productID: UUID, recipeID: UUID, url: String?)?
 
@@ -282,6 +291,7 @@ final class AppModel {
         }
         monitor.start(queue: .global(qos: .utility))
         cache.prune(retentionDays: portfolio.settings.cacheRetentionDays)
+        checkForUpdatesIfDue()
         pollTask = Task { [weak self] in
             // Local Git state first: it is cheap and works offline.
             await self?.refreshLocal()

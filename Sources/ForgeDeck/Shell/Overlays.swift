@@ -266,6 +266,7 @@ struct SheetHost: View {
                     case .runLog(let id): RunLogSheet(logID: id)
                     case .ciFailure(let productID, let runID): CIFailureSheet(productID: productID, runID: runID)
                     case .rename(let target): RenameSheet(target: target)
+                    case .update(let release): UpdateSheet(release: release)
                     }
                 }
                 .id(sheet.id)

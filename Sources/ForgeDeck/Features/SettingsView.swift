@@ -196,7 +196,7 @@ struct SettingsView: View {
                 }
                 Section("About") {
                     LabeledContent("Version", value: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? CLI.version) (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"))")
-                    LabeledContent("Updates", value: "Manual. Rebuild with ./build.sh")
+                    UpdatesRow()
                 }
             }
         }
@@ -297,5 +297,42 @@ struct MenuBarView: View {
         }
         .frame(width: 340)
         .background(Ink.window)
+    }
+}
+
+/// Settings › About: automatic checks, Check Now, and the last result.
+struct UpdatesRow: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(UpdateSettings.autoKey) private var automatic = true
+
+    private var status: String {
+        if model.updateBusy { return model.updateProgress ?? "Checking…" }
+        switch model.updateStatus {
+        case .available(let release): return "\(release.version) is available"
+        case .upToDate: return "Up to date"
+        case .noDownload(let why), .failed(let why): return why
+        case nil:
+            let last = UserDefaults.standard.object(forKey: UpdateSettings.lastCheckKey) as? Date
+            return last.map { "Checked \(RelativeTime.short($0, now: model.now))" } ?? "Not checked yet"
+        }
+    }
+
+    var body: some View {
+        if UpdateChecker.isValidRepository(UpdateSettings.repository) {
+            Toggle("Check for updates once a day", isOn: $automatic)
+                .help("Asks GitHub for the newest release of \(UpdateSettings.repository). Nothing about this Mac or your data is sent.")
+            LabeledContent("Updates") {
+                HStack(spacing: Space.sm) {
+                    Text(status).foregroundStyle(Ink.text2).lineLimit(1)
+                    if let release = model.availableUpdate {
+                        Button("Install \(release.version)…") { model.sheet = .update(release) }
+                    } else {
+                        Button("Check Now") { Task { await model.checkForUpdates(userInitiated: true) } }.disabled(model.updateBusy)
+                    }
+                }
+            }
+        } else {
+            LabeledContent("Updates", value: "This build has no update source. Rebuild with ./build.sh")
+        }
     }
 }

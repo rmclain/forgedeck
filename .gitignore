@@ -10,3 +10,8 @@ xcuserdata/
 Resources/Assets.car
 Resources/AppIcon.icns
 dist/
+
+.impeccable/review/
+.impeccable/build/
+.impeccable/mocks/
+.impeccable/config.local.json

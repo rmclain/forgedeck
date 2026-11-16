@@ -109,14 +109,14 @@ import Testing
 
     @Test func localSitesAreReadAndMatchAPluginInside() {
         let json = #"""
-        {"a":{"name":"tierbook","path":"~/Local Sites/tierbook","domain":"tierbook.local"},
+        {"a":{"name":"shopsite","path":"~/Local Sites/shopsite","domain":"shopsite.local"},
          "b":{"name":"bad","path":"/x","domain":"evil.com/\"; rm"}}
         """#
         let sites = LocalSite.parse(Data(json.utf8), home: "/Users/me")
         #expect(sites.count == 1)
-        #expect(sites[0].contains("/Users/me/Local Sites/tierbook/app/public/wp-content/plugins/x"))
-        #expect(!sites[0].contains("/Users/me/Local Sites/tierbook-two/app"))
-        #expect(sites[0].url(admin: true) == "http://tierbook.local/wp-admin/")
+        #expect(sites[0].contains("/Users/me/Local Sites/shopsite/app/public/wp-content/plugins/x"))
+        #expect(!sites[0].contains("/Users/me/Local Sites/shopsite-two/app"))
+        #expect(sites[0].url(admin: true) == "http://shopsite.local/wp-admin/")
     }
 
     @Test func playPrefersTheSimulatorThenTheDevServerThenTheSite() throws {
@@ -144,12 +144,12 @@ import Testing
     @Test func aWordPressPluginOpensItsLocalSiteAdmin() {
         var product = Product(name: "Plugin")
         var checkout = LocalCheckout()
-        checkout.path = "/Users/me/Local Sites/tierbook/app/public/wp-content/plugins/plugin"
+        checkout.path = "/Users/me/Local Sites/shopsite/app/public/wp-content/plugins/plugin"
         product.checkouts = [checkout]
-        let options = PlayPlanner.options(for: product, localSites: [LocalSite(name: "t", path: "/Users/me/Local Sites/tierbook", domain: "tierbook.local")])
+        let options = PlayPlanner.options(for: product, localSites: [LocalSite(name: "t", path: "/Users/me/Local Sites/shopsite", domain: "shopsite.local")])
         #expect(options.count == 1)
         #expect(options[0].kind == .site)
-        #expect(options[0].url == "http://tierbook.local/wp-admin/")
+        #expect(options[0].url == "http://shopsite.local/wp-admin/")
         #expect(options[0].recipeID == nil && options[0].suggestion == nil)
     }
 

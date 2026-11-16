@@ -36,7 +36,7 @@ Measured on this Mac on 2026-11-15:
 | Repository | Full compressed pack | Repo map | Notes |
 | --- | --- | --- | --- |
 | ForgeDeck (whole repo) | about 153k tokens | about 1.5k tokens | map covers the 11 most-used files |
-| crystal-coast-captian | 17 MB (not kept) | about 1.5k tokens | tracked JSON data made the pack useless; the map was kept |
+| a Capacitor game | 17 MB (not kept) | about 1.5k tokens | tracked JSON data made the pack useless; the map was kept |
 
 `CONTEXT.md` for ForgeDeck linked to the game repo came to about 2.1k tokens. A Claude Code
 session started with the generated flags read it and named the game's central file
