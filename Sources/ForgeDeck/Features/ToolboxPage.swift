@@ -2,20 +2,42 @@ import ForgeDeckKit
 import SwiftUI
 
 extension AppModel {
-    /// Opens the install command in a terminal, where it is visible and runs with your own permissions.
+    /// Installs a tool in the background. The card shows progress; the output is kept in a run log and opens only if the install fails.
     func install(_ spec: ToolSpec) {
         guard let command = Toolbox.installCommand(spec) else {
             return show("No installer for \(spec.name) is available here. See \(spec.homepage).", isError: true)
         }
-        Task {
-            let outcome = await launcher.run(command: command, in: NSHomeDirectory(), terminalBundleID: terminalForCommands)
-            if outcome.didOpen {
-                record("tool.install", detail: "tool=\(spec.id) via=\((command.first.map { ($0 as NSString).lastPathComponent }) ?? "")")
-                show("Installing \(spec.name) in the terminal. Press Refresh here when it finishes.")
-                toolsVersion += 1
-            } else if case .failed(let reason, let copy) = outcome {
-                if let copy { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(copy, forType: .string) }
-                show("\(reason)\(copy == nil ? "" : " The command was copied.")", isError: true)
+        guard !installingTools.contains(spec.id) else { return }
+        let via = command.first.map { ($0 as NSString).lastPathComponent } ?? ""
+        installingTools.insert(spec.id)
+        runLogs.append(RunLog(title: "Install \(spec.name)", productName: "this Mac"))
+        let id = runLogs[runLogs.count - 1].id
+        show("Installing \(spec.name) with \(via) in the background…")
+        runLogs[runLogs.count - 1].task = Task {
+            let output: String
+            let code: Int32
+            do {
+                let result = try await Toolbox.install(spec)
+                output = [ShellQuote.join([via] + command.dropFirst()), result.stdout, result.stderr].filter { !$0.isEmpty }.joined(separator: "\n")
+                    + (result.timedOut ? "\nStopped after 15 minutes." : "")
+                code = result.timedOut ? 124 : result.exitCode
+            } catch {
+                output = String(describing: error)
+                code = 127
+            }
+            installingTools.remove(spec.id)
+            toolsVersion += 1
+            record("tool.install", detail: "tool=\(spec.id) via=\(via) exit=\(code)", outcome: code == 0 ? "ok" : "failed")
+            if let index = runLogs.firstIndex(where: { $0.id == id }) {
+                runLogs[index].output = output
+                runLogs[index].exitCode = code
+                runLogs[index].isRunning = false
+            }
+            if code == 0 {
+                show("Installed \(spec.name).")
+            } else {
+                show("\(spec.name) did not install. The output is open.", isError: true)
+                if sheet == nil { sheet = .runLog(id) }
             }
         }
     }
@@ -85,7 +107,7 @@ struct ToolboxPage: View {
         let _ = model.toolsVersion
         let candidates = model.activeProducts.filter { !$0.isDemo && $0.hasLocal }
         Page {
-            PageHeader(title: "Toolbox", subtitle: "Command-line tools that save AI tokens or check your repositories. \(Brand.name) finds them, opens installs in your terminal, and runs a few fixed, read-only actions. Nothing installs on its own.") {
+            PageHeader(title: "Toolbox", subtitle: "Command-line tools that save AI tokens or check your repositories. \(Brand.name) finds them, installs them in the background when you ask, and runs a few fixed, read-only actions. Nothing installs on its own.") {
                 HStack(spacing: Space.sm) {
                     Text("Run against").kitType(.label, Ink.text3)
                     Menu(product?.name ?? "No checkout") {
@@ -128,9 +150,17 @@ struct ToolboxPage: View {
                 HStack(spacing: Space.xs) {
                     if status == .missing, !spec.install.isEmpty {
                         if let command = Toolbox.installCommand(spec) {
-                            Button("Install with \(spec.install.first { ExecutableLocator.find($0.command[0]) != nil }?.method.title ?? "")") { model.install(spec) }
-                                .buttonStyle(.kit(.primary, compact: true))
-                                .help(ShellQuote.join(command.map { ($0 as NSString).lastPathComponent == $0 ? $0 : ($0 as NSString).lastPathComponent }) + ", in your terminal")
+                            if model.installingTools.contains(spec.id) {
+                                HStack(spacing: Space.xs) {
+                                    ProgressView().controlSize(.small)
+                                    Text("Installing…").kitType(.label, Ink.text2)
+                                }
+                                .accessibilityElement(children: .combine)
+                            } else {
+                                Button("Install with \(spec.install.first { ExecutableLocator.find($0.command[0]) != nil }?.method.title ?? "")") { model.install(spec) }
+                                    .buttonStyle(.kit(.primary, compact: true))
+                                    .help(ShellQuote.join(command.map { ($0 as NSString).lastPathComponent }) + ", in the background")
+                            }
                         } else {
                             Text("Install with: \(spec.install.map { $0.command.joined(separator: " ") }.joined(separator: "  or  "))").kitType(.monoSmall, Ink.text3)
                         }

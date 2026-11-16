@@ -244,6 +244,8 @@ final class AppModel {
     var packing: Set<UUID> = []
     /// Bumped to re-check which tools are installed.
     var toolsVersion = 0
+    /// Tools being installed in the background, by catalog id.
+    var installingTools: Set<String> = []
     /// Bumped after a link changes, to re-read the file system.
     var linksVersion = 0
     // AI usage panel
