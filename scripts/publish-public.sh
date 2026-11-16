@@ -10,7 +10,7 @@ EXCLUDE=(ForgeDeck_Agentic_Build_Prompt.md docs/screenshots/usage-panel-dark.png
 [[ -z "$(git status --porcelain)" ]] || { echo "commit your changes first"; exit 1; }
 index=$(mktemp); rm -f "$index"
 GIT_INDEX_FILE=$index git read-tree HEAD
-for path in $EXCLUDE; do GIT_INDEX_FILE=$index git rm --cached -q --ignore-unmatch "$path"; done
+for excluded in $EXCLUDE; do GIT_INDEX_FILE=$index git rm --cached -q --ignore-unmatch "$excluded"; done
 tree=$(GIT_INDEX_FILE=$index git write-tree); rm -f "$index"
 git fetch -q origin main
 parent=$(git rev-parse origin/main)
