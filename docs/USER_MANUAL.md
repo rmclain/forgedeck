@@ -346,3 +346,15 @@ The Toolbox lists command-line tools that save AI tokens or check repositories. 
 - Each skill ForgeDeck adds gets a `.forgedeck-skill.json` receipt with the repository and commit. **Update…** replaces only those; the old copy goes to the Trash. A folder you added some other way is never replaced. The sheet marks it "Yours, kept".
 - **Remove…** moves the skills ForgeDeck added from that repository to the Trash.
 - Skills are instructions your agents follow, and some include scripts the agent may run. Add only repositories you trust.
+
+## MCP servers
+
+ForgeDeck shows which products have an MCP server, read only from files on this Mac. It never connects to a server, reads no credential, and runs no AI, so the same files always give the same answer.
+
+- **Connections** come from Claude Code (`~/.claude.json`, every project and per project), Claude Code plugins, Claude Desktop, Codex, Cursor, and each checkout's `.mcp.json`. A server belongs to a product when it is set up for the product's checkout, runs a program from it, comes from a plugin built from the product's repository, has the product's domain as its address, names the product in its address, or is named after it. Local addresses (localhost, `.local`) match only with the same port.
+- **In the code**: an MCP SDK dependency, `server.json`, or registered tools (WordPress abilities, FastMCP `@tool`, TypeScript `registerTool`). Tools marked read-only or as writes are told apart. When the server's instructions are one block of text in the code, they are shown; text built at run time is not guessed at. `MCP.md` or `docs/MCP.md` in the repository is shown as the guide.
+- **Badge**: products with MCP get an MCP badge in the sidebar, on cards, and in the header. It turns the production color when a connection reaches production: its address is the production domain, or it is on the internet and named prod.
+- **MCP card** on the Overview tab: each connection (where it is set up, the host, what it reaches, and why it matched), the tools, and **How to use it**: practices that follow from the facts, and the server's own instructions.
+- Only hosts are shown. Headers, env values, and URL paths are never read into ForgeDeck's display, since some servers keep a token in the path.
+- The agent's `CONTEXT.md` lists the product's MCP servers and warns when writes change production.
+- The Toolbox lists every configured server, including the ones that belong to no product. The refresh button there, Refresh Everything, and ⌘R on a product page read the files again.

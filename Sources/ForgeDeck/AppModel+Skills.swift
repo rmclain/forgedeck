@@ -13,8 +13,8 @@ struct SkillPlan: Identifiable {
 }
 
 extension AppModel {
-    /// Where agent skill folders live. The self-test points this at a temporary folder.
-    var skillsHomeURL: URL { skillsHome ?? FileManager.default.homeDirectoryForCurrentUser }
+    /// The home folder for agent skills and MCP configs. The self-test points this at a temporary folder.
+    var agentHomeURL: URL { agentHome ?? FileManager.default.homeDirectoryForCurrentUser }
 
     /// Downloads a repository with a shallow clone, finds its skills, and opens the sheet to pick them.
     func lookUpSkills(_ input: String) {
@@ -49,7 +49,7 @@ extension AppModel {
         for skill in plan.skills where names.contains(skill.name) {
             for target in SkillTarget.allCases where targets.contains(target) {
                 do {
-                    switch try AgentSkills.install(skill, from: plan.folder, repository: plan.repository, commit: plan.commit, target: target, home: skillsHomeURL) {
+                    switch try AgentSkills.install(skill, from: plan.folder, repository: plan.repository, commit: plan.commit, target: target, home: agentHomeURL) {
                     case .installed: added.append(skill.name)
                     case .updated: updated.append(skill.name)
                     case .keptExisting: kept.append(skill.name)
@@ -81,7 +81,7 @@ extension AppModel {
 
     /// Moves the skills ForgeDeck installed from a repository to the Trash, after a confirmation.
     func confirmRemoveSkills(_ repository: String) {
-        let installed = AgentSkills.installed(home: skillsHomeURL).filter { $0.receipt.repository == repository }
+        let installed = AgentSkills.installed(home: agentHomeURL).filter { $0.receipt.repository == repository }
         guard !installed.isEmpty else { return }
         sheet = .confirm(ConfirmRequest(
             title: "Remove skills from \(repository)",
@@ -94,7 +94,7 @@ extension AppModel {
     private func removeSkills(_ installed: [AgentSkills.Installed]) {
         var removed = 0
         for skill in installed {
-            if (try? AgentSkills.remove(skill.name, target: skill.target, home: skillsHomeURL)) != nil { removed += 1 }
+            if (try? AgentSkills.remove(skill.name, target: skill.target, home: agentHomeURL)) != nil { removed += 1 }
         }
         skillsVersion += 1
         record("skill.remove", detail: "repo=\(installed.first?.receipt.repository ?? "") removed=\(removed)")
@@ -162,7 +162,7 @@ struct SkillsSheet: View {
         }
         .onAppear {
             chosen = Set(plan.skills.filter(\.recommended).map(\.name))
-            if FileManager.default.fileExists(atPath: SkillTarget.agents.directory(home: model.skillsHomeURL).path) { targets.insert(.agents) }
+            if FileManager.default.fileExists(atPath: SkillTarget.agents.directory(home: model.agentHomeURL).path) { targets.insert(.agents) }
         }
     }
 
@@ -174,7 +174,7 @@ struct SkillsSheet: View {
 
     private func row(_ skill: FoundSkill) -> some View {
         let notes = SkillTarget.allCases.filter(targets.contains).compactMap { target -> (String, Tone)? in
-            switch AgentSkills.state(of: skill.name, target: target, home: model.skillsHomeURL) {
+            switch AgentSkills.state(of: skill.name, target: target, home: model.agentHomeURL) {
             case .new: nil
             case .installed(let receipt): (receipt.repository == plan.repository ? "Update in \(target.title)" : "Replaces the copy from \(receipt.repository)", .accent)
             case .foreign: ("Yours in \(target.title), kept", .muted)

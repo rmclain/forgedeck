@@ -35,13 +35,16 @@ enum Snapshot {
             Shot(name: "infrastructure-connections") { $0.route = .infrastructure; $0.infraTab = .connections },
             Shot(name: "git") { $0.route = .git },
             Shot(name: "terminals") { $0.route = .terminals },
+            Shot(name: "product-mcp") { model in
+                if let lumen = model.products.first(where: { $0.slug == "lumen" }) { model.route = .product(lumen.id); model.productTab = .overview }
+            },
             Shot(name: "toolbox") { model in
                 // Skills are read from a folder inside the snapshot data, so the picture is the same on every Mac.
-                model.skillsHome = model.store.location.directory.appending(path: "snapshot-home")
+                model.agentHome = model.store.location.directory.appending(path: "snapshot-home")
                 model.route = .toolbox
             },
             Shot(name: "sheet-skills") { model in
-                model.skillsHome = model.store.location.directory.appending(path: "snapshot-home")
+                model.agentHome = model.store.location.directory.appending(path: "snapshot-home")
                 model.sheet = .skills(SkillPlan(repository: "anthropics/skills", commit: "9f2c41e0b7d3", folder: model.store.location.directory.appending(path: "none"), skills: [
                     FoundSkill(name: "frontend-design", summary: "Create distinctive, production-grade frontend interfaces that avoid generic AI aesthetics.", sources: ["skills/frontend-design"], recommended: true),
                     FoundSkill(name: "pdf", summary: "Read, fill, merge, and split PDF files.", sources: ["skills/pdf"], recommended: true),

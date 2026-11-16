@@ -248,6 +248,7 @@ struct Sidebar: View {
                             Text(product.name).kitType(model.route == .product(product.id) ? .bodyMedium : .body).lineLimit(1)
                             Spacer(minLength: 0)
                             TerminalIndicator(product: product, compact: true)
+                            MCPBadge(product: product, compact: true)
                             Dot(color: Ink.tone(model.badge(product).tone))
                         }
                         .padding(.leading, Space.xl).padding(.trailing, Space.sm)

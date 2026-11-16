@@ -104,8 +104,9 @@ struct ToolboxPage: View {
         let _ = model.skillsVersion
         Page {
             PageHeader(title: "Toolbox", subtitle: "Command-line tools and agent skills that save AI tokens or check your repositories. \(Brand.name) finds them and installs them when you ask. Nothing installs on its own. Tools run against a repository from that product's page.") {
-                IconButton(.sync, label: "Check again for installed tools and skills") { model.toolsVersion += 1; model.skillsVersion += 1 }
+                IconButton(.sync, label: "Check again for installed tools and skills") { model.toolsVersion += 1; model.skillsVersion += 1; model.refreshMCP() }
             }
+            MCPSection()
             SkillsSection()
             ForEach(ToolCategory.allCases, id: \.self) { category in
                 VStack(alignment: .leading, spacing: Space.md) {
@@ -230,7 +231,7 @@ struct SkillsSection: View {
 
     var body: some View {
         let _ = model.skillsVersion
-        let home = model.skillsHomeURL
+        let home = model.agentHomeURL
         let installed = AgentSkills.installed(home: home)
         let catalogIDs = Set(AgentSkills.catalog.map(\.id))
         let others = Array(Set(installed.map(\.receipt.repository)).subtracting(catalogIDs)).sorted()

@@ -92,6 +92,7 @@ enum SelfTest {
             }
             await terminalChecks(model: model)
             skillChecks(model: model)
+            await mcpChecks(model: model)
             check("the palette never lists a secret", !model.paletteCommands {}.contains { $0.label.contains("selftest-value") })
             model.removeDemo()
             check("removing the demo leaves real products", !model.hasDemo && model.products.count == 3)
@@ -190,7 +191,7 @@ enum SelfTest {
         } catch {
             return check("a skill repository can be laid out", false, error.localizedDescription)
         }
-        model.skillsHome = home
+        model.agentHome = home
         let found = AgentSkills.discover(in: clone)
         check("skills are found in a repository, one entry per skill", found.map(\.name) == ["demo-skill", "other"], found.map(\.name).joined(separator: ","))
         model.installSkills(SkillPlan(repository: "example/skills", commit: "0123456789abcdef", folder: clone, skills: found), names: ["demo-skill", "other"], targets: [.claude])
@@ -200,7 +201,45 @@ enum SelfTest {
         check("the toast says what happened", model.toast?.text.contains("Kept your own other") == true, model.toast?.text ?? "")
         check("the clone is deleted after adding", !fm.fileExists(atPath: clone.path))
         check("the Toolbox lists the added skill", AgentSkills.installed(home: home).map(\.name) == ["demo-skill"])
-        model.skillsHome = nil
+        model.agentHome = nil
+        try? fm.removeItem(at: base)
+    }
+
+    /// MCP servers from a temporary home folder and checkout: configs matched to a product, tools read from its code.
+    private static func mcpChecks(model: AppModel) async {
+        let fm = FileManager.default
+        let base = model.store.location.directory.appending(path: "mcp-test")
+        let home = base.appending(path: "home"), checkout = base.appending(path: "code/acme-cme")
+        do {
+            try fm.createDirectory(at: home, withIntermediateDirectories: true)
+            try fm.createDirectory(at: checkout.appending(path: "includes/Mcp"), withIntermediateDirectories: true)
+            let config = #"{"mcpServers":{"acme-cme-prod":{"type":"http","url":"https://acme.example/wp-json/acme-cme/mcp","headers":{"Authorization":"Basic c2VjcmV0"}}},"projects":{"\#(checkout.path)":{"mcpServers":{"acme-cme":{"type":"http","url":"http://localhost:10003/wp-json/acme-cme/mcp"}}}}}"#
+            try config.write(to: home.appending(path: ".claude.json"), atomically: true, encoding: .utf8)
+            try "<?php\nreturn array(\n 'get-thing' => array(\n  'label' => 'Get a thing',\n  'description' => 'Reads one thing.',\n  'readonly' => true,\n  'run' => 'x',\n ),\n 'save-thing' => array(\n  'label' => 'Save a thing',\n  'description' => 'Saves it.',\n  'run' => 'y',\n ),\n);\n"
+                .write(to: checkout.appending(path: "includes/Mcp/Abilities.php"), atomically: true, encoding: .utf8)
+        } catch {
+            return check("an MCP setup can be laid out", false, error.localizedDescription)
+        }
+        var product = Product()
+        product.slug = "acme-cme"
+        product.name = "Acme CME"
+        var local = LocalCheckout()
+        local.path = checkout.path
+        product.checkouts = [local]
+        model.agentHome = home
+        let before = model.mcpVersion
+        model.refreshMCP(only: product)
+        for _ in 0..<50 where model.mcpVersion == before { try? await Task.sleep(for: .milliseconds(100)) }
+        let info = model.mcpInfo(product)
+        check("MCP servers are matched to the product from its configs", Set(info.serverNames) == ["acme-cme", "acme-cme-prod"], info.serverNames.joined(separator: ","))
+        check("a production MCP server is flagged", info.reachesProduction)
+        check("MCP tools are read from the code, with reads and writes told apart", info.primaryCode?.readOnlyCount == 1 && info.primaryCode?.writeCount == 1)
+        check("no MCP credential or URL path reaches the context file",
+              MCPInventory.contextSection(info).map { !$0.contains("c2VjcmV0") && !$0.contains("wp-json") && $0.contains("acme-cme-prod") } == true)
+        model.agentHome = nil
+        model.mcpEntries = []
+        model.mcpCode = [:]
+        model.mcpCache.removeAll()
         try? fm.removeItem(at: base)
     }
 
