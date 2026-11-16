@@ -203,7 +203,9 @@ final class AppModel {
     var loadError: String?
 
     // Navigation
-    var route: Route = .overview
+    var route: Route = .overview {
+        didSet { terminals.scope = currentProduct?.id }
+    }
     private var backStack: [Route] = []
     private var forwardStack: [Route] = []
     var productTab: ProductTab = .overview

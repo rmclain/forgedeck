@@ -204,6 +204,27 @@ enum SelfTest {
         check("a busy session counts as running", second.isBusy && model.terminals.running.contains { $0.id == second.id })
         model.terminals.close(second)
         check("closing a session ends its processes", await wait(5) { !second.isRunning }, "\(second.state)")
+        // The dock follows the product the window shows.
+        let tierbook = UUID(), arcvault = UUID()
+        let host = model.terminals
+        host.scope = nil
+        let arcShell = host.open(echo, productID: arcvault, checkoutID: nil)
+        host.scope = tierbook
+        check("on a product page another product's terminal is hidden", !host.visible.contains { $0.id == arcShell.id } && host.hiddenCount == 1)
+        check("a shell with no product shows on every page", host.visible.contains { $0.id == first.id })
+        let tierShell = host.open(echo, productID: tierbook, checkoutID: nil)
+        check("the dock shows this product's terminal", host.selected?.id == tierShell.id)
+        host.showAll = true
+        host.select(arcShell)
+        check("All Terminals shows every product's sessions", host.visible.count == host.sessions.count)
+        host.scope = arcvault
+        check("changing page goes back to following the product", host.isScoped && host.selected?.id == arcShell.id)
+        host.scope = tierbook
+        check("coming back to a product shows its own terminal", host.selected?.id == tierShell.id)
+        host.close(arcShell)
+        host.close(tierShell)
+        host.scope = nil
+
         model.terminals.close(first)
         check("closing the last session hides the dock", !model.terminals.isVisible && model.terminals.sessions.isEmpty)
     }

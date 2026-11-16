@@ -87,6 +87,18 @@ enum Snapshot {
                 }
                 if let first = model.terminals.sessions.first { model.terminals.selectedID = first.id }
             },
+            // On Beacon's page the dock shows only Beacon's shell; Lumen's dev server is under All Terminals.
+            Shot(name: "terminal-dock-product") { model in
+                model.toast = nil
+                if let beacon = model.products.first(where: { $0.slug == "beacon" }) { model.route = .product(beacon.id) }
+                model.terminals.isVisible = true
+            },
+            // A product with no terminal of its own: the dock says so instead of showing another product's.
+            Shot(name: "terminal-dock-empty") { model in
+                model.toast = nil
+                if let other = model.products.first(where: { $0.slug != "beacon" && $0.slug != "lumen" }) { model.route = .product(other.id) }
+                model.terminals.isVisible = true
+            },
         ]
         return shots
     }
