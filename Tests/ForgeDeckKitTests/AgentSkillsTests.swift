@@ -38,6 +38,47 @@ import Testing
         #expect(AgentSkills.parseRepository("-x/y") == nil)
     }
 
+    @Test func npxSkillsCommandsAreReadNotRun() throws {
+        let plain = try #require(AgentSkills.parseSource("npx skills add vercel-labs/agent-skills"))
+        #expect(plain == AgentSkills.Source(repository: "vercel-labs/agent-skills", fromCommand: true))
+
+        let named = try #require(AgentSkills.parseSource("npx -y skills@latest add vercel-labs/agent-skills --skill web-design-guidelines react-best-practices -a claude-code -g"))
+        #expect(named.skills == ["web-design-guidelines", "react-best-practices"] && named.targets == [.claude])
+
+        let pinned = try #require(AgentSkills.parseSource("bunx skills add owner/repo@v1.2.3 -s my-skill -a codex"))
+        #expect(pinned.repository == "owner/repo" && pinned.ref == "v1.2.3" && pinned.skills == ["my-skill"] && pinned.targets == [.agents])
+
+        let tree = try #require(AgentSkills.parseSource("pnpm dlx skills add https://github.com/vercel-labs/agent-skills/tree/main/skills/web-design-guidelines"))
+        #expect(tree.ref == "main" && tree.skills == ["web-design-guidelines"])
+
+        let all = try #require(AgentSkills.parseSource("npx skills add anthropics/skills --skill '*' --all"))
+        #expect(all.skills == nil && all.targets == Set(SkillTarget.allCases))
+
+        let use = try #require(AgentSkills.parseSource("npx skills use vercel-labs/agent-skills@web-design-guidelines --agent claude-code"))
+        #expect(use.ref == nil && use.skills == ["web-design-guidelines"])
+
+        #expect(AgentSkills.parseSource("npx skills add git@github.com:obra/superpowers.git")?.repository == "obra/superpowers")
+        #expect(AgentSkills.parseSource("pbakaus/impeccable") == AgentSkills.Source(repository: "pbakaus/impeccable"))
+        // Not GitHub, not a skills command, or a ref that could be read as a git option.
+        #expect(AgentSkills.parseSource("npx skills add https://gitlab.com/org/repo") == nil)
+        #expect(AgentSkills.parseSource("npx create-react-app owner/repo") == nil)
+        #expect(AgentSkills.parseSource("npx skills add owner/repo@--upload-pack=x") == nil)
+        #expect(AgentSkills.parseSource("npx skills add owner/repo; rm -rf ~") == nil)
+    }
+
+    @Test func aRefIsFetchedOnItsOwn() async throws {
+        let runner = FakeRunner { request in
+            request.arguments.last == "HEAD" ? ProcessResult(exitCode: 0, stdout: "abc123\n") : ProcessResult(exitCode: 0)
+        }
+        let commit = try await AgentSkills.fetch("owner/repo", ref: "v1.2.3", into: URL(fileURLWithPath: "/tmp/skills-x"), runner: runner)
+        #expect(commit == "abc123")
+        let calls = runner.requests.map(\.arguments)
+        #expect(calls[0] == ["init", "--quiet", "/tmp/skills-x"])
+        #expect(calls[1] == ["-C", "/tmp/skills-x", "fetch", "--depth", "1", "--no-tags", "--quiet", "https://github.com/owner/repo.git", "v1.2.3"])
+        #expect(calls[2].suffix(2) == ["--quiet", "FETCH_HEAD"])
+        await #expect(throws: SkillError.self) { try await AgentSkills.fetch("owner/repo", ref: "-x", into: URL(fileURLWithPath: "/tmp/y"), runner: runner) }
+    }
+
     @Test func catalogRepositoriesAreValid() {
         let ids = AgentSkills.catalog.map(\.id)
         #expect(Set(ids).count == ids.count)
@@ -59,6 +100,7 @@ import Testing
         #expect(impeccable.source(for: .claude) == ".claude/skills/impeccable")
         #expect(impeccable.source(for: .agents) == ".agents/skills/impeccable")
         #expect(found.first { $0.name == "pdf" }?.source(for: .claude) == "skills/pdf")
+        #expect(impeccable.answers(to: "impeccable") && !impeccable.answers(to: "pdf"))
         #expect(found.first { $0.name == "starter" }?.recommended == false, "a template outside skills/ is not picked by default")
     }
 

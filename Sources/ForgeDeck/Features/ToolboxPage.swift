@@ -256,21 +256,32 @@ struct SkillsSection: View {
         return SurfaceCard {
             VStack(alignment: .leading, spacing: Space.sm) {
                 Text("Add a skill repository").kitType(.bodyStrong)
-                Text("Any public GitHub repository with SKILL.md folders. Paste owner/repo or its link.").kitType(.label, Ink.text2)
+                Text("Any public GitHub repository with SKILL.md folders. Paste owner/repo, its link, or an npx skills add command.").kitType(.label, Ink.text2)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: Space.xs) {
-                    KitField(placeholder: "owner/repo", text: $custom, icon: .search, monospaced: true)
+                    KitField(placeholder: "owner/repo or npx skills add …", text: $custom, icon: .search, monospaced: true)
                         .onSubmit { lookUp() }
                     Button("Look Up") { lookUp() }.buttonStyle(.kit(.secondary, compact: true))
-                        .disabled(busy || AgentSkills.parseRepository(custom) == nil)
+                        .disabled(busy || AgentSkills.parseSource(custom) == nil)
+                }
+                if let source = AgentSkills.parseSource(custom), source.fromCommand {
+                    Text(commandSummary(source)).kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
                 }
                 if let fetching = model.fetchingSkills { progress("Downloading \(fetching)…") }
             }
         }
     }
 
+    /// What ForgeDeck read from a pasted npx command, shown before it is looked up.
+    private func commandSummary(_ source: AgentSkills.Source) -> String {
+        var parts = ["Reads the command instead of running npx: \(source.repository)\(source.ref.map { " at \($0)" } ?? "")"]
+        if let skills = source.skills { parts.append("skills \(skills.joined(separator: ", "))") }
+        if let targets = source.targets { parts.append("for \(SkillTarget.allCases.filter(targets.contains).map(\.title).joined(separator: " and "))") }
+        return parts.joined(separator: ", ") + ". Installs for your user, like -g."
+    }
+
     private func lookUp() {
-        guard AgentSkills.parseRepository(custom) != nil else { return }
+        guard AgentSkills.parseSource(custom) != nil else { return }
         model.lookUpSkills(custom)
         custom = ""
     }

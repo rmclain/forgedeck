@@ -341,6 +341,7 @@ The Toolbox lists command-line tools that save AI tokens or check repositories. 
 
 **Agent Skills** are folders with a `SKILL.md` that Claude Code and other agents load when a task needs them. The Toolbox lists popular skill repositories (Anthropic, Impeccable, Superpowers, Vercel, HyperFrames, OpenAI, Trail of Bits, Hugging Face), and **Add a skill repository** takes any public GitHub `owner/repo` or link.
 
+- **Add a skill repository** also takes the command a skill's page tells you to run, like `npx skills add vercel-labs/agent-skills --skill react-best-practices -a claude-code`. ForgeDeck reads it instead of running npx: the repository, a `@tag` or commit, a `/tree/` link, `--skill` names (ticked in the sheet), and `-a` agents (Claude Code, or the shared agents folder for the others). Skills always install for your user, like `-g`.
 - **Add Skills…** makes a shallow clone of the repository and lists every skill in it. Skills inside a `skills/` folder are ticked; templates and examples are not. Nothing in the repository runs.
 - Choose where they go: Claude Code (`~/.claude/skills`) and the shared agents folder (`~/.agents/skills`, ticked when it exists). When a repository has one copy per agent, each folder gets the copy written for it.
 - Each skill ForgeDeck adds gets a `.forgedeck-skill.json` receipt with the repository and commit. **Update…** replaces only those; the old copy goes to the Trash. A folder you added some other way is never replaced. The sheet marks it "Yours, kept".

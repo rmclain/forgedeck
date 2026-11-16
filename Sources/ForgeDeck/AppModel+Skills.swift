@@ -10,6 +10,12 @@ struct SkillPlan: Identifiable {
     /// The shallow clone. Deleted when the sheet closes.
     var folder: URL
     var skills: [FoundSkill]
+    /// The tag, branch, or commit asked for, if any.
+    var ref: String? = nil
+    /// Skills an npx command named. nil: the recommended ones are ticked.
+    var preselect: [String]? = nil
+    /// Agents an npx command named. nil: Claude Code, plus the shared folder when it exists.
+    var targets: Set<SkillTarget>? = nil
 }
 
 extension AppModel {
@@ -17,25 +23,32 @@ extension AppModel {
     var agentHomeURL: URL { agentHome ?? FileManager.default.homeDirectoryForCurrentUser }
 
     /// Downloads a repository with a shallow clone, finds its skills, and opens the sheet to pick them.
+    /// Takes owner/repo, a GitHub link, or a pasted `npx skills add …` command. The command is read, never run.
     func lookUpSkills(_ input: String) {
-        guard let repository = AgentSkills.parseRepository(input) else {
-            return show(SkillError.badRepository(input.trimmingCharacters(in: .whitespacesAndNewlines)).description, isError: true)
+        guard let source = AgentSkills.parseSource(input) else {
+            let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            return show(text.contains(" ") ? "ForgeDeck reads npx skills add and npx skills use commands for GitHub repositories. This one could not be read."
+                                           : SkillError.badRepository(text).description, isError: true)
         }
+        let repository = source.repository
         guard fetchingSkills == nil else { return }
         fetchingSkills = repository
         let folder = FileManager.default.temporaryDirectory.appending(path: "ForgeDeck-skills-\(UUID().uuidString)", directoryHint: .isDirectory)
         Task {
             defer { fetchingSkills = nil }
             do {
-                let commit = try await AgentSkills.fetch(repository, into: folder.appending(path: "repo"))
+                let commit = try await AgentSkills.fetch(repository, ref: source.ref, into: folder.appending(path: "repo"))
                 let root = folder.appending(path: "repo")
                 let skills = AgentSkills.discover(in: root)
                 guard !skills.isEmpty else {
                     try? FileManager.default.removeItem(at: folder)
                     return show("\(repository) has no skills: no folder in it holds a SKILL.md.", isError: true)
                 }
-                record("skill.fetch", detail: "repo=\(repository) commit=\(commit.prefix(12)) found=\(skills.count)")
-                sheet = .skills(SkillPlan(repository: repository, commit: commit, folder: root, skills: skills))
+                let missing = (source.skills ?? []).filter { name in !skills.contains { $0.answers(to: name) } }
+                record("skill.fetch", detail: "repo=\(repository) ref=\(source.ref ?? "default") commit=\(commit.prefix(12)) found=\(skills.count) command=\(source.fromCommand)")
+                sheet = .skills(SkillPlan(repository: repository, commit: commit, folder: root, skills: skills, ref: source.ref,
+                                          preselect: source.skills, targets: source.targets))
+                if !missing.isEmpty { show("\(repository) has no skill named \(missing.joined(separator: ", ")).", isError: true) }
             } catch {
                 try? FileManager.default.removeItem(at: folder)
                 show((error as? SkillError)?.description ?? error.localizedDescription, isError: true)
@@ -117,7 +130,7 @@ struct SkillsSheet: View {
     var body: some View {
         SheetPanel(width: 600) {
             SheetHeader(icon: .sparkle, tone: .accent, title: "Add skills from \(plan.repository)",
-                        message: "Found \(AppModel.count(plan.skills.count, "skill")) at commit \(String(plan.commit.prefix(7))). Skills are instructions your agents follow, and some include scripts the agent may run. Add only repositories you trust.")
+                        message: "Found \(AppModel.count(plan.skills.count, "skill")) at \(plan.ref.map { "\($0), " } ?? "")commit \(String(plan.commit.prefix(7))). Skills are instructions your agents follow, and some include scripts the agent may run. Add only repositories you trust.")
             VStack(alignment: .leading, spacing: Space.sm) {
                 Text("Add to").kitType(.labelMedium, Ink.text2)
                 ForEach(SkillTarget.allCases) { target in
@@ -161,8 +174,16 @@ struct SkillsSheet: View {
             }
         }
         .onAppear {
-            chosen = Set(plan.skills.filter(\.recommended).map(\.name))
-            if FileManager.default.fileExists(atPath: SkillTarget.agents.directory(home: model.agentHomeURL).path) { targets.insert(.agents) }
+            if let named = plan.preselect {
+                chosen = Set(plan.skills.filter { skill in named.contains(where: skill.answers) }.map(\.name))
+            } else {
+                chosen = Set(plan.skills.filter(\.recommended).map(\.name))
+            }
+            if let wanted = plan.targets {
+                targets = wanted
+            } else if FileManager.default.fileExists(atPath: SkillTarget.agents.directory(home: model.agentHomeURL).path) {
+                targets.insert(.agents)
+            }
         }
     }
 

@@ -86,6 +86,11 @@ public struct FoundSkill: Sendable, Hashable, Identifiable {
         self.recommended = recommended
     }
 
+    /// A name from --skill or a /tree/ link: the skill's own name or the folder it is in.
+    public func answers(to requested: String) -> Bool {
+        name == requested || sources.contains { ($0 as NSString).lastPathComponent == requested }
+    }
+
     /// The best copy for an agent: the one written for it, then a plain skills/ folder, then any other.
     public func source(for target: SkillTarget) -> String {
         func rank(_ path: String) -> Int {
@@ -216,17 +221,183 @@ public enum AgentSkills {
     }
 
     /// Clones the repository into `folder` (which must not exist yet) and returns the commit it fetched.
-    public static func fetch(_ repository: String, into folder: URL, runner: any ProcessRunning = SystemProcessRunner()) async throws -> String {
+    /// A tag, branch, or commit is safe to pass to git when it is plain: letters, digits, dot, dash, slash, underscore.
+    public static func isSafeRef(_ ref: String) -> Bool {
+        guard let first = ref.first, first != "-", first != "/", ref.count <= 100, !ref.contains("..") else { return false }
+        return ref.allSatisfy { ($0.isASCII && ($0.isLetter || $0.isNumber)) || "._/-".contains($0) }
+    }
+
+    /// Fetches the repository into `folder` (which must not exist yet) and returns the commit it fetched.
+    /// With `ref` (a tag, branch, or commit), only that one is fetched; without it, the default branch.
+    public static func fetch(_ repository: String, ref: String? = nil, into folder: URL, runner: any ProcessRunning = SystemProcessRunner()) async throws -> String {
         guard UpdateChecker.isValidRepository(repository) else { throw SkillError.badRepository(repository) }
+        if let ref, !isSafeRef(ref) { throw SkillError.badRepository("\(repository)@\(ref)") }
         guard let git = ExecutableLocator.find("git") else { throw SkillError.gitMissing }
-        let clone = try await runner.run(cloneRequest(repository, into: folder, git: git))
-        guard clone.ok else {
-            let why = clone.timedOut ? "it took longer than 5 minutes" : Toolbox.stripANSI(clone.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw SkillError.fetchFailed(why.isEmpty ? "git exited with \(clone.exitCode)" : String(why.prefix(300)))
+        let environment = gitEnvironment(git)
+        func run(_ arguments: [String], timeout: TimeInterval = 300) async throws {
+            let result = try await runner.run(ProcessRequest(executable: git, arguments: arguments, environment: environment,
+                                                             timeout: timeout, stdin: Data(), maxOutputBytes: 100_000))
+            guard result.ok else {
+                let why = result.timedOut ? "it took longer than 5 minutes" : Toolbox.stripANSI(result.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
+                throw SkillError.fetchFailed(why.isEmpty ? "git exited with \(result.exitCode)" : String(why.prefix(300)))
+            }
+        }
+        if let ref {
+            // init + fetch one ref works for tags, branches, and commits alike.
+            try await run(["init", "--quiet", folder.path], timeout: 20)
+            try await run(["-C", folder.path, "fetch", "--depth", "1", "--no-tags", "--quiet", "https://github.com/\(repository).git", ref])
+            try await run(["-C", folder.path, "-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD"], timeout: 60)
+        } else {
+            let clone = try await runner.run(cloneRequest(repository, into: folder, git: git))
+            guard clone.ok else {
+                let why = clone.timedOut ? "it took longer than 5 minutes" : Toolbox.stripANSI(clone.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
+                throw SkillError.fetchFailed(why.isEmpty ? "git exited with \(clone.exitCode)" : String(why.prefix(300)))
+            }
         }
         let head = try await runner.run(ProcessRequest(executable: git, arguments: ["-C", folder.path, "rev-parse", "HEAD"],
-                                                       environment: gitEnvironment(git), timeout: 20))
+                                                       environment: environment, timeout: 20))
         return head.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: npx skills
+
+    /// What to add: a repository, and what an `npx skills add` command asked for.
+    public struct Source: Sendable, Equatable {
+        public var repository: String
+        /// A tag, branch, or commit from owner/repo@ref or a /tree/<ref>/ link.
+        public var ref: String?
+        /// Skills named with --skill, or the last folder of a /tree/ link. nil: let the person choose.
+        public var skills: [String]?
+        /// Agents named with -a. nil: the sheet's defaults.
+        public var targets: Set<SkillTarget>?
+        /// The text was a command, not just a repository.
+        public var fromCommand: Bool
+
+        public init(repository: String, ref: String? = nil, skills: [String]? = nil, targets: Set<SkillTarget>? = nil, fromCommand: Bool = false) {
+            self.repository = repository
+            self.ref = ref
+            self.skills = skills
+            self.targets = targets
+            self.fromCommand = fromCommand
+        }
+    }
+
+    /// Reads owner/repo, a github.com link, or a pasted `npx skills add …` / `npx skills use …` command.
+    /// The command is read, never run: ForgeDeck does the install itself.
+    public static func parseSource(_ input: String) -> Source? {
+        let words = shellWords(input.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let first = words.first else { return nil }
+        // Runner prefixes: npx, bunx, pnpx, pnpm dlx, yarn dlx; then skills (or skills@version), then add or use.
+        var rest = words[...]
+        if ["npx", "bunx", "pnpx"].contains(first) {
+            rest = rest.dropFirst()
+        } else if ["pnpm", "yarn"].contains(first), words.count > 1, words[1] == "dlx" {
+            rest = rest.dropFirst(2)
+        }
+        while let flag = rest.first, flag.hasPrefix("-") { rest = rest.dropFirst() }   // npx -y
+        let isCommand = rest.first.map { $0 == "skills" || $0.hasPrefix("skills@") } ?? false
+        guard isCommand else {
+            // Not a command: a bare repository or link.
+            return words.count == 1 ? sourceFromTarget(words[0], fromCommand: false) : nil
+        }
+        rest = rest.dropFirst()
+        guard let verb = rest.first, verb == "add" || verb == "use" || verb == "a" || verb == "install" || verb == "i" else { return nil }
+        rest = rest.dropFirst()
+        var target: String?
+        var skills: [String] = []
+        var agents: [String] = []
+        var all = false
+        var collecting: String?
+        for word in rest {
+            if word.hasPrefix("-") {
+                collecting = nil
+                let (flag, value) = word.contains("=") ? (String(word.split(separator: "=", maxSplits: 1)[0]), String(word.split(separator: "=", maxSplits: 1)[1])) : (word, nil)
+                switch flag {
+                case "-s", "--skill":
+                    if let value { skills.append(value) } else { collecting = "skill" }
+                case "-a", "--agent":
+                    if let value { agents.append(value) } else { collecting = "agent" }
+                case "--all": all = true
+                default: break   // -g, -y, --copy, --list: ForgeDeck always installs for your user, after you confirm.
+                }
+                continue
+            }
+            switch collecting {
+            case "skill": skills.append(word)
+            case "agent": agents.append(word)
+            default: if target == nil { target = word }
+            }
+        }
+        guard let target, var source = sourceFromTarget(target, fromCommand: true) else { return nil }
+        // `skills use owner/repo@skill` names a skill, not a ref.
+        if verb == "use", let ref = source.ref, isSafeName(ref) {
+            source.ref = nil
+            source.skills = [ref]
+        }
+        let named = skills.flatMap { $0.split(separator: ",").map(String.init) }.filter { $0 != "*" }
+        if !named.isEmpty { source.skills = named.filter(isSafeName) }
+        if all || skills.contains("*") { source.skills = nil }
+        if all {
+            source.targets = Set(SkillTarget.allCases)
+        } else if !agents.isEmpty {
+            var targets = Set<SkillTarget>()
+            for agent in agents.flatMap({ $0.split(separator: ",") }) {
+                let name = String(agent)
+                targets.insert(name == "claude-code" || name == "claude" ? .claude : .agents)
+            }
+            source.targets = targets
+        }
+        return source
+    }
+
+    /// owner/repo, owner/repo@ref, github.com links, and /tree/<ref>/<path>/<skill> links.
+    static func sourceFromTarget(_ text: String, fromCommand: Bool) -> Source? {
+        var text = text
+        var ref: String?
+        var skill: String?
+        if let range = text.range(of: "/tree/") {
+            let tail = text[range.upperBound...].split(separator: "/").map(String.init)
+            ref = tail.first
+            if tail.count > 1, let last = tail.last { skill = last }
+            text = String(text[..<range.lowerBound])
+        }
+        // owner/repo@ref: an @ after the repository name (not the git@ of an SSH address).
+        if let at = text.lastIndex(of: "@") {
+            let after = String(text[text.index(after: at)...])
+            let atCount = text.filter { $0 == "@" }.count
+            let isSSHUser = text.hasPrefix("git@") && atCount == 1
+            if !after.contains("/"), !isSSHUser {
+                ref = after
+                text = String(text[..<at])
+            }
+        }
+        guard let repository = parseRepository(text) else { return nil }
+        if let found = ref, !isSafeRef(found) { return nil }
+        return Source(repository: repository, ref: ref?.isEmpty == true ? nil : ref,
+                      skills: skill.flatMap { isSafeName($0) ? [$0] : nil }, fromCommand: fromCommand)
+    }
+
+    /// Splits a command line into words, honoring single and double quotes. Nothing is expanded.
+    static func shellWords(_ text: String) -> [String] {
+        var words: [String] = []
+        var current = ""
+        var quote: Character?
+        var inWord = false
+        for character in text {
+            if let open = quote {
+                if character == open { quote = nil } else { current.append(character) }
+            } else if character == "'" || character == "\"" {
+                quote = character
+                inWord = true
+            } else if character.isWhitespace {
+                if inWord { words.append(current); current = ""; inWord = false }
+            } else {
+                current.append(character)
+                inWord = true
+            }
+        }
+        if inWord { words.append(current) }
+        return words
     }
 
     // MARK: Discover
