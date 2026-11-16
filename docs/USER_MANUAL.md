@@ -334,3 +334,15 @@ Play (⌘⇧P, in the product header, the right-click menu, and the palette) lau
 4. Site: a WordPress plugin or theme inside a Local site opens that site's admin. Local's `sites.json` is only read.
 
 A recipe that is not approved opens for review first. Saving approves it, and Play runs it right away.
+
+## Toolbox and agent skills
+
+The Toolbox lists command-line tools that save AI tokens or check repositories. **Install with Homebrew** (or uv) runs in the background; the card shows Installing… and a failed install opens its output. Tools that run against a repository appear on each product's Overview tab, in the Tools card, with a checkout picker when the product has more than one.
+
+**Agent Skills** are folders with a `SKILL.md` that Claude Code and other agents load when a task needs them. The Toolbox lists popular skill repositories (Anthropic, Impeccable, Superpowers, Vercel, HyperFrames, OpenAI, Trail of Bits, Hugging Face), and **Add a skill repository** takes any public GitHub `owner/repo` or link.
+
+- **Add Skills…** makes a shallow clone of the repository and lists every skill in it. Skills inside a `skills/` folder are ticked; templates and examples are not. Nothing in the repository runs.
+- Choose where they go: Claude Code (`~/.claude/skills`) and the shared agents folder (`~/.agents/skills`, ticked when it exists). When a repository has one copy per agent, each folder gets the copy written for it.
+- Each skill ForgeDeck adds gets a `.forgedeck-skill.json` receipt with the repository and commit. **Update…** replaces only those; the old copy goes to the Trash. A folder you added some other way is never replaced. The sheet marks it "Yours, kept".
+- **Remove…** moves the skills ForgeDeck added from that repository to the Trash.
+- Skills are instructions your agents follow, and some include scripts the agent may run. Add only repositories you trust.

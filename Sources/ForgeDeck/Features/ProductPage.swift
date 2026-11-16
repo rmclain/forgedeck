@@ -180,6 +180,7 @@ struct ProductOverviewTab: View {
                 EnvironmentCard(product: product, tier: .staging)
                 EnvironmentCard(product: product, tier: .production)
             }
+            if product.hasLocal, !product.isDemo { ProductToolsCard(product: product) }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: Space.lg) {
                     VStack(spacing: Space.lg) {

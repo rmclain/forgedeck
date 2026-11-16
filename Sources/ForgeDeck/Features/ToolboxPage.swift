@@ -99,24 +99,14 @@ struct ToolStatusLabel: View {
 
 struct ToolboxPage: View {
     @Environment(AppModel.self) private var model
-    @State private var productID: UUID?
-
-    private var product: Product? { model.product(productID) ?? model.activeProducts.first { !$0.isDemo && $0.hasLocal } }
-
     var body: some View {
         let _ = model.toolsVersion
-        let candidates = model.activeProducts.filter { !$0.isDemo && $0.hasLocal }
+        let _ = model.skillsVersion
         Page {
-            PageHeader(title: "Toolbox", subtitle: "Command-line tools that save AI tokens or check your repositories. \(Brand.name) finds them, installs them in the background when you ask, and runs a few fixed, read-only actions. Nothing installs on its own.") {
-                HStack(spacing: Space.sm) {
-                    Text("Run against").kitType(.label, Ink.text3)
-                    Menu(product?.name ?? "No checkout") {
-                        ForEach(candidates) { candidate in Button(candidate.name) { productID = candidate.id } }
-                    }
-                    .menuStyle(.button).buttonStyle(.kit(.secondary)).fixedSize().disabled(candidates.isEmpty)
-                    IconButton(.sync, label: "Check again for installed tools") { model.toolsVersion += 1 }
-                }
+            PageHeader(title: "Toolbox", subtitle: "Command-line tools and agent skills that save AI tokens or check your repositories. \(Brand.name) finds them and installs them when you ask. Nothing installs on its own. Tools run against a repository from that product's page.") {
+                IconButton(.sync, label: "Check again for installed tools and skills") { model.toolsVersion += 1; model.skillsVersion += 1 }
             }
+            SkillsSection()
             ForEach(ToolCategory.allCases, id: \.self) { category in
                 VStack(alignment: .leading, spacing: Space.md) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -135,7 +125,7 @@ struct ToolboxPage: View {
 
     private func card(_ spec: ToolSpec) -> some View {
         let status = Toolbox.status(spec)
-        let checkout = product?.primaryCheckout
+        let perRepo = spec.actions.filter { $0.scope == .checkout }
         return SurfaceCard {
             VStack(alignment: .leading, spacing: Space.sm) {
                 HStack(spacing: Space.sm) {
@@ -165,67 +155,171 @@ struct ToolboxPage: View {
                             Text("Install with: \(spec.install.map { $0.command.joined(separator: " ") }.joined(separator: "  or  "))").kitType(.monoSmall, Ink.text3)
                         }
                     }
-                    ForEach(spec.actions) { action in
-                        Button(action.label) { model.runTool(action, of: spec, product: action.scope == .global ? nil : product, checkout: action.scope == .global ? nil : checkout) }
-                            .buttonStyle(.kit(action.safety >= .localWrite ? .ghost : .secondary, compact: true))
-                            .disabled(!status.isUsable || (action.scope == .checkout && checkout == nil)
-                                      || (action.requiresFile.map { file in checkout.map { !FileManager.default.fileExists(atPath: ($0.path as NSString).appendingPathComponent(file)) } ?? true } ?? false))
-                            .help(action.note + (action.requiresFile.map { " Needs \($0)." } ?? ""))
+                    ForEach(spec.actions.filter { $0.scope == .global }) { action in
+                        Button(action.label) { model.runTool(action, of: spec, product: nil, checkout: nil) }
+                            .buttonStyle(.kit(.secondary, compact: true))
+                            .disabled(!status.isUsable)
+                            .help(action.note)
                     }
+                }
+                if !perRepo.isEmpty {
+                    Text("On each product's page: \(perRepo.map(\.label).joined(separator: ", ")).").kitType(.meta, Ink.text3)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
     }
 }
 
-/// The tool actions for one product, on its Actions tab.
+/// The installed tools that run against a repository, on the product's Overview tab.
 struct ProductToolsCard: View {
     @Environment(AppModel.self) private var model
     let product: Product
+    @State private var checkoutID: UUID?
 
     var body: some View {
         let _ = model.toolsVersion
         let usable = Toolbox.catalog.filter { Toolbox.status($0).isUsable && $0.actions.contains { $0.scope == .checkout } }
+        let checkout = product.checkout(id: checkoutID) ?? product.primaryCheckout
         VStack(alignment: .leading, spacing: 0) {
-            CardHeader(title: "Tools", subtitle: "Read-only checks from the Toolbox") {
+            CardHeader(title: "Tools", subtitle: checkout.map { "Run on \($0.name). Output opens in a log." } ?? "Checks from the Toolbox") {
+                if product.checkouts.count > 1 {
+                    Menu(checkout?.name ?? "Checkout") {
+                        ForEach(product.checkouts) { item in Button(item.name) { checkoutID = item.id } }
+                    }
+                    .menuStyle(.button).buttonStyle(.kit(.secondary, compact: true)).fixedSize()
+                }
                 Button("Toolbox") { model.go(.toolbox) }.buttonStyle(.kit(.link))
             }
             .padding(Space.lg)
-            if product.isDemo || !product.hasLocal {
+            if product.isDemo || checkout == nil {
                 Text(product.isDemo ? "Demo products have no code to check." : "Link a checkout to run tools on it.").kitType(.label, Ink.text2)
                     .padding(.horizontal, Space.lg).padding(.bottom, Space.lg)
             } else if usable.isEmpty {
                 Text("No tools installed yet. Open the Toolbox to add some.").kitType(.label, Ink.text2).padding(.horizontal, Space.lg).padding(.bottom, Space.lg)
-            } else {
-                ForEach(product.checkouts) { checkout in
-                    HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-                        Text(checkout.name).kitType(.labelMedium).frame(width: 140, alignment: .leading).lineLimit(1)
-                        FlowButtons(items: usable.flatMap { spec in spec.actions.filter { $0.scope == .checkout }.map { (spec, $0) } }
-                            .filter { _, action in action.requiresFile.map { FileManager.default.fileExists(atPath: (checkout.path as NSString).appendingPathComponent($0)) } ?? true }) { spec, action in
-                            model.runTool(action, of: spec, product: product, checkout: checkout)
-                        }
-                    }
-                    .padding(.horizontal, Space.lg).padding(.vertical, Space.sm).hairlineAbove()
-                }
+            } else if let checkout {
+                ForEach(usable) { spec in row(spec, checkout: checkout) }
             }
         }
         .card()
     }
-}
 
-struct FlowButtons: View {
-    let items: [(ToolSpec, ToolAction)]
-    let run: (ToolSpec, ToolAction) -> Void
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Space.xs) {
-                ForEach(items, id: \.1.id) { spec, action in
-                    Button("\(spec.name): \(action.label)") { run(spec, action) }
-                        .buttonStyle(.kit(action.safety >= .localWrite ? .ghost : .secondary, compact: true))
-                        .help(action.note)
+    private func row(_ spec: ToolSpec, checkout: LocalCheckout) -> some View {
+        HStack(alignment: .center, spacing: Space.sm) {
+            Text(spec.name).kitType(.labelMedium).frame(width: 120, alignment: .leading).lineLimit(1)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Space.xs) {
+                    ForEach(spec.actions.filter { $0.scope == .checkout }) { action in
+                        let missing = action.requiresFile.flatMap { FileManager.default.fileExists(atPath: (checkout.path as NSString).appendingPathComponent($0)) ? nil : $0 }
+                        Button(action.label) { model.runTool(action, of: spec, product: product, checkout: checkout) }
+                            .buttonStyle(.kit(action.safety >= .localWrite ? .ghost : .secondary, compact: true))
+                            .disabled(missing != nil)
+                            .help(action.note + (missing.map { " Needs \($0) in the checkout." } ?? ""))
+                    }
                 }
             }
         }
+        .padding(.horizontal, Space.lg).padding(.vertical, Space.sm).hairlineAbove()
+    }
+}
+
+/// The Agent Skills section of the Toolbox: popular skill repositories and a field to add any GitHub repository.
+struct SkillsSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var custom = ""
+
+    var body: some View {
+        let _ = model.skillsVersion
+        let home = model.skillsHomeURL
+        let installed = AgentSkills.installed(home: home)
+        let catalogIDs = Set(AgentSkills.catalog.map(\.id))
+        let others = Array(Set(installed.map(\.receipt.repository)).subtracting(catalogIDs)).sorted()
+        VStack(alignment: .leading, spacing: Space.md) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Agent Skills").kitType(.cardTitle)
+                Text("Instructions an agent loads when a task needs them. \(Brand.name) downloads a repository, you pick its skills, and they go into Claude Code's skills folder and the shared agents folder.")
+                    .kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: Space.md, alignment: .top)], spacing: Space.md) {
+                addCard
+                ForEach(others, id: \.self) { repository in
+                    card(SkillRepository(id: repository, name: repository, summary: "Added from GitHub.", knownSkills: []), installed: installed, home: home)
+                }
+                ForEach(AgentSkills.catalog) { repository in card(repository, installed: installed, home: home) }
+            }
+        }
+    }
+
+    private var addCard: some View {
+        let busy = model.fetchingSkills != nil
+        return SurfaceCard {
+            VStack(alignment: .leading, spacing: Space.sm) {
+                Text("Add a skill repository").kitType(.bodyStrong)
+                Text("Any public GitHub repository with SKILL.md folders. Paste owner/repo or its link.").kitType(.label, Ink.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: Space.xs) {
+                    KitField(placeholder: "owner/repo", text: $custom, icon: .search, monospaced: true)
+                        .onSubmit { lookUp() }
+                    Button("Look Up") { lookUp() }.buttonStyle(.kit(.secondary, compact: true))
+                        .disabled(busy || AgentSkills.parseRepository(custom) == nil)
+                }
+                if let fetching = model.fetchingSkills { progress("Downloading \(fetching)…") }
+            }
+        }
+    }
+
+    private func lookUp() {
+        guard AgentSkills.parseRepository(custom) != nil else { return }
+        model.lookUpSkills(custom)
+        custom = ""
+    }
+
+    private func card(_ repository: SkillRepository, installed: [AgentSkills.Installed], home: URL) -> some View {
+        let ours = installed.filter { $0.receipt.repository == repository.id }
+        let names = Set(ours.map(\.name))
+        let present = AgentSkills.present(repository, home: home)
+        let fetching = model.fetchingSkills == repository.id
+        return SurfaceCard {
+            VStack(alignment: .leading, spacing: Space.sm) {
+                HStack(spacing: Space.sm) {
+                    Text(repository.name).kitType(.bodyStrong).lineLimit(1)
+                    if !names.isEmpty {
+                        StatusPill("Added · \(AppModel.count(names.count, "skill"))", tone: .ok)
+                    } else if !present.isEmpty {
+                        StatusPill("Found on this Mac", tone: .accent).help("\(present.joined(separator: ", ")) is in an agent's skills folder, added some other way. \(Brand.name) never replaces it.")
+                    } else {
+                        StatusPill("Not added", tone: .muted)
+                    }
+                    Spacer(minLength: Space.xs)
+                    IconButton(.external, label: "Open \(repository.url)") { model.openLink(repository.url) }
+                }
+                Text(repository.summary).kitType(.label, Ink.text).fixedSize(horizontal: false, vertical: true)
+                Text(repository.id).kitType(.monoSmall, Ink.text3)
+                if !names.isEmpty {
+                    Text(names.sorted().joined(separator: ", ")).kitType(.meta, Ink.text2).lineLimit(2)
+                }
+                HStack(spacing: Space.xs) {
+                    if fetching {
+                        progress("Downloading…")
+                    } else {
+                        Button(names.isEmpty ? "Add Skills…" : "Update…") { model.lookUpSkills(repository.id) }
+                            .buttonStyle(.kit(names.isEmpty ? .primary : .secondary, compact: true))
+                            .disabled(model.fetchingSkills != nil)
+                            .help("Downloads \(repository.id) and lists its skills to choose from")
+                    }
+                    if !names.isEmpty {
+                        Button("Remove…") { model.confirmRemoveSkills(repository.id) }.buttonStyle(.kit(.ghost, compact: true))
+                    }
+                }
+            }
+        }
+    }
+
+    private func progress(_ text: String) -> some View {
+        HStack(spacing: Space.xs) {
+            ProgressView().controlSize(.small)
+            Text(text).kitType(.label, Ink.text2)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

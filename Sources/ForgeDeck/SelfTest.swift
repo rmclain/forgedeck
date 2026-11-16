@@ -91,6 +91,7 @@ enum SelfTest {
                 if Runtime.usesRealKeychain { await keychainPass(model: model, productID: product.id) }
             }
             await terminalChecks(model: model)
+            skillChecks(model: model)
             check("the palette never lists a secret", !model.paletteCommands {}.contains { $0.label.contains("selftest-value") })
             model.removeDemo()
             check("removing the demo leaves real products", !model.hasDemo && model.products.count == 3)
@@ -173,6 +174,36 @@ enum SelfTest {
     }
 
     /// The in-app terminal: a real PTY, the folder with an apostrophe, the running indicator, the exit code.
+    /// Adding skills from a fetched repository, into a temporary home folder (never the real ~/.claude).
+    private static func skillChecks(model: AppModel) {
+        let fm = FileManager.default
+        let base = model.store.location.directory.appending(path: "skills-test")
+        let home = base.appending(path: "home"), clone = fm.temporaryDirectory.appending(path: "ForgeDeck-skills-selftest-\(UUID().uuidString)/repo")
+        do {
+            for (path, name) in [(".claude/skills/demo-skill", "demo-skill"), ("skills/demo-skill", "demo-skill"), ("skills/other", "other")] {
+                let folder = clone.appending(path: path)
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                try "---\nname: \(name)\ndescription: Self-test skill \(path).\n---\n".write(to: folder.appending(path: "SKILL.md"), atomically: true, encoding: .utf8)
+            }
+            try fm.createDirectory(at: home.appending(path: ".claude/skills/other"), withIntermediateDirectories: true)
+            try "mine".write(to: home.appending(path: ".claude/skills/other/SKILL.md"), atomically: true, encoding: .utf8)
+        } catch {
+            return check("a skill repository can be laid out", false, error.localizedDescription)
+        }
+        model.skillsHome = home
+        let found = AgentSkills.discover(in: clone)
+        check("skills are found in a repository, one entry per skill", found.map(\.name) == ["demo-skill", "other"], found.map(\.name).joined(separator: ","))
+        model.installSkills(SkillPlan(repository: "example/skills", commit: "0123456789abcdef", folder: clone, skills: found), names: ["demo-skill", "other"], targets: [.claude])
+        let added = home.appending(path: ".claude/skills/demo-skill/SKILL.md")
+        check("an added skill is copied from the Claude Code copy", (try? String(contentsOf: added, encoding: .utf8))?.contains(".claude/skills/demo-skill") == true)
+        check("a skill added some other way is kept", (try? String(contentsOf: home.appending(path: ".claude/skills/other/SKILL.md"), encoding: .utf8)) == "mine")
+        check("the toast says what happened", model.toast?.text.contains("Kept your own other") == true, model.toast?.text ?? "")
+        check("the clone is deleted after adding", !fm.fileExists(atPath: clone.path))
+        check("the Toolbox lists the added skill", AgentSkills.installed(home: home).map(\.name) == ["demo-skill"])
+        model.skillsHome = nil
+        try? fm.removeItem(at: base)
+    }
+
     private static func terminalChecks(model: AppModel) async {
         func wait(_ seconds: Double, until condition: () -> Bool) async -> Bool {
             for _ in 0..<Int(seconds * 10) {

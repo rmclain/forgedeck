@@ -118,6 +118,7 @@ enum SheetKind: Identifiable {
     case ciFailure(productID: UUID, runID: Int?)
     case rename(RenameTarget)
     case update(AppRelease)
+    case skills(SkillPlan)
 
     var id: String {
         switch self {
@@ -136,6 +137,7 @@ enum SheetKind: Identifiable {
         case .ciFailure(let p, let r): "ci-\(p)-\(r.map(String.init) ?? "latest")"
         case .rename(let target): "rename-\(target.id)"
         case .update(let release): "update-\(release.version)"
+        case .skills(let plan): "skills-\(plan.id)"
         }
     }
 }
@@ -246,6 +248,12 @@ final class AppModel {
     var toolsVersion = 0
     /// Tools being installed in the background, by catalog id.
     var installingTools: Set<String> = []
+    /// The skill repository being downloaded, as owner/repo.
+    var fetchingSkills: String?
+    /// Bumped after skills are added or removed, so the Toolbox reads the folders again.
+    var skillsVersion = 0
+    /// Overrides the home folder for agent skills. Only the self-test sets it.
+    var skillsHome: URL?
     /// Bumped after a link changes, to re-read the file system.
     var linksVersion = 0
     // AI usage panel
