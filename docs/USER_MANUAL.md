@@ -329,6 +329,8 @@ In the in-app terminal, the agent starts under a short header that shows the con
 
 CONTEXT.md also lists the product's **variable names** per environment (never values) and the exact `forgedeck exec` line for each terminal profile. An agent that needs a secret runs the command through a profile: the program gets the value in its environment, the agent sees only the redacted output, and a production secret still asks you for Touch ID. Variables never reach the agent's prompt on their own.
 
+If an agent reports that `forgedeck exec` was refused with "no profile", open the product's Secrets tab. Under "What a process would receive", pick the environment and press **Create Agent Profile…**. It opens a profile filled in with the variables delivered there and the programs the project uses (never a shell). Review it and press Save Profile. Saving rewrites CONTEXT.md, so a running agent can read it again and use the profile. No shell runs, so `$NAME` in an argument stays literal: the program has to read the value from its environment.
+
 ## Organizing products
 
 - **Rename**: right-click a product in the sidebar › Rename…, or use the palette. The display name changes; the CLI name stays the same.

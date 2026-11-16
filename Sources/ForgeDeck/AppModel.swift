@@ -114,6 +114,8 @@ enum SheetKind: Identifiable {
     case environment(productID: UUID)
     case recipe(productID: UUID, recipeID: UUID?)
     case profile(productID: UUID, profileID: UUID?)
+    /// A new profile with its fields filled in, for the person to review and save.
+    case profileDraft(productID: UUID, TerminalProfile)
     case connectGitHub
     case doctor(DoctorTarget)
     case runLog(UUID)
@@ -134,6 +136,7 @@ enum SheetKind: Identifiable {
         case .environment(let p): "env-\(p)"
         case .recipe(_, let r): "recipe-\(r?.uuidString ?? "new")"
         case .profile(_, let r): "profile-\(r?.uuidString ?? "new")"
+        case .profileDraft(_, let draft): "profile-draft-\(draft.id)"
         case .connectGitHub: "github"
         case .doctor(let target): "doctor-\(target.id)"
         case .runLog(let id): "log-\(id)"

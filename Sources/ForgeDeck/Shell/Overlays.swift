@@ -277,6 +277,7 @@ struct SheetHost: View {
                     case .environment(let productID): EnvironmentSheet(productID: productID)
                     case .recipe(let productID, let recipeID): RecipeSheet(productID: productID, recipeID: recipeID)
                     case .profile(let productID, let profileID): ProfileSheet(productID: productID, profileID: profileID)
+                    case .profileDraft(let productID, let draft): ProfileSheet(productID: productID, profileID: nil, draft: draft)
                     case .connectGitHub: GitHubSheet()
                     case .doctor(let target): DoctorSheet(target: target)
                     case .runLog(let id): RunLogSheet(logID: id)
