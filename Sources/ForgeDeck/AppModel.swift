@@ -229,6 +229,11 @@ final class AppModel {
     var mcpVersion = 0
     /// Versions each product's primary checkout declares (plugin header, package.json, ...). Read on refresh.
     var localReleases: [UUID: LocalRelease] = [:]
+    /// The Forge Remote terminal session, while it exists.
+    var remoteSessionID: UUID?
+    @ObservationIgnored var remoteActivity: (any NSObjectProtocol)?
+    @ObservationIgnored var remoteRestarts: [Date] = []
+    @ObservationIgnored var remoteStopping = false
     @ObservationIgnored var mcpCache: [UUID: (product: Product, info: MCPProductInfo)] = [:]
     @ObservationIgnored var playCache: [UUID: (product: Product, options: [PlayOption])] = [:]
     /// Sites made with Local, read once at launch. Play opens a plugin's site from here.
@@ -320,6 +325,7 @@ final class AppModel {
         cache.prune(retentionDays: portfolio.settings.cacheRetentionDays)
         checkForUpdatesIfDue()
         refreshMCP()
+        if remoteSettings.enabled { startRemote(showTerminal: false) }
         pollTask = Task { [weak self] in
             // Local Git state first: it is cheap and works offline.
             await self?.refreshLocal()
@@ -355,6 +361,7 @@ final class AppModel {
         do {
             try store.save(portfolio)
             try store.save(cache)
+            if isRemoteRunning { try? syncRemoteWorkspace() }
         } catch {
             show("Could not save: \(error.localizedDescription)", isError: true)
         }
