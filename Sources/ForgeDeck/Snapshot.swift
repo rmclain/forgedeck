@@ -24,6 +24,11 @@ enum Snapshot {
             for tab in ProductTab.allCases {
                 shots.append(Shot(name: "product-\(tab.rawValue.lowercased())") { $0.route = .product(product.id); $0.productTab = tab })
             }
+            shots.append(Shot(name: "product-issues-selected") { model in
+                model.route = .product(product.id)
+                model.productTab = .issues
+                model.selectedIssues = Set((product.issues ?? []).filter { !$0.isDone }.prefix(2).map(\.id))
+            })
         }
         if let orbit = model.products.first(where: { $0.slug == "orbit-crm" }) {
             shots.append(Shot(name: "product-unknown-production") { $0.route = .product(orbit.id); $0.productTab = .development })

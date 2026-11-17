@@ -407,7 +407,9 @@ A recipe that is not approved opens for review first. Saving approves it, and Pl
 
 The **Issues** tab is a to-do list for the product, kept on this Mac. Type a short note and press Return; the first line is the title and any further lines are notes. File › New Issue (⌘⇧I) jumps to the field.
 
-**Implement with Claude Code** opens your agent in the product's folder with the item. Items are usually quick notes, not prompts, so the agent first reads the code, says what it thinks the item asks for, and asks up to four questions. It starts only after you answer. It does not push, deploy, or touch GitHub issues. Mark the item done with its checkbox when you are happy.
+**Implement with Claude Code** opens your agent in the product's folder with the item. Items are usually quick notes, not prompts, so the agent first reads the code, says what it thinks the item asks for, and asks up to four questions. It starts only after you answer. It does not push, deploy, or touch GitHub issues.
+
+The checkbox on each item selects it. With items selected, the bar above the list offers **Implement with Claude Code** (one session for up to 10 items: the agent asks about all of them first, then does them one at a time), **Mark Done**, and **Delete**. In the Done list, **Reopen** moves items back.
 
 Double-click an item, or use its ••• menu, to edit the title and notes. Notes help, but they are optional.
 

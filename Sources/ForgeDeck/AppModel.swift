@@ -247,6 +247,8 @@ final class AppModel {
     var installingSkills: Set<String> = []
     /// Set to move the cursor to the Issues tab's add field.
     var focusIssueField = false
+    /// Items checked in the Issues tab, for its bulk actions.
+    var selectedIssues: Set<UUID> = []
     /// The Forge Remote terminal session, while it exists.
     var remoteSessionID: UUID?
     /// Bumped when the forgedeck skill is installed or removed, so Settings reads the folder again.
