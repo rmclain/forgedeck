@@ -52,7 +52,8 @@ public enum ForgeDeckSkill {
         1. Find where the product runs from its own files: deploy workflows (`.github/workflows`, look for `environment:`), \
         `vercel.json`, `netlify.toml`, `fly.toml`, `CNAME`, Docker or server configs, a WordPress plugin's `Plugin URI`, the README. \
         Ask the person for anything you cannot find. Never guess a domain.
-        2. Look for a URL that names the running release (a `forgedeck-release.json`, `/version`, `/health` with a commit) \
+        2. Look for a URL that names the running release (a `forgedeck-release.json`, `/version`, `/health` with a commit, \
+        or for a WordPress plugin its served `readme.txt` with a `Stable tag`) \
         and a health URL. Check them with a plain GET. If none exists and the person wants one, add a small file or route that \
         returns `{"commit_sha": "…", "version": "…"}` from the deploy, in a separate change they approve.
         3. Write `.forgedeck/environments.json` in the product's folder:

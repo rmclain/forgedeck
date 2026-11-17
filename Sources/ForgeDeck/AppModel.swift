@@ -465,6 +465,8 @@ final class AppModel {
 
     /// Refreshes one product: Git first, then the network sources, then the commit counts between stages.
     func refresh(_ product: Product, announce: Bool = true) async {
+        // Callers may hold a copy from before an edit; check what is saved now, including new checks.
+        let product = self.product(product.id) ?? product
         guard !product.isDemo else {
             if announce { show("\(product.name) is a demo product. Its data comes from a fixture.") }
             return

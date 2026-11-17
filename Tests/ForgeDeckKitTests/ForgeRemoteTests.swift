@@ -192,6 +192,14 @@ import Testing
         #expect(plan.first?.changes.first == "New Staging environment \"Staging\"")
     }
 
+    @Test func aServedWordPressReadmeNamesTheRelease() {
+        let readme = "=== Acme Tools ===\nContributors: acme\nTags: tools\nStable tag: 2.4.1\nLicense: GPLv2\n\n== Description ==\nVersion: 9.9 in prose\n"
+        #expect(ReleaseMarker.read(body: Data(readme.utf8), headers: [:]).version == "2.4.1")
+        #expect(ReleaseMarker.read(body: Data("Name: Acme\nVersion: 1.3.0\n".utf8), headers: [:]).version == "1.3.0")
+        #expect(ReleaseMarker.read(body: Data("Stable tag: trunk\n".utf8), headers: [:]).version == nil)
+        #expect(ReleaseMarker.read(body: Data("<html><body>Version: 1.0</body></html>".utf8), headers: [:]).version == nil)
+    }
+
     @Test func theSkillAndContextExplainHowToProposeProduction() {
         #expect(ForgeDeckSkill.text(cli: "forgedeck").contains("forgedeck env check <slug>"))
         #expect(ForgeDeckSkill.text(cli: "forgedeck").contains(".forgedeck/environments.json"))
