@@ -69,6 +69,8 @@ Choose the default terminal, editor, and AI agent in Settings > Launching. Termi
 
 If the terminal could not be opened, the toast says why and a safe `cd` command is on your clipboard.
 
+Drop a file, folder, or image on a built-in terminal to type its path, escaped the way Terminal.app escapes it. Claude Code attaches a dropped image. An image with no file behind it (from a browser or a screenshot preview) is saved to a temporary file first.
+
 ## Read what is deployed
 
 Open a product > Development. The "Source of truth" card shows four stages: Local, GitHub, Staging, Production.
