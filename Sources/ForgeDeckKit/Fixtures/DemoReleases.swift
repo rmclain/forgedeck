@@ -75,6 +75,8 @@ extension DemoFixtures {
         started.startedWith = "claude"
         var done = ProductIssue(title: "Rename \"Seats\" to \"Members\" in billing", isDone: true, createdAt: now.addingTimeInterval(-86_400 * 9))
         done.doneAt = now.addingTimeInterval(-86_400)
+        done.doneBy = "claude"
+        done.doneSummary = "Billing pages, emails, and the plan table now say Members; tests updated."
         return [ProductIssue(title: "onboarding email feels long", createdAt: now.addingTimeInterval(-3_600)), exportBug, started, done]
     }
 }

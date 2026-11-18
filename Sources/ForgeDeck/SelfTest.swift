@@ -97,6 +97,7 @@ enum SelfTest {
             model.removeDemo()
             check("removing the demo leaves real products", !model.hasDemo && model.products.count == 3)
             await genesisChecks(model: model)
+            await issueReportChecks(model: model)
 
             print(failures == 0 ? "SELFTEST PASS \(count) checks" : "SELFTEST FAIL \(failures) of \(count) checks")
             finish(code: failures == 0 ? 0 : 1)
@@ -307,6 +308,37 @@ enum SelfTest {
 
     /// New Project in a temporary folder: the folder, Git, and product; refusals; a real generator in a terminal;
     /// and a blueprint approved without starting an agent.
+    /// The agent's done report moves an item it was started on to Done, and a reopened item stays open.
+    private static func issueReportChecks(model: AppModel) async {
+        let root = FileManager.default.temporaryDirectory.appending(path: "forgedeck-issues-\(UUID().uuidString.prefix(8))")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let request = GenesisRequest(name: "Selftest Issues", idea: "", parent: root.path, folder: "selftest-issues", starter: GenesisStarter.find("empty"))
+        guard await model.createProject(request) == nil,
+              let product = model.products.first(where: { $0.checkouts.first?.path == root.appending(path: "selftest-issues").path }) else {
+            return check("a product for the issue checks", false)
+        }
+        model.addIssue("fix the export", to: product)
+        model.addIssue("left alone", to: product)
+        guard let issues = model.product(product.id)?.issues, let target = issues.first(where: { $0.title == "fix the export" }),
+              let other = issues.first(where: { $0.title == "left alone" }) else { return check("issues are added", false) }
+        model.updateIssue(target.id, in: product) { $0.startedAt = .now.addingTimeInterval(-60); $0.startedWith = "claude" }
+        let file = root.appending(path: "selftest-issues").appending(path: IssueReports.relativePath)
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let report = "{\"done\": [{\"id\": \"\(target.id.uuidString)\", \"summary\": \"Export keeps the last row.\"}, {\"id\": \"\(other.id.uuidString)\"}]}"
+        try? Data(report.utf8).write(to: file)
+        await model.reloadAgentFiles(model.product(product.id) ?? product)
+        let after = model.product(product.id)?.issues ?? []
+        let closed = after.first { $0.id == target.id }
+        check("the agent's done report moves the item to Done", closed?.isDone == true && closed?.doneBy == "claude"
+              && closed?.doneSummary == "Export keeps the last row.")
+        check("a toast says the agent finished it", model.toast?.text.contains("finished \u{201C}fix the export\u{201D}") == true, model.toast?.text ?? "")
+        check("an item no agent was started on stays open", after.first { $0.id == other.id }?.isDone == false)
+        if let closed { model.setIssueDone(closed, false, in: product) }
+        await model.reloadAgentFiles(model.product(product.id) ?? product)
+        check("an item reopened after the report stays open", model.product(product.id)?.issues?.first { $0.id == target.id }?.isDone == false)
+    }
+
     private static func genesisChecks(model: AppModel) async {
         let root = FileManager.default.temporaryDirectory.appending(path: "forgedeck-genesis-\(UUID().uuidString.prefix(8))")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

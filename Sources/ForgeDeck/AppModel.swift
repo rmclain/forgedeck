@@ -522,10 +522,11 @@ final class AppModel {
     /// Reads the files a setup agent writes (environments, run, skills) and nothing else: no Git, no network.
     func reloadAgentFiles(_ product: Product) async {
         guard !product.isDemo else { return }
-        let (proposals, runs, skillFile, blueprint) = await Task.detached {
+        let (proposals, runs, skillFile, blueprint, issueReports) = await Task.detached {
             (EnvironmentProposals.read(product), RunSetup.read(product), SkillSuggestions.read(product),
-             product.genesis == nil ? nil : BlueprintCheck.read(product))
+             product.genesis == nil ? nil : BlueprintCheck.read(product), IssueReports.read(product))
         }.value
+        applyIssueReports(issueReports, to: product.id)
         if blueprintFiles[product.id] != blueprint { blueprintFiles[product.id] = blueprint }
         if environmentFiles[product.id] != proposals { environmentFiles[product.id] = proposals }
         if runFiles[product.id] != runs { runFiles[product.id] = runs }

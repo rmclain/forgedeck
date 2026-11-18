@@ -431,6 +431,8 @@ The **Issues** tab is a to-do list for the product, kept on this Mac. Type a sho
 
 **Implement with Claude Code** opens your agent in the product's folder with the item. Items are usually quick notes, not prompts, so the agent first reads the code, says what it thinks the item asks for, and asks up to four questions. It starts only after you answer. It does not push, deploy, or touch GitHub issues.
 
+When the agent finishes an item and its tests pass, it writes the item's ID and a one-sentence summary to `.forgedeck/issues-done.json` in the product's folder. ForgeDeck sees the file within a second while the session runs (or on the next refresh), moves the item to Done, and shows the summary and "done by Claude Code" on it, so nobody starts on it again. Only items an agent was started on can be closed this way. If you reopen one, an older report doesn't close it again; a new one after the reopen does. **Mark Done** by hand still works.
+
 The checkbox on each item selects it. With items selected, the bar above the list offers **Implement with Claude Code** (one session for up to 10 items: the agent asks about all of them first, then does them one at a time), **Mark Done**, and **Delete**. In the Done list, **Reopen** moves items back.
 
 Double-click an item, or use its ••• menu, to edit the title and notes. Notes help, but they are optional.
