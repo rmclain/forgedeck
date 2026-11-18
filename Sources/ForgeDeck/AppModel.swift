@@ -51,7 +51,7 @@ enum Route: Hashable {
 }
 
 enum ProductTab: String, CaseIterable, Identifiable {
-    case overview = "Overview", issues = "Issues", development = "Development", environments = "Environments", metrics = "Metrics"
+    case overview = "Overview", issues = "Issues", development = "Development", environments = "Environments", metrics = "Leads"
     case connections = "Connections", secrets = "Secrets", actions = "Actions", activity = "Activity", settings = "Settings"
     var id: String { rawValue }
 }
