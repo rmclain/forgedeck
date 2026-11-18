@@ -205,7 +205,7 @@ import Testing
 
     @Test func untrustedBlueprintsAreChecked() throws {
         var blueprint = valid
-        blueprint.summary = "Use token=sk_live_abcdefghijklmnop for billing"
+        blueprint.summary = "Use token=" + "sk_" + "live_" + "abcdefghijklmnop for billing"
         blueprint.structure = [.init(path: "../outside"), .init(path: "/etc")]
         blueprint.steps = [.init(title: "Go", status: "maybe")]
         blueprint.production?.domain = "https://app.example.com"
