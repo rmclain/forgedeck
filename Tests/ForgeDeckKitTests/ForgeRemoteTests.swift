@@ -35,7 +35,7 @@ import Testing
 
     @Test func theCommandIsAServerThatAsksBeforeChangesByDefault() {
         let argv = ForgeRemote.command(program: URL(fileURLWithPath: "/usr/local/bin/claude"), settings: ForgeRemoteSettings())
-        #expect(argv == ["/usr/local/bin/claude", "remote-control", "--name", "Forge Session", "--remote-control-session-name-prefix", "Forge",
+        #expect(argv == ["/usr/local/bin/claude", "remote-control", "--no-create-session-in-dir", "--remote-control-session-name-prefix", "Forge Session",
                          "--permission-mode", "default", "--spawn", "same-dir"])
         #expect(!argv.contains("bypassPermissions"))
     }

@@ -154,9 +154,9 @@ extension AppModel {
         let home = NSHomeDirectory()
         let folder = remoteWorkspace.folder.path.replacingOccurrences(of: home, with: "~")
         let lines = [
-            "\(bold)Forge Remote\(reset)  open the Claude app or claude.ai/code and pick \"\(ForgeRemote.sessionName(settings))\"",
+            "\(bold)Forge Remote\(reset)  in the Claude app or claude.ai/code, start a new session on this Mac (the link below opens one)",
             "\(dim)Workspace  \(folder) (a short CLAUDE.md; the forgedeck skill finds products on demand)\(reset)",
-            "\(dim)Sessions   each new session starts clean; one product per session\(reset)",
+            "\(dim)Sessions   each new session starts clean and is named \"\(ForgeRemote.sessionName(settings))…\"; one product per session\(reset)",
             "\(dim)Approvals  \(settings.mode.title)\(settings.keepAwake ? "; this Mac stays awake while this runs" : "")\(reset)",
             "",
         ]
