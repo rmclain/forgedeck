@@ -118,6 +118,28 @@ import Testing
         #expect(folders == ["/tmp/fd-remote/alpha", "/tmp/fd-remote/zeta", "/tmp/fd-remote/context"])
     }
 
+    @Test func aServerLeftInTheWorkspaceIsFoundByItsFolderAndArguments() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "fd-leftover-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["37"]
+        process.currentDirectoryURL = folder
+        try process.run()
+        defer { process.terminate() }
+        let pid = process.processIdentifier
+        #expect(ProcessInspector.workingDirectory(of: pid).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+                == folder.resolvingSymlinksInPath().path)
+        #expect(ProcessInspector.arguments(of: pid) == ["/bin/sleep", "37"])
+        #expect(ProcessInspector.processes(running: ["sleep", "37"], in: folder.path) == [pid])
+        #expect(ProcessInspector.processes(running: ["sleep", "38"], in: folder.path).isEmpty)
+        #expect(ProcessInspector.processes(running: ["sleep", "37"], in: FileManager.default.temporaryDirectory.path).isEmpty)
+        #expect(ForgeRemote.leftoverServers(in: ForgeRemoteWorkspace(folder: folder)).isEmpty)
+        #expect(ProcessInspector.contains(["/Users/me/.local/bin/claude", "remote-control", "--spawn", "same-dir"], ["claude", "remote-control"]))
+        #expect(!ProcessInspector.contains(["/usr/bin/claude"], ["claude", "remote-control"]))
+    }
+
     @Test func readOnlyLookupsRunWithoutAskingAndExecStillAsks() throws {
         let context = ContextLocation(root: URL(fileURLWithPath: "/tmp/fd-remote/context"))
         let data = try ForgeRemoteWorkspace.settings(portfolio: portfolio, context: context, cli: "/Users/me/.local/bin/forgedeck")

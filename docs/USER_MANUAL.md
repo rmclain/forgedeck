@@ -381,7 +381,7 @@ ForgeDeck rewrites these files when products change. On your phone, open the Cla
 
 - **Approvals** (Ask before every change, Edit files without asking, Plan only, Auto) apply to every session. Prompts come to your phone. Modes that skip every question are not offered. Changing approvals or the session names restarts Forge Remote, which ends open sessions.
 - **Keep this Mac awake while it runs** prevents idle sleep. Closing the lid still sleeps the Mac.
-- Forge Remote runs while ForgeDeck is open and starts again when ForgeDeck opens. If it stops on its own, ForgeDeck restarts it, at most three times in ten minutes.
+- Forge Remote runs while ForgeDeck is open and starts again when ForgeDeck opens. If it stops on its own, ForgeDeck restarts it, at most three times in ten minutes. Claude Code allows one Remote Control server per folder, so when a server from the last time ForgeDeck ran (or one still shutting down after a restart) holds the Forge Session folder, ForgeDeck stops it and waits for it to exit before starting; Settings shows "Waiting for the previous Forge Remote to stop…" meanwhile.
 - The first time, Claude Code may ask in the Forge Remote terminal whether to trust the folder. Answer it at the Mac.
 - Production secrets need Touch ID at this Mac, so a remote session cannot use them.
 - Only Claude Code has Remote Control. Other agents still start from product pages.

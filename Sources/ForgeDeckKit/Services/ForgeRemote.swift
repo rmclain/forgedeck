@@ -49,6 +49,12 @@ public enum ForgeRemote {
 
     public static func supports(_ program: String) -> Bool { program == Self.program }
 
+    /// A Remote Control server still serving the workspace that ForgeDeck does not hold: one left from the last
+    /// time ForgeDeck ran, or one that is still shutting down after a restart. Claude Code allows one per folder.
+    public static func leftoverServers(in workspace: ForgeRemoteWorkspace, except kept: Set<pid_t> = []) -> [pid_t] {
+        ProcessInspector.processes(running: [program, "remote-control"], in: workspace.folder.path).filter { !kept.contains($0) }
+    }
+
     /// The products a remote session may work on: real, not archived, with a folder on this Mac.
     public static func products(in portfolio: Portfolio) -> [Product] {
         portfolio.products.filter { !$0.isDemo && $0.lifecycle != .archived && $0.hasLocal }
