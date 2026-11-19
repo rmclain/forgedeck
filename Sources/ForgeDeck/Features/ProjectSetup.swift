@@ -274,7 +274,8 @@ struct BlueprintSheet: View {
                         VStack(alignment: .leading, spacing: Space.xs) {
                             ForEach(Array(structure.prefix(30).enumerated()), id: \.offset) { _, folder in
                                 HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-                                    Text(folder.path).kitType(.monoSmall, Ink.text).frame(width: 150, alignment: .leading).lineLimit(1)
+                                    Text(folder.path).kitType(.monoSmall, Ink.text).lineLimit(1).truncationMode(.head).frame(width: 150, alignment: .leading)
+                                        .help(folder.path)
                                     Text(folder.purpose ?? "").kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
                                 }
                             }
@@ -286,13 +287,18 @@ struct BlueprintSheet: View {
                     group("Tools") {
                         VStack(alignment: .leading, spacing: Space.xs) {
                             ForEach(Array(tools.prefix(20).enumerated()), id: \.offset) { _, tool in
-                                HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-                                    Text(tool.name).kitType(.monoSmall, Ink.text)
-                                    if let installed = tool.installed {
-                                        TagBadge(installed ? "Installed" : "Not installed", tone: installed ? .ok : .warn)
+                                VStack(alignment: .leading, spacing: 2) { // grid: ok name and reason read as one line pair
+                                    HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                                        Text(tool.name).kitType(.monoSmall, Ink.text).lineLimit(1).truncationMode(.middle)
+                                        if let installed = tool.installed {
+                                            TagBadge(installed ? "Installed" : "Not installed", tone: installed ? .ok : .warn).fixedSize()
+                                        }
                                     }
-                                    Text(tool.why ?? "").kitType(.meta, Ink.text3).lineLimit(1)
+                                    if let why = tool.why, !why.isEmpty {
+                                        Text(why).kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
+                                    }
                                 }
+                                .padding(.bottom, 2) // grid: ok gap between tools
                             }
                         }
                     }
@@ -390,7 +396,7 @@ struct BlueprintSheet: View {
                     }
                     if let why = stack.why { Text(why).kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading) }
                     if let parts = stack.parts, !parts.isEmpty {
-                        HStack(spacing: Space.xs) { ForEach(parts.prefix(8), id: \.self) { Chip($0) } }
+                        FlowLayout { ForEach(parts.prefix(8), id: \.self) { Chip($0) } }
                     }
                 }
                 Spacer(minLength: 0)
