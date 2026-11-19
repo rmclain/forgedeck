@@ -120,3 +120,40 @@ extension DemoFixtures {
         return BlueprintFile(blueprint: blueprint, problems: problems, warnings: warnings)
     }
 }
+
+extension DemoFixtures {
+    /// Lumen's plans: one ready to review, made from the dark-mode issue, and one finished.
+    public static func plans(issues: [ProductIssue], now: Date = .now) -> [FeaturePlan] {
+        var ready = FeaturePlan(request: "dark mode for the embed widget", issueID: issues.first { $0.title.hasPrefix("dark mode") }?.id,
+                                createdAt: now.addingTimeInterval(-3_600 * 3))
+        ready.startedWith = "claude"
+        ready.phase = .ready
+        ready.title = "Dark mode for the embed widget"
+        ready.summary = "The widget reads the host page's color scheme, with a data-theme attribute to force light or dark. "
+            + "Colors move to CSS variables so both themes share one stylesheet."
+        ready.steps = [
+            .init(id: "1", title: "Move widget colors to CSS variables", detail: "Replace the 14 hard-coded colors in widget.css; no visual change in light mode.",
+                  files: ["packages/embed/src/widget.css"]),
+            .init(id: "2", title: "Add the dark palette", detail: "A prefers-color-scheme block with contrast checked against WCAG AA.",
+                  files: ["packages/embed/src/theme.css"]),
+            .init(id: "3", title: "Support data-theme=\"light|dark|auto\"", detail: "Read the attribute on mount; auto follows the host page.",
+                  files: ["packages/embed/src/mount.ts", "packages/embed/README.md"]),
+            .init(id: "4", title: "Theme switcher in the dashboard's embed settings", detail: "A three-way picker that updates the snippet.",
+                  files: ["apps/web/app/settings/embed/page.tsx"], optional: true),
+            .init(id: "5", title: "Visual tests for both themes", detail: "Playwright screenshots of the widget in light and dark.",
+                  files: ["packages/embed/tests/theme.spec.ts"]),
+        ]
+        ready.questions = ["Should auto follow the host page or the visitor's system setting when they differ?"]
+        ready.risks = ["Customers who override widget colors with !important may see mixed themes."]
+
+        var done = FeaturePlan(request: "Rename Seats to Members in billing", createdAt: now.addingTimeInterval(-86_400 * 3))
+        done.startedWith = "claude"
+        done.title = "Rename Seats to Members"
+        done.steps = [.init(id: "1", title: "Rename in the billing UI"), .init(id: "2", title: "Rename in emails"), .init(id: "3", title: "Update tests")]
+        for index in done.steps.indices { done.steps[index].doneAt = now.addingTimeInterval(-86_400) }
+        done.phase = .done
+        done.executedAt = now.addingTimeInterval(-86_400 * 2)
+        done.doneAt = now.addingTimeInterval(-86_400)
+        return [ready, done]
+    }
+}

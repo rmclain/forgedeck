@@ -153,11 +153,20 @@ public enum IssueReports {
         public init(id: String, summary: String? = nil) { self.id = id; self.summary = summary }
     }
 
+    /// A plan step the agent finished.
+    public struct StepEntry: Codable, Hashable, Sendable {
+        public var plan: String
+        public var step: String
+        public var summary: String?
+        public init(plan: String, step: String, summary: String? = nil) { self.plan = plan; self.step = step; self.summary = summary }
+    }
+
     /// One checkout's file and when it was last written.
     public struct Report: Hashable, Sendable {
         public var entries: [Entry]
+        public var steps: [StepEntry]
         public var written: Date
-        public init(entries: [Entry], written: Date) { self.entries = entries; self.written = written }
+        public init(entries: [Entry], steps: [StepEntry] = [], written: Date) { self.entries = entries; self.steps = steps; self.written = written }
     }
 
     /// What the agent is told to do when an item is finished.
@@ -179,14 +188,17 @@ public enum IssueReports {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
               (attributes[.type] as? FileAttributeType) == .typeRegular,
               ((attributes[.size] as? NSNumber)?.intValue ?? 0) <= maxBytes,
-              let data = try? Data(contentsOf: url), let entries = parse(data) else { return nil }
-        return Report(entries: entries, written: attributes[.modificationDate] as? Date ?? .distantPast)
+              let data = try? Data(contentsOf: url), let parsed = parseReport(data) else { return nil }
+        return Report(entries: parsed.entries, steps: parsed.steps, written: attributes[.modificationDate] as? Date ?? .distantPast)
     }
 
-    public static func parse(_ data: Data) -> [Entry]? {
-        struct File: Decodable { var done: [Entry] }
-        guard let file = try? JSONDecoder().decode(File.self, from: data) else { return nil }
-        return Array(file.done.prefix(maxEntries))
+    public static func parse(_ data: Data) -> [Entry]? { parseReport(data)?.entries }
+
+    /// Finished items under "done" and finished plan steps under "steps". Either may be left out, not both.
+    public static func parseReport(_ data: Data) -> (entries: [Entry], steps: [StepEntry])? {
+        struct File: Decodable { var done: [Entry]?; var steps: [StepEntry]? }
+        guard let file = try? JSONDecoder().decode(File.self, from: data), file.done != nil || file.steps != nil else { return nil }
+        return (Array((file.done ?? []).prefix(maxEntries)), Array((file.steps ?? []).prefix(maxEntries * 2)))
     }
 
     /// The items with every report applied, and the ones it moved to Done.

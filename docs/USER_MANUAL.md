@@ -433,6 +433,15 @@ The **Issues** tab is a to-do list for the product, kept on this Mac. Type a sho
 
 When the agent finishes an item and its tests pass, it writes the item's ID and a one-sentence summary to `.forgedeck/issues-done.json` in the product's folder. ForgeDeck sees the file within a second while the session runs (or on the next refresh), moves the item to Done, and shows the summary and "done by Claude Code" on it, so nobody starts on it again. Only items an agent was started on can be closed this way. If you reopen one, an older report doesn't close it again; a new one after the reopen does. **Mark Done** by hand still works.
 
+**Plan** on an item, or **Plan with Claude Code** beside the add field (Product › Plan a Feature…, ⌘⇧L), asks your agent for a plan first. It reads the code, may ask you questions in its terminal, and writes `.forgedeck/plan.json`. It changes nothing else. The plan shows up under **Plans** in the Issues tab. **Review Plan…** opens it as a checklist of steps, with the files each one touches, plus open questions and risks.
+
+- Untick steps you don't want, and use **Note** to add a note to any step. There is also a note field for the whole plan.
+- **Execute Plan** sends the ticked steps and your notes to the agent. If its terminal is still open, ForgeDeck types the go-ahead there; otherwise it starts a new session with the whole plan. Steps you unticked become open issues, so they aren't lost.
+- **Revise** sends your notes back and waits for a new version. **Discard Plan** deletes it.
+- As the agent finishes each step, it reports it in `.forgedeck/issues-done.json` and the step ticks off. When the last one is done, the plan, and the issue it came from, move to Done. Each plan's menu also has **Mark Done** and **Delete**.
+
+ForgeDeck checks the plan file before showing it: at most 30 steps, file paths inside the project, nothing that looks like a secret, and the plan ID it sent. If the file has a problem, the plan's row says what it is.
+
 The checkbox on each item selects it. With items selected, the bar above the list offers **Implement with Claude Code** (one session for up to 10 items: the agent asks about all of them first, then does them one at a time), **Mark Done**, and **Delete**. In the Done list, **Reopen** moves items back.
 
 Double-click an item, or use its ••• menu, to edit the title and notes. Notes help, but they are optional.

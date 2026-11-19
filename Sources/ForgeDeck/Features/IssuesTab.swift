@@ -2,7 +2,8 @@ import ForgeDeckKit
 import SwiftUI
 
 // The Issues tab: a to-do list per product. Implement with the agent opens it in a terminal with the item;
-// the agent asks about the item before it changes anything, and its done report moves the item to Done. Copying to GitHub is off until turned on here.
+// the agent asks about the item before it changes anything, and its done report moves the item to Done.
+// Plan asks the agent for a plan first; see PlansView.swift. Copying to GitHub is off until turned on here.
 
 extension AppModel {
     /// Shows the product's Issues tab with the cursor in the add field.
@@ -33,7 +34,9 @@ extension AppModel {
 
     /// Moves the items an agent reported finished to Done, with a note saying which agent and what it did.
     func applyIssueReports(_ reports: [IssueReports.Report], to productID: UUID) {
-        guard !reports.isEmpty, let product = product(productID), !product.isDemo, let issues = product.issues else { return }
+        guard !reports.isEmpty else { return }
+        applyPlanProgress(reports, to: productID)
+        guard let product = product(productID), !product.isDemo, let issues = product.issues else { return }
         let result = IssueReports.apply(reports, to: issues)
         guard !result.closed.isEmpty else { return }
         update(productID) { $0.issues = result.issues }
@@ -182,6 +185,14 @@ struct IssuesTab: View {
                         .onSubmit(add)
                     Button("Add") { add() }.buttonStyle(.kit(.secondary, compact: true))
                         .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || product.isDemo)
+                    Button("Plan with \(agent)") {
+                        model.planFeature(draft, in: product)
+                        draft = ""
+                        showDone = false
+                    }
+                    .buttonStyle(.kit(.secondary, compact: true)).fixedSize()
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || product.isDemo || !product.hasLocal)
+                    .help("Type a feature, then ask \(agent) for a step-by-step plan. You review it here before anything changes.")
                 }
                 .disabled(product.isDemo)
                 .padding(.horizontal, Space.lg).padding(.bottom, Space.lg)
@@ -191,6 +202,8 @@ struct IssuesTab: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, Space.lg).padding(.vertical, Space.md).hairlineAbove()
                 }
+                let plans = (product.plans ?? []).filter { ($0.phase == .done) == showDone }
+                if !plans.isEmpty { PlanRows(product: product, plans: showDone ? plans.reversed() : plans) }
                 if !shown.isEmpty { bulkBar(shown, agent: agent) }
                 ForEach(shown) { issue in
                     if editingID == issue.id { editor(issue) } else { row(issue, agent: agent) }
@@ -235,6 +248,10 @@ struct IssuesTab: View {
                     .buttonStyle(.kit(.link)).help("Open issue #\(number) on GitHub")
             }
             if !issue.isDone {
+                Button("Plan") { model.planFeature(issue.notes.isEmpty ? issue.title : issue.title + "\n" + issue.notes, issue: issue, in: product) }
+                    .buttonStyle(.kit(.ghost, compact: true)).fixedSize()
+                    .disabled(product.isDemo || !product.hasLocal)
+                    .help("Ask \(agent) for a step-by-step plan for this item. You tick the steps to do here, then execute it.")
                 Button("Implement with \(agent)") { model.implementIssue(issue, in: product) }
                     .buttonStyle(.kit(.secondary, compact: true)).fixedSize()
                     .disabled(product.isDemo || !product.hasLocal)
@@ -297,6 +314,9 @@ struct IssuesTab: View {
         if let done = issue.doneAt, issue.isDone {
             let by = issue.doneBy.map { " by \(AgentCatalog.name($0))" } ?? ""
             parts.append("done\(by) \(done.formatted(.relative(presentation: .named)))")
+        }
+        if !issue.isDone, let plan = model.openPlan(for: issue, in: product) {
+            parts.append("plan \(model.phaseText(plan))")
         }
         if let started = issue.startedAt, !issue.isDone {
             parts.append("started with \(AgentCatalog.name(issue.startedWith ?? "")) \(started.formatted(.relative(presentation: .named)))")
