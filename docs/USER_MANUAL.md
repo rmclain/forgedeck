@@ -196,6 +196,7 @@ Install the command once (Settings > Command Line, or `./build.sh --link-cli`). 
 | Command | What it does |
 | --- | --- |
 | `forgedeck list [--json]` | One line per product: slug, status, name |
+| `forgedeck find [<words> \| <number>] [--json]` | Products with a folder on this Mac, by group and numbered; with words or a number, the one product they mean (exit 2 and a short list when several fit) |
 | `forgedeck status <product> [--json]` | Checkouts, the four evidence stages, the relations between them, open incidents |
 | `forgedeck open <product> [--checkout <name>] [--terminal <name>] [--editor]` | Opens a checkout in the preferred terminal, a named app, or the preferred editor |
 | `forgedeck doctor [--product <product>] [--ssh <host-alias>] [--json]` | Checks data, integrity, tools, and credential references; optionally a product's folders and evidence, or an SSH host |
@@ -370,7 +371,8 @@ If an agent reports that `forgedeck exec` was refused with "no profile", open th
 Settings › Forge Remote › **Turn on Forge Remote** starts Claude Code's Remote Control server (`claude remote-control`) in a terminal named Forge Remote. It runs in a folder of its own, `remote/` in the data folder, which holds:
 
 - `CLAUDE.md`, a few lines every session loads: one product per session, no deploys or pushes unless asked, and "read nothing until asked; use the forgedeck skill".
-- `.claude/skills/forgedeck/SKILL.md`, the forgedeck skill. A session loads only its one-line description up front. When you name a product, it reads the skill, finds the product with `forgedeck list`, and reads only what the task needs: `forgedeck context <slug> --write` for code work, `status --json` for what is deployed, `ci --brief` for a failing build, `links` for dashboards.
+- `.claude/skills/forgedeck/SKILL.md`, the forgedeck skill. A session loads only its one-line description up front. When you name a product, it reads the skill, finds the product with `forgedeck find <your words>` (it asks when several fit), and reads only what the task needs: `forgedeck context <slug> --write` for code work, `status --json` for what is deployed, `ci --brief` for a failing build, `links` for dashboards.
+- `.claude/skills/products` and `.claude/skills/product`, two commands you type: `/products` lists your products by group, numbered, with their folders; `/product 7` or `/product cloud` finds one by number or part of its name, loads its context, moves into its folder, and keeps the session on it. When several products fit, it lists them and asks.
 - `.claude/settings.json`, which makes every product folder and the context folder working directories, so a session can `cd` into any product.
 
 ForgeDeck rewrites these files when products change. On your phone, open the Claude app (or claude.ai/code), pick the session, and name a product. The session reads that product's CONTEXT.md and works in its folder.
@@ -386,7 +388,7 @@ ForgeDeck rewrites these files when products change. On your phone, open the Cla
 
 ### The forgedeck skill everywhere
 
-Settings › Command Line › Agent skill › **Install** puts the same skill in `~/.claude/skills/forgedeck`, so any Claude Code session on this Mac can find a product and its context when you mention it, without loading anything first. It never replaces a `forgedeck` skill that ForgeDeck did not write, and Remove deletes only its own copy.
+Settings › Command Line › Agent skill › **Install** puts the same skill in `~/.claude/skills/forgedeck`, so any Claude Code session on this Mac can find a product and its context when you mention it, without loading anything first, along with the `/products` and `/product` commands. ForgeDeck updates its own copy when it opens. It never replaces a `forgedeck` skill that ForgeDeck did not write, skips a `products` or `product` skill of yours, and Remove deletes only its own copies.
 
 ## Let a repository propose its environments
 

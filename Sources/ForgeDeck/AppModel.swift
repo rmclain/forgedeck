@@ -361,6 +361,8 @@ final class AppModel {
         cache.prune(retentionDays: portfolio.settings.cacheRetentionDays)
         checkForUpdatesIfDue()
         refreshMCP()
+        // A skill this app wrote earlier is brought up to date, so a new version's commands (/products, /product) appear.
+        if isSkillInstalled { _ = try? ForgeDeckSkill.install(in: ForgeDeckSkill.claudeSkills, cli: cliCommand) }
         if remoteSettings.enabled { startRemote(showTerminal: false) }
         pollTask = Task { [weak self] in
             // Local Git state first: it is cheap and works offline.

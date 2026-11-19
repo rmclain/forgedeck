@@ -122,6 +122,8 @@ public struct ForgeRemoteWorkspace: Sendable {
 
         - Read nothing until the person asks for something. Then use the `\(ForgeDeckSkill.name)` skill to find the product \
         (\(count) on this Mac) and only the context that task needs.
+        - `/products` lists them, numbered. `/product <number or name>` loads one and keeps the session on it. When the person \
+        names a product in other words, run `\(cli.map { $0.contains(" ") ? "\"\($0)\"" : $0 } ?? Brand.cliName) find <their words>`; if several fit, ask which.
         - One product per session. If the person asks for another, suggest a new session in the Claude app (it starts clean) \
         or `/clear`. If they go on here anyway, treat earlier work as belonging to the other product.
         - Do no project work in this folder. Never deploy, push, publish, or change remote data unless asked in this session.
