@@ -118,6 +118,23 @@ import Testing
         #expect(folders == ["/tmp/fd-remote/alpha", "/tmp/fd-remote/zeta", "/tmp/fd-remote/context"])
     }
 
+    @Test func readOnlyLookupsRunWithoutAskingAndExecStillAsks() throws {
+        let context = ContextLocation(root: URL(fileURLWithPath: "/tmp/fd-remote/context"))
+        let data = try ForgeRemoteWorkspace.settings(portfolio: portfolio, context: context, cli: "/Users/me/.local/bin/forgedeck")
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let allow = try #require((object["permissions"] as? [String: Any])?["allow"] as? [String])
+        let tool = "/Users/me/.local/bin/forgedeck"
+        for rule in ["Bash(\(tool) context *)", "Bash(\(tool) find *)", "Bash(\(tool) find)", "Bash(\(tool) status *)", "Bash(\(tool) ci * --brief)"] {
+            #expect(allow.contains(rule), "\(rule)")
+        }
+        #expect(!allow.contains { $0.contains(" exec") || $0.contains(" agent") || $0.contains(" open") || $0.contains(" link ") || $0.contains("ci *)") })
+
+        let pick = ForgeDeckSkill.pickCommand(cli: tool)
+        #expect(pick.contains("allowed-tools: ") && pick.contains("\"Bash(\(tool) context *)\""))
+        #expect(ForgeDeckSkill.text(cli: tool).contains("allowed-tools: "))
+        #expect(ForgeDeckSkill.allowRules(cli: "/Apps/My Forge/forgedeck").contains("Bash(\"/Apps/My Forge/forgedeck\" find *)"))
+    }
+
     @Test func writingTwiceReportsNoChangeAndOldSettingsStillLoad() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "fd-remote-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }

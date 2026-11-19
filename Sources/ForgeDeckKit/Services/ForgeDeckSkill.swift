@@ -20,6 +20,7 @@ public enum ForgeDeckSkill {
         ---
         name: \(name)
         description: \(description)
+        \(allowedToolsLine(cli: cli))
         ---
         \(marker)
 
@@ -113,6 +114,27 @@ public enum ForgeDeckSkill {
         """
     }
 
+    // MARK: Permissions
+
+    /// The CLI calls the skill and the commands make that only read, or write a context file into ForgeDeck's own
+    /// context folder. Claude Code runs them without asking. `exec`, `open`, `agent`, `link`, `ci --fix`, and
+    /// `doctor` (which may reach SSH hosts) are left out, so those still ask.
+    public static func allowedCommands(cli: String) -> [String] {
+        let tool = cli.contains(" ") ? "\"\(cli)\"" : cli
+        let bare = ["find", "list", "usage"].map { "\(tool) \($0)" }
+        let withArguments = ["find", "list", "context", "status", "links", "leads", "skills", "env check", "run check", "blueprint check"]
+            .map { "\(tool) \($0) *" }
+        return (bare + withArguments + ["\(tool) ci * --brief"]).sorted()
+    }
+
+    /// The same commands as Claude Code `Bash(…)` permission rules.
+    public static func allowRules(cli: String) -> [String] { allowedCommands(cli: cli).map { "Bash(\($0))" } }
+
+    /// `allowed-tools` frontmatter for a skill or command file.
+    static func allowedToolsLine(cli: String) -> String {
+        "allowed-tools: " + allowRules(cli: cli).map { "\"\($0.replacingOccurrences(of: "\"", with: "\\\""))\"" }.joined(separator: ", ")
+    }
+
     // MARK: Slash commands
 
     /// `/products` and `/product`: typed by the person, never started by the agent on its own.
@@ -126,6 +148,7 @@ public enum ForgeDeckSkill {
         description: List the \(Brand.name) products on this Mac, numbered, so the person can pick one with /product.
         disable-model-invocation: true
         argument-hint: "[part of a name]"
+        \(allowedToolsLine(cli: cli))
         ---
         \(marker)
 
@@ -143,6 +166,7 @@ public enum ForgeDeckSkill {
         description: Work on one \(Brand.name) product, found by its number from /products or part of its name. Loads its context and keeps the session on it.
         disable-model-invocation: true
         argument-hint: "<number or part of a name>"
+        \(allowedToolsLine(cli: cli))
         ---
         \(marker)
 

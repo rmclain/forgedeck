@@ -92,7 +92,7 @@ public struct ForgeRemoteWorkspace: Sendable {
                                                 attributes: [.posixPermissions: 0o700])
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         let briefing = Self.briefing(portfolio: portfolio, context: context, cli: cli, machine: machine)
-        let settings = try Self.settings(portfolio: portfolio, context: context)
+        let settings = try Self.settings(portfolio: portfolio, context: context, cli: cli ?? Brand.cliName)
         var changed = false
         for (url, data) in [(briefingFile, Data(briefing.utf8)), (settingsFile, settings)] where (try? Data(contentsOf: url)) != data {
             try data.write(to: url, options: .atomic)
@@ -102,13 +102,14 @@ public struct ForgeRemoteWorkspace: Sendable {
         return changed
     }
 
-    /// Claude Code project settings: every product folder and the context folder become working directories.
-    public static func settings(portfolio: Portfolio, context: ContextLocation) throws -> Data {
+    /// Claude Code project settings: every product folder and the context folder become working directories, and the
+    /// read-only `forgedeck` commands run without asking (a session on a phone otherwise stops at its first lookup).
+    public static func settings(portfolio: Portfolio, context: ContextLocation, cli: String = Brand.cliName) throws -> Data {
         var folders = ForgeRemote.products(in: portfolio).flatMap { $0.checkouts.map(\.path) }
         folders.append(context.root.path)
         var seen = Set<String>()
         let unique = folders.filter { !$0.isEmpty && seen.insert($0).inserted }
-        let object: [String: Any] = ["permissions": ["additionalDirectories": unique]]
+        let object: [String: Any] = ["permissions": ["additionalDirectories": unique, "allow": ForgeDeckSkill.allowRules(cli: cli)]]
         return try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) + Data("\n".utf8)
     }
 
