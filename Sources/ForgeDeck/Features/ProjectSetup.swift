@@ -347,6 +347,8 @@ struct BlueprintSheet: View {
                 }
             }
 
+            skillsGroup(product, agent: agent, approved: approved)
+
             if let questions = blueprint.questions, !questions.isEmpty {
                 group("Open questions") {
                     VStack(alignment: .leading, spacing: Space.xs) {
@@ -370,6 +372,49 @@ struct BlueprintSheet: View {
             if !file.warnings.isEmpty {
                 Text(file.warnings.joined(separator: " ")).kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    /// The skills the agent suggested with the plan, and the ones already chosen, so they are in place before the build.
+    @ViewBuilder private func skillsGroup(_ product: Product, agent: String, approved: Bool) -> some View {
+        let suggested = model.skillSuggestions(product).filter(\.isValid).map(\.entry)
+        let chosen = (product.agentSkills ?? []).filter { !$0.isDismissed }
+        if !suggested.isEmpty || !chosen.isEmpty {
+            group("Skills") {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    ForEach(chosen) { skill in
+                        skillRow(skill.id, why: skill.why, isPlugin: skill.isPlugin, state: skill.isActive ? "Chosen" : "Off")
+                    }
+                    ForEach(suggested, id: \.name) { entry in
+                        skillRow(entry.name, why: entry.why ?? "", isPlugin: entry.isPlugin, state: nil)
+                    }
+                    HStack(spacing: Space.sm) {
+                        Text(suggested.isEmpty ? "\(agent) is told about the chosen skills when it builds."
+                             : approved ? "Choose them in Development › Skills."
+                             : "Choose them before approving, so \(agent) can use them while it builds.")
+                            .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        if !suggested.isEmpty {
+                            Button("Choose Skills…") {
+                                model.sheet = nil
+                                model.open(product, tab: .development)
+                            }
+                            .buttonStyle(.kit(.link))
+                        }
+                    }
+                    .padding(.top, Space.xs)
+                }
+            }
+        }
+    }
+
+    private func skillRow(_ name: String, why: String, isPlugin: Bool, state: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+            Icon(.sparkle, size: 10).foregroundStyle(state == nil ? Ink.text3 : Ink.accent)
+            Text(name).kitType(.monoSmall, Ink.text).lineLimit(1).fixedSize()
+            if isPlugin { TagBadge("Plugin").fixedSize() }
+            if let state { TagBadge(state, tone: state == "Chosen" ? .ok : .muted).fixedSize() }
+            Text(why).kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
         }
     }
 

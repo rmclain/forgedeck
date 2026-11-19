@@ -54,7 +54,16 @@ extension DemoFixtures {
 
     /// Demo skill suggestions for Lumen. Made-up names; nothing installs.
     public static func skillSuggestions(for product: Product) -> [ProposedSkill] {
-        guard product.isDemo, product.slug == "lumen" else { return [] }
+        guard product.isDemo else { return [] }
+        if product.slug == "orbit-crm" {
+            return [
+                ProposedSkill(name: "demo-nextjs", repo: "example/demo-skills", why: "App Router conventions, server actions, and route handlers."),
+                ProposedSkill(name: "demo-stripe", repo: "example/demo-skills", why: "Checkout, subscriptions, and verifying webhook signatures."),
+                ProposedSkill(name: "demo-playwright", plugin: "demo-playwright", marketplace: "example/demo-plugins",
+                              why: "Writes and runs the end-to-end tests.", includes: ["skills"]),
+            ]
+        }
+        guard product.slug == "lumen" else { return [] }
         return [
             ProposedSkill(name: "demo-design-review", repo: "example/demo-skills", why: "Reviews the React screens for layout, contrast, and empty states."),
             ProposedSkill(name: "demo-vitest", plugin: "demo-vitest", marketplace: "example/demo-plugins",
