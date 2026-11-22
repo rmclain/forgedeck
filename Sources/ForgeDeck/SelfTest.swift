@@ -481,6 +481,16 @@ enum SelfTest {
         current = model.product(product.id) ?? product
         check("a product can go back to the agent in Settings", current.agentProgram == nil && model.portfolio.agentProgram(for: current) == global)
         check("usage that resets within a day unused is flagged", AIUsageReader.sample(now: .now).contains { !$0.expiring().isEmpty })
+
+        // forgedeck issue add queues a file; the app moves it into the list and deletes the file.
+        if let queued = ProductIssues.make(from: "Selftest item from the command line\nwith notes") {
+            _ = try? IssueInbox.add(queued, to: current, location: model.store.location)
+            model.importIssueInbox()
+            let saved = model.product(product.id)?.issues?.first
+            check("an item added from the command line lands in the Issues list", saved?.id == queued.id && saved?.notes == "with notes"
+                  && IssueInbox.pending(model.store.location).items.isEmpty, model.toast?.text ?? "")
+            check("a toast says it came from the command line", model.toast?.text.contains("from the command line") == true, model.toast?.text ?? "")
+        }
     }
 
     /// Memory: the person's items and the agent's file both land in the list, every session's prompt carries them, and delete works.

@@ -21,6 +21,43 @@ extension AppModel {
         return true
     }
 
+    /// Moves items added with `forgedeck issue add` into their products' lists, saves, then deletes the queued files.
+    func importIssueInbox() {
+        guard loadError == nil else { return }
+        let (pending, unreadable) = IssueInbox.pending(store.location)
+        guard !pending.isEmpty || !unreadable.isEmpty else { return }
+        let outcome = IssueInbox.apply(pending, to: &portfolio)
+        if outcome.count > 0 { saveNow() }
+        IssueInbox.remove(pending.map(\.url) + unreadable)
+        for (id, issues) in outcome.added {
+            record("issue.add", product: product(id), detail: "from=cli count=\(issues.count)")
+        }
+        for entry in outcome.dropped { record("issue.add", detail: "from=cli product=\(entry.productSlug)", outcome: "dropped") }
+        if !unreadable.isEmpty { record("issue.add", detail: "from=cli unreadable=\(unreadable.count)", outcome: "failed") }
+        guard outcome.count > 0 else { return }
+        let names = outcome.added.keys.compactMap { product($0)?.name }.sorted()
+        let first = outcome.added.values.first?.first?.title ?? ""
+        show(outcome.count == 1 ? "Added \u{201C}\(first)\u{201D} to \(names.first ?? "")'s Issues from the command line."
+                                : "Added \(outcome.count) items from the command line to \(ListFormatter.localizedString(byJoining: names)).")
+    }
+
+    /// Checks the inbox folder every two seconds: one stat, and a read only when it changed.
+    func watchIssueInbox() {
+        Task { [weak self] in
+            var last: Date?
+            while !Task.isCancelled {
+                guard let self else { return }
+                let stamp = IssueInbox.stamp(self.store.location)
+                if stamp != last {
+                    last = stamp
+                    if stamp != nil { self.importIssueInbox() }
+                    last = IssueInbox.stamp(self.store.location)
+                }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
     func updateIssue(_ id: UUID, in product: Product, _ change: (inout ProductIssue) -> Void) {
         update(product.id) { product in
             guard let index = product.issues?.firstIndex(where: { $0.id == id }) else { return }
