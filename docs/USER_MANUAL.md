@@ -90,6 +90,8 @@ Choose the default terminal, editor, and AI agent in Settings > Launching. Termi
 
 If the terminal could not be opened, the toast says why and a safe `cd` command is on your clipboard.
 
+**Quitting.** Quitting ends every terminal inside ForgeDeck and everything started in it, including dev servers and agent helpers in their own process groups; whatever ignores the hang-up is stopped after a second and a half. ForgeDeck asks first only when a session you started is busy (an agent or a running command). Idle shells and Forge Remote just end, and a logout, restart, or shutdown never asks.
+
 Drop a file, folder, or image on a built-in terminal to type its path, escaped the way Terminal.app escapes it. Claude Code attaches a dropped image. An image with no file behind it (from a browser or a screenshot preview) is saved to a temporary file first.
 
 ## Read what is deployed

@@ -342,7 +342,7 @@ final class AppModel {
     var revealed: [UUID: String] = [:]
     var now = Date.now
 
-    private var saveTask: Task<Void, Never>?
+    var saveTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
     private let monitor = NWPathMonitor()
 
