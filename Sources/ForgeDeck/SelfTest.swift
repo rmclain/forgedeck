@@ -515,6 +515,14 @@ enum SelfTest {
             check("a GitHub issue is added to the list once, linked back", added?.githubNumber == 7 && again == nil
                   && now.issues?.first?.githubURL == ghIssue.url && ProductIssues.githubIssues(now, cache: model.cache).isEmpty)
         }
+
+        // More than ten selected items go to one plan, and every one of them points at it.
+        for n in 1...12 { _ = model.addIssue("Selftest bulk item \(n)", to: model.product(product.id) ?? product) }
+        let many = Array((model.product(product.id)?.issues ?? []).filter { $0.title.hasPrefix("Selftest bulk item") })
+        let bulk = model.beginPlan(FeaturePlans.request(for: many), issues: many, in: model.product(product.id) ?? product)
+        let afterPlan = model.product(product.id) ?? product
+        check("one plan covers all twelve selected items", many.count == 12 && bulk?.linkedIssueIDs.count == 12
+              && many.allSatisfy { model.openPlan(for: $0, in: afterPlan)?.id == bulk?.id })
     }
 
     /// Memory: the person's items and the agent's file both land in the list, every session's prompt carries them, and delete works.

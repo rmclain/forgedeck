@@ -37,6 +37,8 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
     /// What the person asked for: a typed feature or an issue's title and notes.
     public var request: String
     public var issueID: UUID?
+    /// Set when one plan covers several items from the Issues list. Optional, so plans saved before it load unchanged.
+    public var issueIDs: [UUID]?
     public var phase: Phase = .planning
     public var createdAt = Date.now
     /// When the agent was last asked for a plan (first time or a revision). Only a file written after it counts.
@@ -58,6 +60,9 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         self.createdAt = createdAt
         self.requestedAt = createdAt
     }
+
+    /// Every item from the Issues list this plan is for: the several it was made from, or the one.
+    public var linkedIssueIDs: [UUID] { issueIDs ?? issueID.map { [$0] } ?? [] }
 
     /// The agent's title once it wrote one, otherwise the first line of the request.
     public var name: String {
@@ -247,14 +252,31 @@ public enum FeaturePlans {
 
     /// The agent's first message: plan only, change nothing.
     public static func planPrompt(_ plan: FeaturePlan, issue: ProductIssue?, product: Product) -> String {
+        planPrompt(plan, issues: issue.map { [$0] } ?? [], product: product)
+    }
+
+    /// The request for several items at once: one plan that covers them all.
+    public static func request(for issues: [ProductIssue]) -> String {
+        "\(issues.count) items from the Issues list, as one plan: " + issues.map(\.title).joined(separator: "; ")
+    }
+
+    public static func planPrompt(_ plan: FeaturePlan, issues: [ProductIssue], product: Product) -> String {
         let redactor = Redactor()
-        var lines = ["\(Brand.name) asks for a plan for \(product.name), before anything is built:",
+        var lines: [String]
+        if issues.count > 1 {
+            let limit = ProductIssues.notesLimit(count: issues.count)
+            lines = ["\(Brand.name) asks for one plan for \(product.name) that covers these \(issues.count) items from its Issues list, before anything is built:"]
+            for (index, issue) in issues.enumerated() { lines += ["", "\(index + 1). " + ProductIssues.describe(issue, product: product, notesLimit: limit)] }
+            lines += ["", "Group related items into shared steps where that makes sense, and name the items each step covers in its detail."]
+        } else {
+            lines = ["\(Brand.name) asks for a plan for \(product.name), before anything is built:",
                      "\"" + redactor.redact(plan.request).trimmingCharacters(in: .whitespacesAndNewlines) + "\""]
-        if let issue {
+        }
+        if issues.count == 1, let issue = issues.first {
             let notes = redactor.redact(issue.notes).trimmingCharacters(in: .whitespacesAndNewlines)
             if !notes.isEmpty, !plan.request.contains(notes) { lines += ["Notes: " + notes] }
-            if let number = issue.githubNumber, let repo = ProductIssues.repository(product) {
-                lines += ["It is GitHub issue #\(number). Read it with `gh issue view \(number) --repo \(repo.owner)/\(repo.name) --comments` if it helps."]
+            if let number = issue.githubNumber, let repo = ProductIssues.githubRepository(issue, product: product) {
+                lines += ["It is GitHub issue #\(number). Read it with `gh issue view \(number) --repo \(repo) --comments` if it helps."]
             }
         }
         lines += ["Plan ID: \(plan.id.uuidString)",

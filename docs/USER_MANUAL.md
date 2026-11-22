@@ -451,7 +451,7 @@ When the agent finishes an item and its tests pass, it writes the item's ID and 
 
 ForgeDeck checks the plan file before showing it: at most 30 steps, file paths inside the project, nothing that looks like a secret, and the plan ID it sent. If the file has a problem, the plan's row says what it is.
 
-The checkbox on each item selects it. With items selected, the bar above the list offers **Implement with Claude Code** (one session for up to 10 items: the agent asks about all of them first, then does them one at a time), **Mark Done**, and **Delete**. In the Done list, **Reopen** moves items back.
+The checkbox on each item selects it, GitHub issues under On GitHub included; **Select all** takes everything in the Open list. With items selected, the bar above the list offers **Plan with Claude Code** (one plan covering every selected item, which you review before anything changes; items that already have a plan are left out), **Implement with Claude Code** (one session for every selected item: the agent asks about all of them first, then does them one at a time), **Mark Done**, and **Delete**. There is no limit on how many you select. Selected GitHub issues are added to the list first, so the agent can report them done. With many items, each one's notes are shortened in the agent's first message to keep it a workable size, and the agent is told where to read them in full. When a plan made from several items finishes, they all move to Done. In the Done list, **Reopen** moves items back.
 
 Double-click an item, or use its ••• menu, to edit the title and notes. Notes help, but they are optional.
 
