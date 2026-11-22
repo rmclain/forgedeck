@@ -105,9 +105,16 @@ extension AppModel {
         update(productID) { $0.issues = result.issues }
         let agent = AgentCatalog.name(result.closed[0].doneBy ?? portfolio.agentProgram(for: product))
         record("issue.done", product: product, detail: "count=\(result.closed.count) by=agent")
-        show(result.closed.count == 1
+        show((result.closed.count == 1
              ? "\(agent) finished \u{201C}\(result.closed[0].title)\u{201D}. Moved to Done in \(product.name)."
              : "\(agent) finished \(result.closed.count) issues. Moved to Done in \(product.name).")
+             + gitHubHint(result.closed))
+    }
+
+    /// A line for the done toast when some of the items are GitHub issues, which stay open until closed.
+    func gitHubHint(_ issues: [ProductIssue]) -> String {
+        let count = issues.filter { $0.githubNumber != nil }.count
+        return count == 0 ? "" : " \(count == 1 ? "Its GitHub issue stays" : "\(count) GitHub issues stay") open until you close \(count == 1 ? "it" : "them") from the Done list."
     }
 
     /// Removes it from this Mac. A GitHub issue made from it stays on GitHub.
@@ -212,6 +219,49 @@ extension AppModel {
         record("issue.github", product: product, detail: "repo=\(repo.owner)/\(repo.name) number=\(created.number)")
         show("Added as issue #\(created.number) in \(repo.owner)/\(repo.name).")
     }
+
+    /// Done items whose GitHub issue is still open. A remote write, so it asks first with press and hold,
+    /// then runs `gh issue close` for each with the person's own gh login and the done note as the comment.
+    func closeOnGitHub(_ issues: [ProductIssue], in product: Product) {
+        guard !product.isDemo else { return show("\(product.name) is a demo product. Nothing goes to GitHub.", isError: true) }
+        let closable = issues.filter { ProductIssues.githubCloseArguments($0, product: product) != nil }
+        guard !closable.isEmpty else { return }
+        guard ExecutableLocator.find("gh") != nil else {
+            return show("The GitHub CLI (gh) is not installed. Install it and run gh auth login, then try again.", isError: true)
+        }
+        let numbers = closable.compactMap(\.githubNumber).map { "#\($0)" }
+        sheet = .confirm(ConfirmRequest(
+            title: closable.count == 1 ? "Close issue \(numbers[0]) on GitHub?" : "Close \(closable.count) issues on GitHub?",
+            message: "Closes them as completed, as your GitHub account, with each item's done note as a comment. They are done in \(product.name) on this Mac.",
+            checks: [.init(label: "Issues", meta: numbers.count > 12 ? numbers.prefix(12).joined(separator: " ") + " …" : numbers.joined(separator: " "), ok: true)],
+            footnote: "Uses gh issue close with your gh login. ForgeDeck's own GitHub token stays read-only.",
+            confirmLabel: closable.count == 1 ? "Close Issue" : "Close \(closable.count) Issues", requiresHold: true, icon: .branch,
+            action: { [weak self] in await self?.runGitHubClose(closable, in: product) }))
+    }
+
+    private func runGitHubClose(_ issues: [ProductIssue], in product: Product) async {
+        guard let gh = ExecutableLocator.find("gh") else { return }
+        var closed = 0
+        var failure: String?
+        for issue in issues {
+            guard let arguments = ProductIssues.githubCloseArguments(issue, product: product) else { continue }
+            let result = try? await SystemProcessRunner().run(ProcessRequest(executable: gh, arguments: arguments, workingDirectory: agentHomeURL,
+                                                                             timeout: 60, stdin: Data()))
+            if let result, result.ok {
+                closed += 1
+            } else if failure == nil {
+                let text = ((result?.stderr ?? "") + "\n" + (result?.stdout ?? "")).trimmingCharacters(in: .whitespacesAndNewlines)
+                failure = text.split(separator: "\n").first.map(String.init) ?? "gh did not finish"
+            }
+        }
+        record("issue.github.close", product: product, detail: "count=\(closed) failed=\(issues.count - closed)", outcome: failure == nil ? "ok" : "failed")
+        if let current = self.product(product.id) { await refresh(current, announce: false) }
+        if let failure {
+            show("Closed \(closed) of \(issues.count) on GitHub. \(failure)", isError: true)
+        } else {
+            show(closed == 1 ? "Closed issue #\(issues[0].githubNumber ?? 0) on GitHub." : "Closed \(closed) issues on GitHub.")
+        }
+    }
 }
 
 struct IssuesTab: View {
@@ -263,6 +313,8 @@ struct IssuesTab: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, Space.lg).padding(.vertical, Space.md).hairlineAbove()
                 }
+                let stillOpen = ProductIssues.openOnGitHub(product, cache: model.cache)
+                if showDone, !stillOpen.isEmpty { closeOnGitHubRow(stillOpen) }
                 let plans = (product.plans ?? []).filter { ($0.phase == .done) == showDone }
                 if !plans.isEmpty { PlanRows(product: product, plans: showDone ? plans.reversed() : plans) }
                 if !shown.isEmpty || (!showDone && !github.isEmpty) { bulkBar(shown, github: showDone ? [] : github, agent: agent) }
@@ -281,6 +333,21 @@ struct IssuesTab: View {
         .onChange(of: model.focusIssueField) { _, wanted in
             if wanted { addFocused = true; model.focusIssueField = false }
         }
+    }
+
+    private func closeOnGitHubRow(_ issues: [ProductIssue]) -> some View {
+        HStack(spacing: Space.md) {
+            Icon(.branch, size: 13).foregroundStyle(Ink.accent)
+            Text(issues.count == 1 ? "1 done item is still open on GitHub." : "\(issues.count) done items are still open on GitHub.")
+                .kitType(.label, Ink.text2)
+            Spacer(minLength: Space.sm)
+            Button(issues.count == 1 ? "Close on GitHub…" : "Close \(issues.count) on GitHub…") { model.closeOnGitHub(issues, in: product) }
+                .buttonStyle(.kit(.secondary, compact: true)).fixedSize()
+                .disabled(product.isDemo)
+                .help("Closes their GitHub issues as completed, with each done note as a comment. Asks first.")
+        }
+        .padding(.horizontal, Space.lg).padding(.vertical, Space.sm)
+        .hairlineAbove()
     }
 
     private func add() {

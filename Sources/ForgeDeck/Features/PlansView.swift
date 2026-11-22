@@ -99,7 +99,7 @@ extension AppModel {
     /// Ticks off the steps the agent reported. A finished plan moves to Done, with the issue it came from.
     func applyPlanProgress(_ reports: [IssueReports.Report], to productID: UUID) {
         guard reports.contains(where: { !$0.steps.isEmpty }), let product = product(productID), !product.isDemo,
-              let plans = product.plans, plans.contains(where: { $0.phase == .executing }) else { return }
+              let plans = product.plans, plans.contains(where: { $0.phase == .executing || $0.phase == .ready }) else { return }
         let result = FeaturePlans.applyProgress(reports, to: plans)
         guard result.stepsDone > 0 else { return }
         let finishedIssues = Set(result.finished.flatMap(\.linkedIssueIDs))
@@ -115,7 +115,8 @@ extension AppModel {
         }
         record("plan.progress", product: product, detail: "steps=\(result.stepsDone) finished=\(result.finished.count)")
         if let finished = result.finished.first {
-            show("\(AgentCatalog.name(finished.startedWith ?? portfolio.agentProgram(for: product))) finished the plan \u{201C}\(finished.name)\u{201D}. Moved to Done.")
+            show("\(AgentCatalog.name(finished.startedWith ?? portfolio.agentProgram(for: product))) finished the plan \u{201C}\(finished.name)\u{201D}. Moved to Done."
+                 + gitHubHint(finished.linkedIssueIDs.compactMap { id in product.issues?.first { $0.id == id } }))
         } else if let current = result.plans.first(where: { $0.phase == .executing }) {
             show("\(current.progress.done) of \(current.progress.total) steps done in \u{201C}\(current.name)\u{201D}.")
         }
@@ -200,7 +201,19 @@ extension AppModel {
         startSetupAgent(current, checkout: checkout, prompt: prompt, title: title, audit: audit)
     }
 
+    /// Mark Done also moves the plan's open items to Done; Mark Open leaves them as they are.
     func setPlanDone(_ plan: FeaturePlan, _ done: Bool, in product: Product) {
+        let linked = Set(plan.linkedIssueIDs)
+        let summary = "Done with the plan \u{201C}\(plan.name)\u{201D}."
+        update(product.id) { product in
+            guard done else { return }
+            for index in (product.issues ?? []).indices where linked.contains(product.issues![index].id) && !product.issues![index].isDone {
+                product.issues![index].isDone = true
+                product.issues![index].doneAt = .now
+                product.issues![index].doneBy = nil
+                product.issues![index].doneSummary = summary
+            }
+        }
         updatePlan(plan.id, in: product.id) {
             if done {
                 $0.phase = .done

@@ -212,6 +212,8 @@ public enum FeaturePlans {
     }
 
     /// Marks steps the agent reported done. A plan whose chosen steps are all done moves to done.
+    /// A ready plan counts too: the person often tells the agent to go ahead in its terminal instead of pressing
+    /// Execute. Its first reported step (written after the plan was asked for) moves it to executing.
     public static func applyProgress(_ reports: [IssueReports.Report], to plans: [FeaturePlan], now: Date = .now)
         -> (plans: [FeaturePlan], stepsDone: Int, finished: [FeaturePlan]) {
         var plans = plans
@@ -221,10 +223,14 @@ public enum FeaturePlans {
         for report in reports {
             for entry in report.steps {
                 guard let planID = UUID(uuidString: entry.plan.trimmingCharacters(in: .whitespaces)),
-                      let p = plans.firstIndex(where: { $0.id == planID && $0.phase == .executing }),
-                      let executed = plans[p].executedAt, report.written >= executed,
+                      let p = plans.firstIndex(where: { $0.id == planID && ($0.phase == .executing || $0.phase == .ready) }),
+                      report.written >= (plans[p].executedAt ?? plans[p].requestedAt),
                       let s = plans[p].steps.firstIndex(where: { $0.id == entry.step.trimmingCharacters(in: .whitespaces) }),
                       !plans[p].steps[s].isSkipped, !plans[p].steps[s].isDone else { continue }
+                if plans[p].phase == .ready {
+                    plans[p].phase = .executing
+                    plans[p].executedAt = plans[p].executedAt ?? now
+                }
                 let summary = redactor.redact(entry.summary ?? "").split(whereSeparator: \.isNewline).joined(separator: " ")
                     .trimmingCharacters(in: .whitespaces)
                 plans[p].steps[s].doneAt = now
@@ -292,7 +298,8 @@ public enum FeaturePlans {
                   "   Steps go in the order you would do them, each small enough to finish and test on its own, usually 3 to 12. "
                       + "Ids are \"1\", \"2\", and so on. Files are paths relative to this folder. Mark a step optional when the feature works without it.",
                   "   The person reviews it in \(Brand.name), unticks steps they don't want, and adds notes.",
-                  "4. Then say the plan is ready in \(Brand.name) and stop. Until \(Brand.name) sends the go-ahead, change no code and no file other than `\(relativePath)`.",
+                  "4. Then say the plan is ready in \(Brand.name) and stop. Until \(Brand.name) or the person gives the go-ahead, change no code and no file other than `\(relativePath)`.",
+                  "5. If the person tells you here to go ahead, do the steps in order. " + progressInstruction(plan),
                   "Do not push, deploy, or open, close, or comment on GitHub issues."]
         return lines.joined(separator: "\n")
     }

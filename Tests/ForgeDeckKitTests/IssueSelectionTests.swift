@@ -57,4 +57,53 @@ import Testing
         issue.githubURL = "https://github.com/acme/api/issues/4"
         #expect(ProductIssues.prompt(for: [issue], product: product).contains("--repo acme/api"))
     }
+
+    @Test func aReadyPlanTicksOffStepsWhenTheAgentGoesAheadFromItsTerminal() {
+        let asked = Date(timeIntervalSince1970: 1_000)
+        var plan = FeaturePlan(request: "two items", createdAt: asked)
+        plan.requestedAt = asked
+        plan.phase = .ready
+        plan.steps = [.init(id: "1", title: "One"), .init(id: "2", title: "Two")]
+        let id = plan.id.uuidString
+        let stale = IssueReports.Report(entries: [], steps: [.init(plan: id, step: "1")], written: asked.addingTimeInterval(-10))
+        #expect(FeaturePlans.applyProgress([stale], to: [plan]).stepsDone == 0)
+        let later = asked.addingTimeInterval(600)
+        let first = FeaturePlans.applyProgress([.init(entries: [], steps: [.init(plan: id, step: "1")], written: later)], to: [plan], now: later)
+        #expect(first.stepsDone == 1 && first.plans[0].phase == .executing && first.plans[0].executedAt == later)
+        let rest = FeaturePlans.applyProgress([.init(entries: [], steps: [.init(plan: id, step: "2")], written: later.addingTimeInterval(60))], to: first.plans)
+        #expect(rest.finished.count == 1 && rest.plans[0].phase == .done)
+        let prompt = FeaturePlans.planPrompt(plan, issues: [], product: Product(name: "App"))
+        #expect(prompt.contains("go ahead") && prompt.contains("\"steps\" list"))
+    }
+
+    @Test func doneItemsStillOpenOnGitHubCanBeClosed() throws {
+        var product = Product(name: "App")
+        var repo = Repository()
+        repo.provider = "github"
+        repo.owner = "acme"
+        repo.name = "app"
+        product.repositories = [repo]
+        var open = GitHubIssueSummary()
+        open.number = 7
+        open.url = "https://github.com/acme/app/issues/7"
+        var snapshot = RemoteSnapshot()
+        snapshot.issues = [open]
+        var cache = ObservationCache()
+        cache.remotes[repo.id] = snapshot
+        var done = ProductIssue(title: "Fix export", isDone: true)
+        done.githubNumber = 7
+        done.githubURL = open.url
+        done.doneSummary = "Export keeps the last row."
+        var closedThere = ProductIssue(title: "Old", isDone: true)
+        closedThere.githubNumber = 3
+        closedThere.githubURL = "https://github.com/acme/app/issues/3"
+        var stillOpenHere = ProductIssue(title: "Open")
+        stillOpenHere.githubNumber = 7
+        product.issues = [done, closedThere, stillOpenHere]
+        #expect(ProductIssues.openOnGitHub(product, cache: cache).map(\.id) == [done.id])
+        let args = try #require(ProductIssues.githubCloseArguments(done, product: product))
+        #expect(Array(args.prefix(7)) == ["issue", "close", "7", "--repo", "acme/app", "--reason", "completed"])
+        #expect(args[7] == "--comment" && args[8].hasPrefix("Export keeps the last row."))
+        #expect(ProductIssues.githubCloseArguments(ProductIssue(title: "local only"), product: product) == nil)
+    }
 }

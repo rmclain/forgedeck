@@ -189,6 +189,23 @@ public enum ProductIssues {
         return ["issue", "create", "--repo", "\(repository.owner)/\(repository.name)", "--title", redactor.redact(issue.title), "--body", body]
     }
 
+    /// Done items whose GitHub issue is still in the open list from the last refresh.
+    public static func openOnGitHub(_ product: Product, cache: ObservationCache) -> [ProductIssue] {
+        let open = product.repositories.filter { $0.provider == "github" }
+            .flatMap { repo in (cache.remotes[repo.id]?.issues ?? []).map { GitHubItem(repository: repo, issue: $0) } }
+        return (product.issues ?? []).filter { issue in
+            issue.isDone && issue.githubNumber != nil && open.contains { isLinked($0, in: [issue]) }
+        }
+    }
+
+    /// `gh issue close` arguments: closed as completed, with the done note as the comment when there is one.
+    public static func githubCloseArguments(_ issue: ProductIssue, product: Product) -> [String]? {
+        guard let number = issue.githubNumber, let repo = githubRepository(issue, product: product) else { return nil }
+        let summary = Redactor().redact(issue.doneSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let comment = (summary.isEmpty ? "Done." : summary) + "\n\nClosed from \(Brand.name)."
+        return ["issue", "close", String(number), "--repo", repo, "--reason", "completed", "--comment", comment]
+    }
+
     /// The issue URL and number from `gh issue create` output: its last github.com issue link.
     public static func createdIssue(fromOutput output: String, repository: Repository) -> (url: String, number: Int)? {
         let prefix = "https://github.com/\(repository.owner)/\(repository.name)/issues/"
