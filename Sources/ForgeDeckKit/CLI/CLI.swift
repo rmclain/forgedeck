@@ -97,7 +97,7 @@ public struct CLI: Sendable {
       \(Brand.cliName) context <product> [--write]
       \(Brand.cliName) memory <product> [--json]     (rules and key facts agents read first)
       \(Brand.cliName) issue add <product> <text> [--notes <text>] [--json]  (adds to the product's Issues list; text "-" reads stdin)
-      \(Brand.cliName) issue list <product> [--all] [--json]  (open items, and any still waiting for the app)
+      \(Brand.cliName) issue list <product> [--all] [--json]  (open items, any still waiting for the app, and open GitHub issues not in the list)
       \(Brand.cliName) pack <product> [--related] [--checkout <name>]
       \(Brand.cliName) agent <product> [--agent claude|codex|opencode|gemini|agy] [--model <name>] [--print]
       \(Brand.cliName) usage                      (AI tool usage and limits on this Mac)
@@ -893,12 +893,16 @@ public struct CLI: Sendable {
     }
 
     public struct IssueRow: Codable, Sendable {
-        public var id: UUID
+        /// nil for a GitHub issue that is not in the list yet.
+        public var id: UUID?
         public var title: String
         public var notes: String
+        /// queued, open, done, or github (open on GitHub, not in the list yet).
         public var state: String
         public var createdAt: Date
         public var githubURL: String?
+        public var number: Int? = nil
+        public var repository: String? = nil
     }
 
     /// `issue add` queues an item for the app; `issue list` shows the list and anything still queued.
@@ -909,14 +913,19 @@ public struct CLI: Sendable {
         let queued = IssueInbox.pending(store.location).items.filter { $0.entry.productID == product.id }.map(\.entry.issue)
         if action == "list" {
             let saved = ProductIssues.sorted(product.issues ?? []).filter { args.switches.contains("all") || !$0.isDone }
+            let github = ProductIssues.githubIssues(product, cache: store.loadCache())
             let rows = queued.map { IssueRow(id: $0.id, title: $0.title, notes: $0.notes, state: "queued", createdAt: $0.createdAt, githubURL: nil) }
                 + saved.map { IssueRow(id: $0.id, title: $0.title, notes: $0.notes, state: $0.isDone ? "done" : "open", createdAt: $0.createdAt, githubURL: $0.githubURL) }
+                + github.map { IssueRow(id: nil, title: $0.issue.title, notes: $0.issue.body, state: "github", createdAt: $0.issue.createdAt,
+                                        githubURL: $0.issue.url, number: $0.issue.number, repository: $0.repositoryName) }
             if args.switches.contains("json") {
                 io.out(json(rows))
             } else if rows.isEmpty {
-                io.out("No open items in \(product.name)'s Issues.")
+                io.out("No open items in \(product.name)'s Issues or on GitHub.")
             } else {
-                for row in rows { io.out("\(row.state.padding(toLength: 6, withPad: " ", startingAt: 0))  \(row.title)") }
+                for row in rows {
+                    io.out("\(row.state.padding(toLength: 6, withPad: " ", startingAt: 0))  \(row.title)" + (row.number.map { "  (\(row.repository ?? "")#\($0))" } ?? ""))
+                }
             }
             return CLIExit.ok
         }
