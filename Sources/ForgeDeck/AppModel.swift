@@ -51,7 +51,7 @@ enum Route: Hashable {
 }
 
 enum ProductTab: String, CaseIterable, Identifiable {
-    case overview = "Overview", issues = "Issues", memory = "Memory", development = "Development", environments = "Environments", metrics = "Leads"
+    case overview = "Overview", issues = "Issues", plans = "Plans", memory = "Memory", development = "Development", environments = "Environments", metrics = "Leads"
     case connections = "Connections", secrets = "Secrets", actions = "Actions", activity = "Activity", settings = "Settings"
     var id: String { rawValue }
 }
@@ -250,6 +250,7 @@ final class AppModel {
     /// `.forgedeck/blueprint.json` of a product started with New Project.
     var blueprintFiles: [UUID: BlueprintFile] = [:]
     /// `.forgedeck/plan.json` in each product's checkouts, kept to say why a waiting plan hasn't shown up.
+    var planCheckpoints: [UUID: [PlanWorkspace.Report]] = [:]
     var planFiles: [UUID: [PlanFile]] = [:]
     /// A starter's generator running in a built-in terminal, per product.
     var genesisScaffolds: [UUID: TerminalSession] = [:]
@@ -541,6 +542,7 @@ final class AppModel {
 
     /// Reads the files a setup agent writes (environments, run, skills) and nothing else: no Git, no network.
     func reloadAgentFiles(_ product: Product) async {
+        let product = self.product(product.id) ?? product
         guard !product.isDemo else { return }
         let (proposals, runs, skillFile, blueprint, issueReports, plans, memory) = await Task.detached {
             (EnvironmentProposals.read(product), RunSetup.read(product), SkillSuggestions.read(product),
@@ -550,6 +552,12 @@ final class AppModel {
         applyMemoryFiles(memory, to: product.id)
         if planFiles[product.id] != plans { planFiles[product.id] = plans }
         applyPlanFiles(plans, to: product.id)
+        let latest = self.product(product.id) ?? product
+        let checkpoints = await Task.detached { PlanWorkspace.read(latest) }.value
+        do { try PlanWorkspace.archive(checkpoints, product: latest) }
+        catch { show("Could not preserve checkpoint history: \(error.localizedDescription)", isError: true) }
+        planCheckpoints[product.id] = checkpoints
+        applyPlanProgress(PlanWorkspace.completionReports(checkpoints), to: product.id)
         applyIssueReports(issueReports, to: product.id)
         if blueprintFiles[product.id] != blueprint { blueprintFiles[product.id] = blueprint }
         if environmentFiles[product.id] != proposals { environmentFiles[product.id] = proposals }

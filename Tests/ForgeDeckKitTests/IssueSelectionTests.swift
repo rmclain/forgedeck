@@ -73,7 +73,7 @@ import Testing
         let rest = FeaturePlans.applyProgress([.init(entries: [], steps: [.init(plan: id, step: "2")], written: later.addingTimeInterval(60))], to: first.plans)
         #expect(rest.finished.count == 1 && rest.plans[0].phase == .done)
         let prompt = FeaturePlans.planPrompt(plan, issues: [], product: Product(name: "App"))
-        #expect(prompt.contains("go ahead") && prompt.contains("\"steps\" list"))
+        #expect(prompt.contains("Stop after writing the plan") && prompt.contains("dispatch one task at a time"))
     }
 
     @Test func doneItemsStillOpenOnGitHubCanBeClosed() throws {

@@ -1,0 +1,30 @@
+# Feature plans
+
+Open a product's **Plans** tab and paste a feature brief (up to 250,000 characters; longer briefs are rejected, never truncated). **Create Plan** starts the configured coding agent to inspect the repository and propose tasks without implementing them. Alternatively, copy **Planning Instructions** to your web conversation and paste the returned JSON into **Import Plan**. Import does not call a model.
+
+Review the proposed tasks, add notes, and untick work to defer. **Approve & Start Next Task** starts a fresh agent session for the first unfinished selected task. After it stops, use **Start / Resume Next Task** to continue. Starting again creates a new run ID; reports from earlier runs are ignored. Stop an older task session before resuming it to avoid concurrent code edits. Execution never automatically advances to another task.
+
+## Files and ownership
+
+Each plan gets `.forgedeck/plans/<UUID>/` in the selected checkout:
+
+- `brief.md`: the full original request, written by ForgeDeck.
+- `proposal.json`: the agent's suggested plan, validated before import.
+- `plan.json`: ForgeDeck's saved plan, choices and reported completion state.
+- `tasks/task-<ID>.md`: task scope, acceptance criteria, essential feature summary, file references and review notes.
+- `decisions.md`: app-owned handoff summaries and decisions imported from validated checkpoints.
+- `dispatch/task-<ID>.json`: run ID, revision and dispatch time, written by ForgeDeck.
+- `checkpoints/task-<ID>.json`: the latest agent report for that task.
+- `history/task-<ID>-<timestamp>.json`: immutable copies of checkpoints observed by ForgeDeck.
+
+The agent writes only proposals and checkpoints. ForgeDeck owns approved definitions. Tasks are ordered by dependency; acceptance criteria and dependencies live in each task's detail. Existing plans and legacy completion reports remain compatible. No portfolio schema change is required.
+
+## Reporting contract
+
+The injected task prompt instructs the agent to read its task and checkpoint, inspect actual code before resuming, and consult the full brief or earlier checkpoints only when necessary. It must report on starting, blocking, and stopping, using `working`, `blocked`, `paused`, or `completed` status. Reports carry plan, revision, task and run IDs, changed files, checks and results, unverified criteria, blockers, and the next action.
+
+A completed report advances progress only if it includes a summary and checks, and has no blockers or unverified criteria. These are **agent-reported results**, not independent verification. ForgeDeck does not execute the checks or prove that acceptance criteria were met. The plan review shows reported status, blockers, and next action.
+
+The existing file watcher imports updates while an agent session runs, and reads once more when it exits. Refresh reads them too. Invalid, oversized, stale, mismatched, symlinked, or secret-looking reports are ignored. History preserves reports the app observed, not every intermediate write between polls. If an agent crashes without a checkpoint, no completion is inferred.
+
+A task launch is a fresh session: it receives file references and reporting instructions instead of the original brief or the entire plan. Actual token use still depends on what the coding agent reads. Files are local to the repository and can be included by Git; apply the repository's normal policy for generated `.forgedeck` files.

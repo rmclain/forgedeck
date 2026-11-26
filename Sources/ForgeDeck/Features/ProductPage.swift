@@ -34,6 +34,7 @@ struct ProductPage: View {
                     switch model.productTab {
                     case .overview: ProductOverviewTab(product: product)
                     case .issues: IssuesTab(product: product).id(IssuesTab.startsOnDone)
+                    case .plans: PlansTab(product: product)
                     case .memory: MemoryTab(product: product)
                     case .development: DevelopmentTab(product: product)
                     case .environments: EnvironmentsTab(product: product)

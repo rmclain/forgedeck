@@ -24,12 +24,32 @@ public enum AgentFiles {
                                      modified: attributes[.modificationDate] as? Date ?? .distantPast)
             }
         }
+        for checkout in product.checkouts {
+            guard let root = try? PlanWorkspace.safeURL(folder: checkout.path, relative: PlanWorkspace.root),
+                  let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isSymbolicLinkKey]) else { continue }
+            var count = 0
+            for case let url as URL in files {
+                count += 1
+                if count > 10_000 { break }
+                if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+                    files.skipDescendants()
+                    continue
+                }
+                guard url.pathExtension == "json", (url.deletingLastPathComponent().lastPathComponent == "checkpoints" || url.lastPathComponent == "proposal.json"),
+                      let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { continue }
+                stamps[url.path] = Stamp(size: (attributes[.size] as? NSNumber)?.intValue ?? 0,
+                                         modified: attributes[.modificationDate] as? Date ?? .distantPast)
+            }
+        }
         return stamps
     }
 
     /// The relative paths (`.forgedeck/skills.json`, …) that were added, changed, or removed between two stamps.
     public static func changed(from old: [String: Stamp], to new: [String: Stamp]) -> Set<String> {
         let paths = Set(old.keys).union(new.keys).filter { old[$0] != new[$0] }
-        return Set(paths.compactMap { path in relativePaths.first { path.hasSuffix("/" + $0) } })
+        return Set(paths.compactMap { path in
+            if path.contains("/" + PlanWorkspace.root + "/") { return PlanWorkspace.root }
+            return relativePaths.first { path.hasSuffix("/" + $0) }
+        })
     }
 }

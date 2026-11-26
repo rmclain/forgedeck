@@ -45,6 +45,11 @@ extension AppModel {
                 self.route = .product(product.id)
                 self.productTab = .issues
             })
+            commands.append(PaletteCommand(id: "plans-\(product.id)", label: "Feature Plans · \(product.name)", group: "Plans", icon: .checklist) {
+                self.paletteOpen = false
+                self.route = .product(product.id)
+                self.productTab = .plans
+            })
             commands.append(PaletteCommand(id: "memory-\(product.id)", label: "Memory · \(product.name)", group: "Memory", icon: .memory) {
                 self.paletteOpen = false
                 self.route = .product(product.id)

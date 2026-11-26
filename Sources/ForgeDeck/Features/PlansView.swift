@@ -1,3 +1,4 @@
+import AppKit
 import ForgeDeckKit
 import SwiftUI
 
@@ -10,6 +11,32 @@ extension AppModel {
 
     func plan(_ id: UUID, in productID: UUID) -> FeaturePlan? {
         product(productID)?.plans?.first { $0.id == id }
+    }
+
+    @discardableResult
+    func savePlanWorkspace(_ plan: FeaturePlan, checkout: LocalCheckout) -> Bool {
+        do { try PlanWorkspace.save(plan, folder: checkout.path); return true }
+        catch { show("Could not save plan files: \(error.localizedDescription)", isError: true); return false }
+    }
+
+    func startNextPlanTask(_ plan: FeaturePlan, in product: Product, note: String? = nil) {
+        guard !product.isDemo, let current = self.plan(plan.id, in: product.id),
+              let step = current.chosenSteps.first(where: { !$0.isDone }),
+              let checkout = checkout(for: product) else { return }
+        if let active = terminals.sessions(for: product.id).last(where: { $0.title.hasPrefix("Task:") }),
+           !(planCheckpoints[product.id] ?? []).contains(where: {
+               $0.written >= active.startedAt && $0.checkpoint.status != .working
+           }) {
+            show("A task session is still running. Wait for its checkpoint or end that session before resuming.", isError: true)
+            return
+        }
+        guard savePlanWorkspace(current, checkout: checkout) else { return }
+        let run: UUID
+        do { run = try PlanWorkspace.prepareTask(current, step: step, folder: checkout.path) }
+        catch { return show("Could not start task: \(error.localizedDescription)", isError: true) }
+        startSetupAgent(product, checkout: checkout,
+                        prompt: PlanWorkspace.taskPrompt(current, step: step, run: run, note: note),
+                        title: "Task: " + shortTitle(step.title), audit: "plan.task.start")
     }
 
     /// The plan made from an issue that is not finished yet, if any.
@@ -34,9 +61,14 @@ extension AppModel {
     func beginPlan(_ request: String, issues: [ProductIssue], in product: Product) -> FeaturePlan? {
         let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !product.isDemo, !text.isEmpty else { return nil }
-        var plan = FeaturePlan(request: String(text.prefix(ProductIssues.maxNotes)), issueID: issues.count == 1 ? issues.first?.id : nil)
+        guard request.count <= PlanWorkspace.maxBriefCharacters else {
+            show("The brief exceeds 250,000 characters. Split it into separate features.", isError: true)
+            return nil
+        }
+        var plan = FeaturePlan(request: request, issueID: issues.count == 1 ? issues.first?.id : nil)
         if issues.count > 1 { plan.issueIDs = issues.map(\.id) }
         plan.startedWith = portfolio.agentProgram(for: product)
+        guard let checkout = checkout(for: product), savePlanWorkspace(plan, checkout: checkout) else { return nil }
         update(product.id) { $0.plans = ($0.plans ?? []) + [plan] }
         record("plan.request", product: product, detail: issues.isEmpty ? "" : "from=issue count=\(issues.count)")
         return plan
@@ -60,7 +92,7 @@ extension AppModel {
             startSetupAgent(product, checkout: checkout, prompt: FeaturePlans.planPrompt(plan, issues: fresh, product: product),
                             title: "Plan: \(fresh.count) issues", audit: "plan.start")
             route = .product(product.id)
-            productTab = .issues
+            productTab = .plans
         }
         if !planned.isEmpty {
             show("Left out \(planned.count) item\(planned.count == 1 ? "" : "s") that already \(planned.count == 1 ? "has a plan" : "have plans").")
@@ -77,7 +109,7 @@ extension AppModel {
         startSetupAgent(product, checkout: checkout, prompt: FeaturePlans.planPrompt(plan, issue: issue, product: product),
                         title: "Plan: " + shortTitle(plan.name), audit: "plan.start")
         route = .product(product.id)
-        productTab = .issues
+        productTab = .plans
     }
 
     private func shortTitle(_ text: String) -> String { text.count > 28 ? String(text.prefix(27)) + "…" : text }
@@ -88,12 +120,15 @@ extension AppModel {
               plans.contains(where: { $0.phase == .planning }) else { return }
         let result = FeaturePlans.applyFiles(files, to: plans)
         guard !result.ready.isEmpty else { return }
+        if let checkout = checkout(for: product) {
+            for plan in result.ready { guard savePlanWorkspace(plan, checkout: checkout) else { return } }
+        }
         update(productID) { $0.plans = result.plans }
         for plan in result.ready {
             record("plan.ready", product: product, detail: "steps=\(plan.steps.count)")
         }
         let plan = result.ready[0]
-        show("The plan \u{201C}\(plan.name)\u{201D} is ready: \(plan.steps.count) steps. Review it in \(product.name)'s Issues.")
+        show("The plan \u{201C}\(plan.name)\u{201D} is ready: \(plan.steps.count) steps. Review it in \(product.name)'s Plans.")
     }
 
     /// Ticks off the steps the agent reported. A finished plan moves to Done, with the issue it came from.
@@ -112,6 +147,9 @@ extension AppModel {
                 product.issues![index].doneBy = plan?.startedWith
                 product.issues![index].doneSummary = plan.map { "Done with the plan \u{201C}\($0.name)\u{201D}: \($0.progress.total) steps." }
             }
+        }
+        if let checkout = checkout(for: product) {
+            for plan in result.plans where plan.phase != .planning { _ = savePlanWorkspace(plan, checkout: checkout) }
         }
         record("plan.progress", product: product, detail: "steps=\(result.stepsDone) finished=\(result.finished.count)")
         if let finished = result.finished.first {
@@ -136,7 +174,7 @@ extension AppModel {
         guard !plan.chosenSteps.isEmpty else { return nil }
         plan.phase = .executing
         plan.executedAt = .now
-        let leftOut = FeaturePlans.issuesForSkippedSteps(plan)
+        let leftOut = plan.linkedIssueIDs.isEmpty ? [] : FeaturePlans.issuesForSkippedSteps(plan)
         let saved = plan
         update(product.id) { product in
             if let index = product.plans?.firstIndex(where: { $0.id == planID }) { product.plans![index] = saved }
@@ -146,18 +184,22 @@ extension AppModel {
         return plan
     }
 
-    /// Execute Plan: types the go-ahead into the agent's terminal, or starts a new session with the whole plan.
+    /// Approves the selected tasks and starts a fresh session for the first unfinished task.
     func executePlan(_ planID: UUID, in product: Product, skipped: Set<String>, notes: [String: String], note: String) {
-        guard let plan = recordExecution(planID, in: product, skipped: skipped, notes: notes) else {
+        guard let checkout = checkout(for: product), let existing = self.plan(planID, in: product.id),
+              savePlanWorkspace(existing, checkout: checkout) else { return }
+        var durableNotes = notes
+        let overall = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !overall.isEmpty {
+            for step in existing.steps where !skipped.contains(step.id) {
+                durableNotes[step.id] = [notes[step.id], "Overall: " + overall].compactMap { $0 }.joined(separator: "\n")
+            }
+        }
+        guard let plan = recordExecution(planID, in: product, skipped: skipped, notes: durableNotes) else {
             return show("Tick at least one step to execute.", isError: true)
         }
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        let leftOut = plan.steps.filter(\.isSkipped).count
-        sendToAgent(product, line: FeaturePlans.executeMessage(plan, note: trimmed.isEmpty ? nil : trimmed),
-                    prompt: FeaturePlans.executePrompt(plan, note: trimmed.isEmpty ? nil : trimmed, product: product),
-                    title: "Build: " + shortTitle(plan.name), audit: "plan.execute.start",
-                    done: "Sent \(plan.chosenSteps.count) steps to \(AgentCatalog.name(portfolio.agentProgram(for: product)))."
-                        + (leftOut > 0 ? " \(leftOut) left-out step\(leftOut == 1 ? " is" : "s are") now open issues." : ""))
+        startNextPlanTask(plan, in: product, note: trimmed)
         sheet = nil
     }
 
@@ -174,6 +216,9 @@ extension AppModel {
             $0.phase = .planning
             $0.requestedAt = .now
             $0.revisions = ($0.revisions ?? 0) + 1
+        }
+        if let revised = self.plan(planID, in: product.id), let checkout = checkout(for: product) {
+            guard savePlanWorkspace(revised, checkout: checkout) else { return }
         }
         let issues = plan.linkedIssueIDs.compactMap { id in product.issues?.first { $0.id == id } }
         sendToAgent(product, line: line,
@@ -311,8 +356,10 @@ struct PlanRows: View {
                 .buttonStyle(.kit(.secondary, compact: true)).fixedSize()
                 .help("Tick the steps to do, add notes, then execute, revise, or discard it")
         case .executing:
-            StatusPill("\(plan.progress.done) of \(plan.progress.total)", tone: .accent)
-                .help("Steps the agent has reported done")
+            Button("Start / Resume Next Task") { model.startNextPlanTask(plan, in: product) }
+                .buttonStyle(.kit(.secondary, compact: true))
+                .disabled(product.isDemo)
+                .help("Start a fresh agent session for the first unfinished task")
         case .done:
             EmptyView()
         }
@@ -371,7 +418,7 @@ struct PlanSheet: View {
             }
             .frame(maxHeight: 600)
             .fixedSize(horizontal: false, vertical: true) // short plans don't leave an empty panel
-            SheetFooter(note: reviewing ? (product?.isDemo == true ? "Demo plan. Nothing is sent." : "Left-out steps become open issues.") : "") {
+            SheetFooter(note: reviewing ? (product?.isDemo == true ? "Demo plan. Nothing is sent." : "Unticked tasks are deferred.") : "") {
                 if reviewing, let plan, let product {
                     Button("Discard Plan") { model.deletePlan(plan, from: product) }
                         .buttonStyle(.kit(.ghost)).disabled(product.isDemo)
@@ -380,7 +427,7 @@ struct PlanSheet: View {
                     Button("Revise") { model.revisePlan(plan.id, in: product, skipped: skipped, notes: notes, note: note) }
                         .buttonStyle(.kit(.secondary)).disabled(product.isDemo)
                         .help("Send your notes and unticked steps back to \(agent) for a new version")
-                    Button(chosen == plan.steps.count ? "Execute Plan" : "Execute \(chosen) Step\(chosen == 1 ? "" : "s")") {
+                    Button("Approve & Start Next Task") {
                         model.executePlan(plan.id, in: product, skipped: skipped, notes: notes, note: note)
                     }
                     .buttonStyle(.kit(.primary)).keyboardShortcut(.defaultAction)
@@ -457,7 +504,7 @@ struct PlanSheet: View {
                                      set: { on in if on { skipped.remove(step.id) } else { skipped.insert(step.id) } })) { EmptyView() }
                     .toggleStyle(.checkbox).labelsHidden().disabled(disabled)
                     .accessibilityLabel("Do step \(step.id): \(step.title)")
-                    .help(isSkipped ? "Left out. It becomes an open issue when you execute." : "Included")
+                    .help(isSkipped ? "Deferred from this execution." : "Included")
             } else {
                 Group {
                     if step.isDone { Icon(.check, size: 11, weight: .bold).foregroundStyle(Ink.ok) }
@@ -473,6 +520,22 @@ struct PlanSheet: View {
                     Text(step.title).kitType(.labelMedium, isSkipped ? Ink.text3 : Ink.text).strikethrough(isSkipped, color: Ink.text3)
                         .fixedSize(horizontal: false, vertical: true)
                     if step.optional == true { TagBadge("Optional") }
+                }
+                if let report = model.planCheckpoints[productID]?.last(where: { $0.checkpoint.plan == planID && $0.checkpoint.task == step.id }) {
+                    Text("Agent reported: \(report.checkpoint.status.rawValue)").kitType(.meta, Ink.text2)
+                    Text(report.checkpoint.summary).kitType(.meta, Ink.text2)
+                    if !report.checkpoint.blockers.isEmpty {
+                        Text("Blocked: " + report.checkpoint.blockers.joined(separator: "; ")).kitType(.meta, Ink.text2)
+                    }
+                    if !report.checkpoint.checks.isEmpty {
+                        Text("Checks: " + report.checkpoint.checks.joined(separator: "; ")).kitType(.meta, Ink.text2)
+                    }
+                    if !report.checkpoint.unverified.isEmpty {
+                        Text("Unverified: " + report.checkpoint.unverified.joined(separator: "; ")).kitType(.meta, Ink.text2)
+                    }
+                    if !report.checkpoint.nextAction.isEmpty {
+                        Text("Next: " + report.checkpoint.nextAction).kitType(.meta, Ink.text2)
+                    }
                 }
                 if let summary = step.summary { Text(summary).kitType(.meta, Ink.text2).fixedSize(horizontal: false, vertical: true) }
                 else if let detail = step.detail { Text(detail).kitType(.meta, Ink.text2).fixedSize(horizontal: false, vertical: true) }
@@ -512,5 +575,91 @@ struct PlanSheet: View {
             Text(title).kitType(.section).accessibilityAddTraits(.isHeader)
             content()
         }
+    }
+}
+
+/// Feature briefs have their own workspace instead of sharing the short issue composer.
+struct PlansTab: View {
+    @Environment(AppModel.self) private var model
+    let product: Product
+    @State private var brief = ""
+    @State private var importedPlan = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.lg) {
+            SurfaceCard(padding: 0) {
+                VStack(alignment: .leading, spacing: Space.md) {
+                    CardHeader(title: "Feature plans", subtitle: "Paste a brief, review the tasks, then build one task at a time.")
+                    Text("Feature brief").kitType(.labelMedium, Ink.text)
+                    TextEditor(text: $brief)
+                        .font(.body).foregroundStyle(Ink.text)
+                        .frame(minHeight: 160, maxHeight: 240)
+                        .accessibilityLabel("Feature brief")
+                        .overlay(alignment: .topLeading) {
+                            if brief.isEmpty {
+                                Text("Paste your feature prompt here…").kitType(.label, Ink.text3)
+                                    .padding(Space.sm).allowsHitTesting(false)
+                            }
+                        }
+                    Text("\(brief.count.formatted()) / 250,000 characters · Saved locally with the plan")
+                        .kitType(.meta, Ink.text2)
+                    DisclosureGroup("Import a plan from your web conversation") {
+                        VStack(alignment: .leading, spacing: Space.sm) {
+                            Text("Paste the JSON returned by your planning conversation. Review the imported tasks before starting development.")
+                                .kitType(.meta, Ink.text2)
+                            TextEditor(text: $importedPlan).frame(height: 160).accessibilityLabel("Plan JSON")
+                            HStack {
+                                Button("Copy Planning Instructions") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(PlanWorkspace.importInstructions, forType: .string)
+                                }.buttonStyle(.kit(.secondary))
+                                Button("Import Plan") { model.importFeaturePlan(brief: brief, json: importedPlan, product: product) }
+                                    .buttonStyle(.kit(.secondary))
+                                    .disabled(invalidBrief || importedPlan.isEmpty)
+                            }
+                        }
+                    }
+                    Button("Create Plan with \(AgentCatalog.name(model.portfolio.agentProgram(for: product)))") {
+                        model.planFeature(brief, in: product)
+                    }
+                    .buttonStyle(.kit(.primary)).disabled(invalidBrief)
+                }.padding(Space.lg)
+            }
+            if (product.plans ?? []).isEmpty {
+                Text("Your plans and task progress will appear here.").kitType(.label, Ink.text2)
+            } else {
+                PlanRows(product: product, plans: (product.plans ?? []).reversed())
+            }
+        }
+    }
+
+    private var invalidBrief: Bool {
+        product.isDemo || !product.hasLocal || brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || brief.count > PlanWorkspace.maxBriefCharacters
+    }
+}
+
+extension AppModel {
+    func importFeaturePlan(brief: String, json: String, product: Product) {
+        guard !product.isDemo, let checkout = checkout(for: product) else { return }
+        let text = brief.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, brief.count <= PlanWorkspace.maxBriefCharacters else {
+            return show("Enter a brief of up to 250,000 characters.", isError: true)
+        }
+        do {
+            guard json.utf8.count <= 64 * 1024,
+                  var object = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
+                return show("Paste a JSON object smaller than 64 KB.", isError: true)
+            }
+            let waiting = FeaturePlan(request: brief)
+            object["plan"] = waiting.id.uuidString
+            let parsed = FeaturePlans.parse(try JSONSerialization.data(withJSONObject: object), written: .now)
+            guard parsed.isUsable else { return show(parsed.problems.joined(separator: " "), isError: true) }
+            let ready = FeaturePlans.applyFiles([parsed], to: [waiting]).plans[0]
+            guard savePlanWorkspace(ready, checkout: checkout) else { return }
+            update(product.id) { $0.plans = ($0.plans ?? []) + [ready] }
+            record("plan.import", product: product, detail: "steps=\(ready.steps.count)")
+            sheet = .plan(productID: product.id, planID: ready.id)
+        } catch { show("Could not import plan JSON: \(error.localizedDescription)", isError: true) }
     }
 }

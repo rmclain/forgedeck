@@ -101,11 +101,15 @@ public enum FeaturePlans {
     // MARK: Reading
 
     public static func read(_ product: Product) -> [PlanFile] {
-        product.checkouts.compactMap { read(folder: $0.path) }
+        product.checkouts.flatMap { checkout in
+            [read(folder: checkout.path)].compactMap { $0 } + (product.plans ?? []).compactMap { plan in
+                read(folder: checkout.path, relative: PlanWorkspace.path(plan) + "/proposal.json")
+            }
+        }
     }
 
-    public static func read(folder: String) -> PlanFile? {
-        let url = URL(fileURLWithPath: folder).appending(path: relativePath)
+    public static func read(folder: String, relative: String = relativePath) -> PlanFile? {
+        guard let url = try? PlanWorkspace.safeURL(folder: folder, relative: relative) else { return nil }
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
         let written = attributes[.modificationDate] as? Date ?? .distantPast
         let empty = { (problem: String) in
@@ -267,6 +271,7 @@ public enum FeaturePlans {
     }
 
     public static func planPrompt(_ plan: FeaturePlan, issues: [ProductIssue], product: Product) -> String {
+        let relativePath = PlanWorkspace.path(plan) + "/proposal.json"
         let redactor = Redactor()
         var lines: [String]
         if issues.count > 1 {
@@ -276,7 +281,7 @@ public enum FeaturePlans {
             lines += ["", "Group related items into shared steps where that makes sense, and name the items each step covers in its detail."]
         } else {
             lines = ["\(Brand.name) asks for a plan for \(product.name), before anything is built:",
-                     "\"" + redactor.redact(plan.request).trimmingCharacters(in: .whitespacesAndNewlines) + "\""]
+                     "Read the complete feature brief at `\(PlanWorkspace.path(plan))/brief.md`. Preserve all its requirements; do not silently drop scope."]
         }
         if issues.count == 1, let issue = issues.first {
             let notes = redactor.redact(issue.notes).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -295,11 +300,11 @@ public enum FeaturePlans {
                   "    \"steps\": [{\"id\": \"1\", \"title\": \"What this step does\", \"detail\": \"What changes and how you'll check it\", "
                       + "\"files\": [\"src/example.ts\"], \"optional\": false}],",
                   "    \"questions\": [\"Anything still open\"], \"risks\": [\"What could break\"]}",
-                  "   Steps go in the order you would do them, each small enough to finish and test on its own, usually 3 to 12. "
+                  "   Steps go in the order you would do them, each small enough to finish and test on its own, usually 3 to 12. Include explicit acceptance criteria and dependencies in each detail. Put essential cross-task constraints in summary. "
                       + "Ids are \"1\", \"2\", and so on. Files are paths relative to this folder. Mark a step optional when the feature works without it.",
                   "   The person reviews it in \(Brand.name), unticks steps they don't want, and adds notes.",
                   "4. Then say the plan is ready in \(Brand.name) and stop. Until \(Brand.name) or the person gives the go-ahead, change no code and no file other than `\(relativePath)`.",
-                  "5. If the person tells you here to go ahead, do the steps in order. " + progressInstruction(plan),
+                  "5. Stop after writing the plan. ForgeDeck will save approved task files and dispatch one task at a time with a checkpoint reporting contract. Do not start implementation from this planning session.",
                   "Do not push, deploy, or open, close, or comment on GitHub issues."]
         return lines.joined(separator: "\n")
     }
@@ -343,6 +348,7 @@ public enum FeaturePlans {
 
     /// One line, typed into the running terminal: what to change in the plan.
     public static func reviseMessage(_ plan: FeaturePlan, note: String) -> String {
+        let relativePath = PlanWorkspace.path(plan) + "/proposal.json"
         let flat = note.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
         let steps = plan.steps.compactMap { step in step.note.flatMap { $0.isEmpty ? nil : "step \(step.id): \($0)" } }
             .map { $0.replacingOccurrences(of: "\n", with: " ") }
