@@ -95,7 +95,12 @@ public struct CLI: Sendable {
       \(Brand.cliName) actions list <product> [--json]
       \(Brand.cliName) exec --product <product> --environment <name> --profile <name> -- <program> [args...]
       \(Brand.cliName) context <product> [--write]
-      \(Brand.cliName) memory <product> [--json]     (rules and key facts agents read first)
+      \(Brand.cliName) memory <product> [--json]     (rules and key facts agents read first, with their ids)
+      \(Brand.cliName) memory add <product> <text> [--kind rule|note]
+      \(Brand.cliName) memory edit <product> <id> [<text>] [--kind rule|note]
+      \(Brand.cliName) memory remove <product> <id>...
+      \(Brand.cliName) memory merge <product> <id> <id>... --into <text> [--kind rule|note]  (one item replaces several)
+      \(Brand.cliName) memory apply <product> <file | ->  ({"add": [...], "edit": [...], "remove": [...]}, as in .forgedeck/memory.json)
       \(Brand.cliName) issue add <product> <text> [--notes <text>] [--json]  (adds to the product's Issues list; text "-" reads stdin)
       \(Brand.cliName) issue list <product> [--all] [--json]  (open items, any still waiting for the app, and open GitHub issues not in the list)
       \(Brand.cliName) pack <product> [--related] [--checkout <name>]
@@ -121,6 +126,11 @@ public struct CLI: Sendable {
       `issue add` queues the item in the data folder's inbox; \(Brand.name) moves it into the product's Issues list
       within a few seconds while it is open, or when it next starts. The first line of the text is the title, the
       rest (and --notes) the notes. Nothing goes to GitHub.
+
+    CHANGING MEMORY
+      Memory changes are queued in the data folder's inbox like `issue add`; \(Brand.name) applies them within a few
+      seconds while it is open, or when it next starts. Ids are the 8 characters `memory <product>` shows. Every id is
+      checked first: if one matches nothing, nothing is queued. Items removed this way can be restored in the Memory tab.
 
     PROPOSING ENVIRONMENTS
       A repository can propose its environments in .forgedeck/environments.json:
@@ -230,7 +240,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -961,18 +971,136 @@ public struct CLI: Sendable {
         return CLIExit.ok
     }
 
-    /// The product's memory. Read only: an agent adds to it through `.forgedeck/memory.json`, which the app moves into the list.
+    private struct MemoryRow: Encodable {
+        var id: String
+        var uuid: UUID
+        var kind: String
+        var text: String
+        var addedBy: String?
+        var createdAt: Date
+    }
+
+    private struct MemoryChangeReport: Encodable {
+        var queued: Bool
+        var removed: [String]
+        var edited: [String]
+        var added: [String]
+        var leftOut: Int
+    }
+
+    /// The product's memory, and changes to it. Changes are queued for the app, the only writer of portfolio.json.
     private func memory(_ args: Arguments) -> Int32 {
-        guard let portfolio = loadPortfolio(), let product = product(args.positional.first, in: portfolio) else { return CLIExit.failure }
-        let notes = ProductMemory.sorted(product.memory ?? [])
-        if args.switches.contains("json") {
-            io.out(json(notes))
-        } else if notes.isEmpty {
-            io.out("No memory saved for \(product.name) yet.")
-        } else {
-            for note in notes { io.out("\(note.kind.title.padding(toLength: 5, withPad: " ", startingAt: 0))  \(note.text)") }
+        var positional = args.positional
+        let actions = ["list", "add", "edit", "remove", "merge", "apply"]
+        // `memory add <product>` and `memory <product> add` both work.
+        var action = "list"
+        if actions.contains(positional.first ?? "") {
+            action = positional.removeFirst()
+        } else if positional.count > 1, actions.contains(positional[1]) {
+            action = positional.remove(at: 1)
         }
-        if !args.switches.contains("json") { io.err(ProductMemory.instruction) }
+        guard let portfolio = loadPortfolio(), let product = product(positional.first, in: portfolio) else { return CLIExit.failure }
+        positional.removeFirst()
+        let notes = ProductMemory.sorted(product.memory ?? [])
+        let queued = MemoryInbox.pending(store.location).items.filter { $0.entry.productID == product.id }
+        if action == "list" {
+            if args.switches.contains("json") {
+                io.out(json(notes.map { MemoryRow(id: ProductMemory.shortID($0), uuid: $0.id, kind: $0.kind.rawValue, text: $0.text, addedBy: $0.addedBy, createdAt: $0.createdAt) }))
+                return CLIExit.ok
+            }
+            if notes.isEmpty { io.out("No memory saved for \(product.name) yet.") }
+            for note in notes {
+                io.out("\(note.kind.title.padding(toLength: 5, withPad: " ", startingAt: 0))  \(ProductMemory.shortID(note))  \(note.text)")
+            }
+            if !queued.isEmpty { io.err("\(queued.count) change\(queued.count == 1 ? "" : "s") waiting for \(Brand.name) to apply.") }
+            io.err("\(notes.count) of \(ProductMemory.maxItems) items. Change them with `\(Brand.cliName) memory add|edit|remove|merge \(product.slug) …`; see `\(Brand.cliName) help`.")
+            return CLIExit.ok
+        }
+        guard !product.isDemo else {
+            io.err("error: \(product.name) is a demo product. Its memory is a fixture.")
+            return CLIExit.failure
+        }
+        let kind = args.flags["kind"]
+        if let kind, ProductMemory.kind(kind) == nil {
+            io.err("error: --kind is rule or note.")
+            return CLIExit.usage
+        }
+        let change: ProductMemory.Change
+        switch action {
+        case "add":
+            var text = positional.joined(separator: " ")
+            if text == "-" { text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) }
+            guard !ProductMemory.clean(text).isEmpty else {
+                io.err("usage: \(Brand.cliName) memory add <product> <text> [--kind rule|note]")
+                return CLIExit.usage
+            }
+            change = ProductMemory.Change(add: [ProductMemory.Entry(text: text, kind: kind ?? "note")])
+        case "edit":
+            guard let id = positional.first else {
+                io.err("usage: \(Brand.cliName) memory edit <product> <id> [<text>] [--kind rule|note]")
+                return CLIExit.usage
+            }
+            let text = positional.dropFirst().joined(separator: " ")
+            guard !text.isEmpty || kind != nil else {
+                io.err("error: give new text, --kind, or both.")
+                return CLIExit.usage
+            }
+            change = ProductMemory.Change(edit: [ProductMemory.Edit(id: id, text: text.isEmpty ? nil : text, kind: kind)])
+        case "remove":
+            guard !positional.isEmpty else {
+                io.err("usage: \(Brand.cliName) memory remove <product> <id>...")
+                return CLIExit.usage
+            }
+            change = ProductMemory.Change(remove: positional)
+        case "merge":
+            guard positional.count >= 2, let into = args.flags["into"], !ProductMemory.clean(into).isEmpty else {
+                io.err("usage: \(Brand.cliName) memory merge <product> <id> <id>... --into <text> [--kind rule|note]")
+                return CLIExit.usage
+            }
+            // The merged item keeps the kind of the items it replaces: a rule if any of them is one.
+            let replaced = positional.compactMap { ProductMemory.find($0, in: notes) }
+            let mergedKind = kind ?? (replaced.contains { $0.kind == .rule } ? "rule" : "note")
+            change = ProductMemory.Change(add: [ProductMemory.Entry(text: into, kind: mergedKind)], remove: positional)
+        default:
+            guard let source = positional.first else {
+                io.err("usage: \(Brand.cliName) memory apply <product> <file | ->")
+                return CLIExit.usage
+            }
+            let data = source == "-" ? FileHandle.standardInput.readDataToEndOfFile() : (try? Data(contentsOf: URL(fileURLWithPath: source)))
+            guard let data, let parsed = ProductMemory.parse(data) else {
+                io.err("error: expected JSON like {\"add\": [{\"kind\": \"rule\", \"text\": \"…\"}], \"edit\": [{\"id\": \"a1b2c3d4\", \"text\": \"…\"}], \"remove\": [\"e5f6a7b8\"]}.")
+                return CLIExit.usage
+            }
+            change = parsed
+        }
+        // Checked against the memory as it is now, so a mistyped id queues nothing.
+        let preview = ProductMemory.apply(change, to: notes, by: "cli")
+        guard preview.unknownIDs.isEmpty else {
+            io.err("error: no single item has the id \(preview.unknownIDs.map { "\u{201C}\($0)\u{201D}" }.joined(separator: ", ")). "
+                   + "Run `\(Brand.cliName) memory \(product.slug)` for the ids. Nothing was changed.")
+            return CLIExit.failure
+        }
+        guard preview.changed else {
+            io.err(preview.leftOut > 0 ? "error: \(product.name)'s memory is full (\(ProductMemory.maxItems) items). Merge or remove some first."
+                                       : "Nothing to change: \(product.name)'s memory already says that.")
+            return preview.leftOut > 0 ? CLIExit.failure : CLIExit.ok
+        }
+        do {
+            try MemoryInbox.add(change, to: product, location: store.location)
+        } catch {
+            io.err("error: could not queue the change: \(error.localizedDescription)")
+            return CLIExit.failure
+        }
+        exec.audit.record(AuditEvent(actor: "cli", action: "memory.\(action)", product: product.slug,
+                                     detail: "removed=\(preview.removed.count) edited=\(preview.edited.count) added=\(preview.added.count)"))
+        if args.switches.contains("json") {
+            io.out(json(MemoryChangeReport(queued: true, removed: preview.removed.map(ProductMemory.shortID), edited: preview.edited.map(ProductMemory.shortID),
+                                           added: preview.added.map(\.text), leftOut: preview.leftOut)))
+        } else {
+            io.out("Queued for \(product.name)'s memory: \(preview.summary).")
+            if preview.leftOut > 0 { io.err("\(preview.leftOut) left out: the memory is full.") }
+            io.err("\(Brand.name) applies it within a few seconds while it is open, or when it next starts.")
+        }
         return CLIExit.ok
     }
 

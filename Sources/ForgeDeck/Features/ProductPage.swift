@@ -20,6 +20,9 @@ struct ProductPage: View {
         case .memory:
             let n = ProductMemory.count(product)
             return n > 0 ? "\(n)" : nil
+        case .mcp:
+            let n = model.mcpSessionServers(product).count
+            return n > 0 ? "\(n)" : nil
         case .actions: return product.recipes.isEmpty ? nil : "\(product.recipes.count)"
         case .environments: return product.environments.isEmpty ? nil : "\(product.environments.count)"
         default: return nil
@@ -43,6 +46,7 @@ struct ProductPage: View {
                     case .secrets: VariablesPanel(product: product)
                     case .actions: ActionsTab(product: product)
                     case .activity: ProductActivityTab(product: product)
+                    case .mcp: MCPTab(product: product)
                     case .settings: ProductSettingsTab(product: product)
                     }
                 }

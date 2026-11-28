@@ -326,9 +326,10 @@ public enum CIFixPrompt {
 
     /// The agent's command with the opening message. Claude Code and Codex take it as their first prompt; OpenCode with --prompt.
     public static func command(program: URL, bundle: AgentContextBundle, brief: URL, run: CIRun, model: String? = nil) -> [String] {
-        // Agents without a system-prompt flag get the brief pointer alone: the brief already names the run.
+        // Agents without a system-prompt flag get the brief first, then the product's memory, so it is never left out.
         let hasSystemPrompt = AgentCatalog.spec(program.lastPathComponent)?.systemPromptFlag != nil
+        let message = hasSystemPrompt ? opening(brief, run: run) : [opening(brief, run: run), bundle.memory].compactMap { $0 }.joined(separator: "\n\n")
         return AgentCatalog.command(program: program, folders: bundle.readableFolders, contextFolders: bundle.contextFolders, pointer: hasSystemPrompt ? bundle.pointer : nil,
-                                    message: opening(brief, run: run), model: model, workingDirectory: bundle.workingDirectory)
+                                    message: message, model: model, workingDirectory: bundle.workingDirectory)
     }
 }

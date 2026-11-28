@@ -603,10 +603,44 @@ enum SelfTest {
         let current = model.product(product.id) ?? product
         let bundle = try? AgentContextBundle.write(for: current, portfolio: model.portfolio, cache: model.cache, location: model.contextLocation)
         let context = bundle.flatMap { try? String(contentsOf: $0.contextFile, encoding: .utf8) } ?? ""
-        check("every session's prompt and context file carry the memory", bundle?.pointer.contains("- Rule: Run the tests with make test.") == true
-              && bundle?.pointer.contains(ProductMemory.relativePath) == true && context.contains("- Note: Webhooks retry"))
+        check("every session's prompt and context file carry the memory", bundle?.pointer.contains("]: Run the tests with make test.") == true
+              && bundle?.pointer.contains(ProductMemory.relativePath) == true && context.contains("]: Webhooks retry"))
         if let learned { model.deleteMemory(learned, from: current) }
         check("an item can be deleted", model.product(product.id)?.memory?.map(\.text) == ["Run the tests with make test."])
+
+        // An agent tidies the list: its file merges two items into one, and the removed ones can be restored.
+        _ = model.addMemory("Tests run with make test", kind: .note, to: current)
+        let pair = model.product(product.id)?.memory ?? []
+        let merge = "{\"remove\": [\(pair.map { "\"\(ProductMemory.shortID($0))\"" }.joined(separator: ", "))], \"add\": [{\"kind\": \"rule\", \"text\": \"Run the tests with make test, never swift test.\"}]}"
+        try? Data(merge.utf8).write(to: file)
+        await model.reloadAgentFiles(model.product(product.id) ?? product)
+        let merged = model.product(product.id)?.memory ?? []
+        check("the agent's file merges items into one", pair.count == 2 && merged.map(\.text) == ["Run the tests with make test, never swift test."],
+              merged.map(\.text).joined(separator: " | "))
+        check("items an agent removed can be restored", model.memoryRemoved[product.id]?.count == 2)
+        if let first = model.memoryRemoved[product.id]?.first { model.restoreMemory(first, to: model.product(product.id) ?? product) }
+        check("a restored item is back in the memory", model.product(product.id)?.memory?.count == 2 && model.memoryRemoved[product.id]?.count == 1)
+
+        // `forgedeck memory remove` queues a change the app applies.
+        let target = model.product(product.id)?.memory?.first
+        if let target, let latest = model.product(product.id) {
+            _ = try? MemoryInbox.add(ProductMemory.Change(remove: [ProductMemory.shortID(target)]), to: latest, location: model.store.location)
+            model.importMemoryInbox()
+        }
+        check("a queued command line change is applied and its file deleted", model.product(product.id)?.memory?.count == 1
+              && MemoryInbox.pending(model.store.location).items.isEmpty, model.toast?.text ?? "")
+        let optimize = ProductMemory.optimizePrompt(model.product(product.id) ?? product)
+        check("Optimize asks for every change in the memory file", optimize.contains(ProductMemory.relativePath) && optimize.contains("Merge"))
+
+        // The MCP tab lists the servers a Claude Code session in this folder loads, from the agent's own config.
+        let entries = model.mcpEntries
+        model.mcpEntries = [MCPServerEntry(name: "selftest-here", client: .claudeCode, projectPath: folder.path, transport: .stdio, program: "npx"),
+                            MCPServerEntry(name: "selftest-other", client: .claudeCode, projectPath: "/nowhere", transport: .stdio)]
+        let servers = MCPEditor.servers(program: "claude", checkout: folder.path, entries: model.mcpEntries)
+        check("the MCP tab shows this folder's servers and not other folders'", servers.map(\.entry.name) == ["selftest-here"] && servers.first?.scope == .folder)
+        let refused = await model.addMCPServer(model.product(product.id) ?? product, name: "bad name", kind: .command, target: "npx x", scope: .folder)
+        check("the MCP tab refuses a bad name before running anything", !refused && model.toast?.isError == true)
+        model.mcpEntries = entries
     }
 
     private static func genesisChecks(model: AppModel) async {

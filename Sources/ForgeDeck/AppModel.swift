@@ -52,7 +52,7 @@ enum Route: Hashable {
 
 enum ProductTab: String, CaseIterable, Identifiable {
     case overview = "Overview", issues = "Issues", plans = "Plans", memory = "Memory", development = "Development", environments = "Environments", metrics = "Leads"
-    case connections = "Connections", secrets = "Secrets", actions = "Actions", activity = "Activity", settings = "Settings"
+    case connections = "Connections", secrets = "Secrets", actions = "Actions", activity = "Activity", mcp = "MCP", settings = "Settings"
     var id: String { rawValue }
 }
 
@@ -266,6 +266,10 @@ final class AppModel {
     /// Set to move the cursor to the Issues tab's add field.
     var focusIssueField = false
     var focusMemoryField = false
+    /// An `mcp add` or `mcp remove` is running.
+    var mcpEditing = false
+    /// Memory items an agent or the command line removed since launch, newest first, for Restore. Never saved.
+    var memoryRemoved: [UUID: [MemoryNote]] = [:]
     /// Items checked in the Issues tab, for its bulk actions.
     var selectedIssues: Set<UUID> = []
     /// GitHub issues checked in the Issues tab (not in the list yet), by link.

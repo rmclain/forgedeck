@@ -2,7 +2,8 @@ import ForgeDeckKit
 import SwiftUI
 
 // The Memory tab: rules and key facts per product. Every agent session ForgeDeck starts reads them in its prompt,
-// and adds what it learns through .forgedeck/memory.json, which lands here within a second while it runs.
+// and adds, edits, or removes items through .forgedeck/memory.json or `forgedeck memory`, which land here within seconds.
+// Optimize starts the agent with a prompt to tidy the list; items it removes can be restored for the rest of the run.
 // The person adds, edits, and deletes items; nothing here leaves this Mac.
 
 extension AppModel {
@@ -47,25 +48,90 @@ extension AppModel {
         show("Deleted from \(product.name)'s memory.")
     }
 
-    /// Moves what an agent wrote in .forgedeck/memory.json into the memory, then empties the file.
-    func applyMemoryFiles(_ inboxes: [ProductMemory.Inbox], to productID: UUID) {
-        let inboxes = inboxes.filter { !$0.entries.isEmpty }
-        guard !inboxes.isEmpty, let product = product(productID), !product.isDemo else { return }
-        let program = portfolio.agentProgram(for: product)
-        let result = ProductMemory.merge(inboxes.flatMap(\.entries), into: product.memory ?? [], by: program)
-        if !result.added.isEmpty {
-            update(productID) { $0.memory = result.notes }
-            record("memory.add", product: product, detail: "count=\(result.added.count) by=agent")
+    /// Applies one change from an agent's file or the command line, saves, and keeps what it removed for Restore.
+    @discardableResult
+    func applyMemoryChange(_ change: ProductMemory.Change, to productID: UUID, by agent: String?, from source: String) -> ProductMemory.Outcome? {
+        guard !change.isEmpty, let product = product(productID), !product.isDemo else { return nil }
+        let outcome = ProductMemory.apply(change, to: product.memory ?? [], by: agent)
+        if outcome.changed {
+            update(productID) { $0.memory = outcome.notes }
+            if !outcome.removed.isEmpty {
+                memoryRemoved[productID] = Array((outcome.removed + (memoryRemoved[productID] ?? [])).prefix(ProductMemory.maxItems))
+            }
+            record("memory.change", product: product,
+                   detail: "from=\(source) removed=\(outcome.removed.count) edited=\(outcome.edited.count) added=\(outcome.added.count)")
             rewriteContext(product)
         }
-        for inbox in inboxes { ProductMemory.empty(inbox) }
-        let agent = AgentCatalog.name(program)
-        if result.leftOut > 0 {
-            show("\(product.name)'s memory is full, so \(result.leftOut) item\(result.leftOut == 1 ? "" : "s") from \(agent) were left out. Delete some in Memory.", isError: true)
-        } else if !result.added.isEmpty {
-            show(result.added.count == 1 ? "\(agent) added to \(product.name)'s memory: \u{201C}\(result.added[0].text.prefix(60))\u{201D}"
-                                         : "\(agent) added \(result.added.count) items to \(product.name)'s memory.")
+        if !outcome.unknownIDs.isEmpty {
+            record("memory.change", product: product, detail: "from=\(source) unknownIDs=\(outcome.unknownIDs.count)", outcome: "partial")
         }
+        return outcome
+    }
+
+    /// Moves what an agent wrote in .forgedeck/memory.json into the memory, then empties the file.
+    func applyMemoryFiles(_ inboxes: [ProductMemory.Inbox], to productID: UUID) {
+        let inboxes = inboxes.filter { !$0.change.isEmpty }
+        guard !inboxes.isEmpty, let product = product(productID), !product.isDemo else { return }
+        let program = portfolio.agentProgram(for: product)
+        let change = inboxes.map(\.change).reduce(ProductMemory.Change(), +)
+        let result = applyMemoryChange(change, to: productID, by: program, from: "agent")
+        for inbox in inboxes { ProductMemory.empty(inbox) }
+        guard let result else { return }
+        announce(result, product: product, who: AgentCatalog.name(program))
+    }
+
+    /// Applies changes queued by `forgedeck memory add|edit|remove|merge|apply`, then deletes the queued files.
+    func importMemoryInbox() {
+        guard loadError == nil else { return }
+        let (pending, unreadable) = MemoryInbox.pending(store.location)
+        guard !pending.isEmpty || !unreadable.isEmpty else { return }
+        for item in pending {
+            guard let index = MemoryInbox.productIndex(item.entry, in: portfolio) else {
+                record("memory.change", detail: "from=cli product=\(item.entry.productSlug)", outcome: "dropped")
+                continue
+            }
+            let product = portfolio.products[index]
+            if let result = applyMemoryChange(item.entry.change, to: product.id, by: nil, from: "cli") {
+                announce(result, product: product, who: "The command line")
+            }
+        }
+        saveNow()
+        MemoryInbox.remove(pending.map(\.url) + unreadable)
+        if !unreadable.isEmpty { record("memory.change", detail: "from=cli unreadable=\(unreadable.count)", outcome: "failed") }
+    }
+
+    private func announce(_ result: ProductMemory.Outcome, product: Product, who: String) {
+        if result.leftOut > 0 {
+            show("\(product.name)'s memory is full, so \(result.leftOut) item\(result.leftOut == 1 ? "" : "s") from \(who) were left out. Optimize or delete some in Memory.", isError: true)
+        } else if result.added.count == 1, result.removed.isEmpty, result.edited.isEmpty {
+            show("\(who) added to \(product.name)'s memory: \u{201C}\(result.added[0].text.prefix(60))\u{201D}")
+        } else if result.changed {
+            show("\(who) changed \(product.name)'s memory: \(result.summary)." + (result.removed.isEmpty ? "" : " Restore removed items in Memory."))
+        }
+    }
+
+    /// Puts back an item an agent or the command line removed this session.
+    func restoreMemory(_ note: MemoryNote, to product: Product) {
+        memoryRemoved[product.id]?.removeAll { $0.id == note.id }
+        let current = self.product(product.id)?.memory ?? []
+        guard !current.contains(where: { $0.id == note.id }), !ProductMemory.contains(note.text, in: current) else { return }
+        guard current.count < ProductMemory.maxItems else {
+            return show("\(product.name)'s memory is full (\(ProductMemory.maxItems) items). Delete some first.", isError: true)
+        }
+        update(product.id) { $0.memory = ($0.memory ?? []) + [note] }
+        record("memory.restore", product: product, detail: "kind=\(note.kind.rawValue)")
+        rewriteContext(product)
+        show("Restored to \(product.name)'s memory.")
+    }
+
+    /// Starts the agent with a prompt to merge, reword, and remove items. Its changes arrive through .forgedeck/memory.json.
+    func optimizeMemory(_ product: Product) {
+        guard !product.isDemo else { return show("\(product.name) is a demo product. Its memory is a fixture.", isError: true) }
+        guard let current = self.product(product.id), ProductMemory.count(current) >= 2 else {
+            return show("\(product.name)'s memory needs at least two items to optimize.", isError: true)
+        }
+        guard let checkout = checkout(for: current) else { return }
+        startSetupAgent(current, checkout: checkout, prompt: ProductMemory.optimizePrompt(current), title: "Optimize Memory", audit: "memory.optimize")
     }
 }
 
@@ -85,6 +151,14 @@ struct MemoryTab: View {
             VStack(alignment: .leading, spacing: 0) {
                 CardHeader(title: "Memory", subtitle: "Rules and key facts for \(product.name). Every \(agent) session started from \(Brand.name) reads them first, and adds what it learns.") {
                     if product.isDemo { DemoBadge() }
+                    Button {
+                        model.optimizeMemory(product)
+                    } label: {
+                        HStack(spacing: Space.xs) { Icon(.sparkle, size: 11); Text("Optimize") }
+                    }
+                    .buttonStyle(.kit(.secondary, compact: true))
+                    .disabled(product.isDemo || notes.count < 2)
+                    .help("Start \(agent) to merge repeats, reword vague items, and remove what is out of date. You can restore anything it removes.")
                 }
                 .padding(Space.lg)
                 HStack(spacing: Space.sm) {
@@ -111,7 +185,28 @@ struct MemoryTab: View {
                 }
             }
             .card()
-            Text("Agents add items by writing \(ProductMemory.relativePath) in the product's folder. They appear here within a second while a session runs, or on the next refresh. "
+            let removed = model.memoryRemoved[product.id] ?? []
+            if !removed.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    CardHeader(title: "Removed Recently", subtitle: "Removed by \(agent) or the command line since \(Brand.name) opened. Restore puts an item back.") {
+                        Button("Clear") { model.memoryRemoved[product.id] = nil }.buttonStyle(.kit(.ghost, compact: true))
+                    }
+                    .padding(Space.lg)
+                    ForEach(removed) { note in
+                        HStack(alignment: .top, spacing: Space.md) {
+                            TagBadge(note.kind.title, tone: .muted)
+                                .frame(width: 44, alignment: .leading) // grid: ok fixed badge column so the text lines up
+                            Text(note.text).kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button("Restore") { model.restoreMemory(note, to: product) }.buttonStyle(.kit(.link))
+                        }
+                        .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
+                        .hairlineAbove()
+                    }
+                }
+                .card()
+            }
+            Text("Agents add, edit, and remove items by writing \(ProductMemory.relativePath) in the product's folder, or with \(Brand.cliName) memory. Changes appear here within seconds. "
                  + "\(Brand.name) keeps up to \(ProductMemory.maxItems) items; secrets are removed before anything is saved.")
                 .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, Space.xs)
@@ -157,7 +252,7 @@ struct MemoryTab: View {
 
     private func meta(_ note: MemoryNote) -> String {
         let by = note.addedBy.map { "Added by \(AgentCatalog.name($0))" } ?? "Added by you"
-        return "\(by) \(note.createdAt.formatted(.relative(presentation: .named)))"
+        return "\(by) \(note.createdAt.formatted(.relative(presentation: .named))) · \(ProductMemory.shortID(note))"
     }
 
     private func startEditing(_ note: MemoryNote) {

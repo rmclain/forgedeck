@@ -621,3 +621,58 @@ private struct CLIHarness {
         #expect(IssueInbox.pending(location).items.isEmpty && IssueInbox.pending(location).unreadable.isEmpty)
     }
 }
+
+@Suite struct CLIMemoryTests {
+    private func harness(with notes: [MemoryNote]) throws -> (CLIHarness, StoreLocation) {
+        let harness = try CLIHarness()
+        var portfolio = try harness.cli.store.loadPortfolio()
+        portfolio.products[0].memory = notes
+        try harness.cli.store.save(portfolio)
+        return (harness, harness.cli.store.location)
+    }
+
+    @Test func memoryListsItemsWithTheirIds() async throws {
+        let rule = MemoryNote(text: "Run make test.", kind: .rule)
+        let (harness, _) = try harness(with: [rule])
+        defer { harness.cleanUp() }
+        #expect(await harness.cli.run(["memory", harness.slug]) == CLIExit.ok)
+        #expect(harness.captured.stdout.contains(ProductMemory.shortID(rule)) && harness.captured.stdout.contains("Run make test."))
+    }
+
+    @Test func changesAreQueuedForTheAppAndNoPortfolioFileChanges() async throws {
+        let a = MemoryNote(text: "Run make test.", kind: .rule), b = MemoryNote(text: "Tests use make test"), c = MemoryNote(text: "Old note")
+        let (harness, location) = try harness(with: [a, b, c])
+        defer { harness.cleanUp() }
+        let before = try Data(contentsOf: location.portfolioURL)
+        #expect(await harness.cli.run(["memory", "merge", harness.slug, ProductMemory.shortID(a), ProductMemory.shortID(b), "--into", "Run the tests with make test."]) == CLIExit.ok)
+        #expect(await harness.cli.run(["memory", harness.slug, "remove", ProductMemory.shortID(c)]) == CLIExit.ok)
+        #expect(await harness.cli.run(["memory", "edit", harness.slug, ProductMemory.shortID(c), "--kind", "rule"]) == CLIExit.ok)
+        #expect(try Data(contentsOf: location.portfolioURL) == before)
+        let pending = MemoryInbox.pending(location).items
+        #expect(pending.count == 3)
+        // The merged item is a rule because one of the items it replaces is.
+        #expect(pending[0].entry.change.add.first?.kind == "rule" && pending[0].entry.change.remove.count == 2)
+        #expect(harness.auditLog.read().contains { $0.actor == "cli" && $0.action == "memory.merge" && !$0.detail.contains("make test") })
+    }
+
+    @Test func anUnknownIdQueuesNothing() async throws {
+        let (harness, location) = try harness(with: [MemoryNote(text: "One")])
+        defer { harness.cleanUp() }
+        #expect(await harness.cli.run(["memory", "remove", harness.slug, "deadbeef"]) == CLIExit.failure)
+        #expect(harness.captured.stderr.contains("Nothing was changed"))
+        #expect(await harness.cli.run(["memory", "add", harness.slug]) == CLIExit.usage)
+        #expect(await harness.cli.run(["memory", "add", harness.slug, "x", "--kind", "fact"]) == CLIExit.usage)
+        #expect(MemoryInbox.pending(location).items.isEmpty)
+    }
+
+    @Test func applyReadsAChangeFile() async throws {
+        let one = MemoryNote(text: "One")
+        let (harness, location) = try harness(with: [one])
+        defer { harness.cleanUp() }
+        let file = harness.directory.appending(path: "change.json")
+        try Data("{\"remove\": [\"\(ProductMemory.shortID(one))\"], \"add\": [{\"text\": \"Two\"}]}".utf8).write(to: file)
+        #expect(await harness.cli.run(["memory", "apply", harness.slug, file.path]) == CLIExit.ok)
+        #expect(harness.captured.stdout.contains("removed 1, added 1"))
+        #expect(MemoryInbox.pending(location).items.count == 1)
+    }
+}
