@@ -45,11 +45,27 @@ extension AppModel {
                 self.route = .product(product.id)
                 self.productTab = .issues
             })
+            commands.append(PaletteCommand(id: "plans-\(product.id)", label: "Feature Plans · \(product.name)", group: "Plans", icon: .checklist) {
+                self.paletteOpen = false
+                self.route = .product(product.id)
+                self.productTab = .plans
+            })
             commands.append(PaletteCommand(id: "memory-\(product.id)", label: "Memory · \(product.name)", group: "Memory", icon: .memory) {
                 self.paletteOpen = false
                 self.route = .product(product.id)
                 self.productTab = .memory
             })
+            commands.append(PaletteCommand(id: "mcp-\(product.id)", label: "MCP Servers · \(product.name)", group: "MCP", icon: .mcp) {
+                self.paletteOpen = false
+                self.route = .product(product.id)
+                self.productTab = .mcp
+            })
+            if !product.isDemo, ProductMemory.count(product) >= 2, product.hasLocal {
+                commands.append(PaletteCommand(id: "memory-optimize-\(product.id)", label: "Optimize Memory · \(product.name)", group: "Memory", icon: .sparkle) {
+                    self.paletteOpen = false
+                    self.optimizeMemory(product)
+                })
+            }
             if !product.isDemo {
                 commands.append(PaletteCommand(id: "memory-new-\(product.id)", label: "Add to Memory · \(product.name)", group: "Memory", icon: .plus, kbd: "⌘⇧M") {
                     self.paletteOpen = false

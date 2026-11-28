@@ -108,8 +108,11 @@ public enum ForgeDeckSkill {
 
         - One product per task. Never change two products unless the person asks for exactly that.
         - The context file starts with the product's Memory (`\(tool) memory <slug>` prints it too): rules and key facts from the person \
-        and earlier sessions. Follow the rules. When you learn something lasting the next session would need, add it to \
-        `\(ProductMemory.relativePath)` in the product's folder, as the context file shows.
+        and earlier sessions, each with an id in brackets. Follow the rules. When you learn something lasting the next session would need, \
+        run `\(tool) memory add <slug> "<one sentence>" --kind rule|note`, or write `\(ProductMemory.relativePath)` in the product's folder. \
+        Keep the list lean: `\(tool) memory edit <slug> <id> "<text>"`, `\(tool) memory remove <slug> <id>...`, and \
+        `\(tool) memory merge <slug> <id> <id>... --into "<one sentence>"` fix, drop, or combine items. Change the person's rules only when they ask \
+        or one is plainly a repeat. Removed items can be restored in \(Brand.name).
         - To note a follow-up for the person (a bug you saw, work left for later), add it to the product's Issues list with \
         `\(tool) issue add <slug> "<one-line title>" --notes "<details>"`. `\(tool) issue list <slug>` shows what is already there.
         - `exec` runs no shell: `$NAME` in an argument stays literal. The program reads the value from its environment.

@@ -48,7 +48,7 @@ enum Snapshot {
             Shot(name: "infrastructure-connections") { $0.route = .infrastructure; $0.infraTab = .connections },
             Shot(name: "git") { $0.route = .git },
             Shot(name: "terminals") { $0.route = .terminals },
-            Shot(name: "product-mcp") { model in
+            Shot(name: "product-overview-mcp") { model in
                 if let lumen = model.products.first(where: { $0.slug == "lumen" }) { model.route = .product(lumen.id); model.productTab = .overview }
             },
             Shot(name: "toolbox") { model in

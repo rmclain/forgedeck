@@ -103,7 +103,7 @@ import Testing
         product.slug = "acme"
         let waiting = plan()
         let prompt = FeaturePlans.planPrompt(waiting, issue: nil, product: product)
-        #expect(prompt.contains("Plan ID: \(waiting.id.uuidString)") && prompt.contains(FeaturePlans.relativePath))
+        #expect(prompt.contains("Plan ID: \(waiting.id.uuidString)") && prompt.contains(PlanWorkspace.path(waiting) + "/proposal.json"))
         #expect(prompt.contains("change no code") && prompt.contains("Do not push, deploy"))
         let plan = executing()
         let line = FeaturePlans.executeMessage(plan, note: "small commits\nplease")

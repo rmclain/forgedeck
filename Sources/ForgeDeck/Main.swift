@@ -156,6 +156,10 @@ struct AppCommands: Commands {
                 .keyboardShortcut("i", modifiers: [.command, .shift]).disabled(model.currentProduct.map(\.isDemo) ?? true)
             Button("Add to Memory") { if let product = model.currentProduct { model.newMemory(product) } }
                 .keyboardShortcut("m", modifiers: [.command, .shift]).disabled(model.currentProduct.map(\.isDemo) ?? true)
+            Button("Optimize Memory…") { if let product = model.currentProduct { model.optimizeMemory(product) } }
+                .disabled(model.currentProduct.map { $0.isDemo || !$0.hasLocal || ProductMemory.count($0) < 2 } ?? true)
+            Button("MCP Servers") { if let product = model.currentProduct { model.open(product, tab: .mcp) } }
+                .disabled(model.currentProduct == nil)
             Button("Plan a Feature…") { if let product = model.currentProduct { model.newIssue(product) } }
                 .keyboardShortcut("l", modifiers: [.command, .shift]).disabled(model.currentProduct.map { $0.isDemo || !$0.hasLocal } ?? true)
             Button("Suggest Skills…") { if let product = model.currentProduct { model.suggestSkills(product) } }

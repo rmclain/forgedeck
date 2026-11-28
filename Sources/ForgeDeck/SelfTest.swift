@@ -419,6 +419,31 @@ enum SelfTest {
               && done?.issues?.first { $0.id == issue.id }?.isDone == true, model.toast?.text ?? "")
         if let finished = model.plan(plan.id, in: product.id) { model.deletePlan(finished, from: done ?? product) }
         check("a plan can be deleted", model.product(product.id)?.plans?.isEmpty == true)
+
+        let fullBrief = String(repeating: "Feature requirements. ", count: 600)
+        model.importFeaturePlan(brief: fullBrief,
+                                json: "{\"title\":\"Imported feature\",\"steps\":[{\"id\":\"1\",\"title\":\"Implement\",\"detail\":\"Acceptance: checks pass\"}]}",
+                                product: model.product(product.id) ?? product)
+        guard let imported = model.product(product.id)?.plans?.last else {
+            return check("a web plan can be imported", false)
+        }
+        check("a web plan preserves the full brief and awaits review", imported.request == fullBrief && imported.phase == .ready)
+        guard let executing = model.recordExecution(imported.id, in: model.product(product.id) ?? product, skipped: [], notes: [:]),
+              let step = executing.steps.first else { return check("an imported plan can execute", false) }
+        do {
+            try PlanWorkspace.save(executing, folder: folder.path)
+            let run = try PlanWorkspace.prepareTask(executing, step: step, folder: folder.path)
+            let checkpoint: [String: Any] = ["plan": executing.id.uuidString, "revision": PlanWorkspace.revision(executing),
+                                            "task": step.id, "run": run.uuidString, "status": "completed", "summary": "Feature implemented",
+                                            "changedFiles": ["main.swift"], "checks": ["selftest: passed"], "unverified": [], "blockers": [], "nextAction": "Review"]
+            let path = folder.appending(path: PlanWorkspace.path(executing) + "/checkpoints/task-1.json")
+            try JSONSerialization.data(withJSONObject: checkpoint).write(to: path, options: .atomic)
+            await model.reloadAgentFiles(model.product(product.id) ?? product)
+            check("checkpoint completion updates the app's saved plan", model.plan(imported.id, in: product.id)?.phase == .done)
+            check("checkpoint evidence is available for review", model.planCheckpoints[product.id]?.last?.checkpoint.checks == ["selftest: passed"])
+            let saved = try JSONDecoder().decode(FeaturePlan.self, from: Data(contentsOf: folder.appending(path: PlanWorkspace.path(executing) + "/plan.json")))
+            check("workspace progress survives reopening", saved.phase == .done && saved.steps.first?.isDone == true)
+        } catch { check("checkpoint round trip", false, error.localizedDescription) }
     }
 
     /// The agent's done report moves an item it was started on to Done, and a reopened item stays open.
@@ -578,10 +603,44 @@ enum SelfTest {
         let current = model.product(product.id) ?? product
         let bundle = try? AgentContextBundle.write(for: current, portfolio: model.portfolio, cache: model.cache, location: model.contextLocation)
         let context = bundle.flatMap { try? String(contentsOf: $0.contextFile, encoding: .utf8) } ?? ""
-        check("every session's prompt and context file carry the memory", bundle?.pointer.contains("- Rule: Run the tests with make test.") == true
-              && bundle?.pointer.contains(ProductMemory.relativePath) == true && context.contains("- Note: Webhooks retry"))
+        check("every session's prompt and context file carry the memory", bundle?.pointer.contains("]: Run the tests with make test.") == true
+              && bundle?.pointer.contains(ProductMemory.relativePath) == true && context.contains("]: Webhooks retry"))
         if let learned { model.deleteMemory(learned, from: current) }
         check("an item can be deleted", model.product(product.id)?.memory?.map(\.text) == ["Run the tests with make test."])
+
+        // An agent tidies the list: its file merges two items into one, and the removed ones can be restored.
+        _ = model.addMemory("Tests run with make test", kind: .note, to: current)
+        let pair = model.product(product.id)?.memory ?? []
+        let merge = "{\"remove\": [\(pair.map { "\"\(ProductMemory.shortID($0))\"" }.joined(separator: ", "))], \"add\": [{\"kind\": \"rule\", \"text\": \"Run the tests with make test, never swift test.\"}]}"
+        try? Data(merge.utf8).write(to: file)
+        await model.reloadAgentFiles(model.product(product.id) ?? product)
+        let merged = model.product(product.id)?.memory ?? []
+        check("the agent's file merges items into one", pair.count == 2 && merged.map(\.text) == ["Run the tests with make test, never swift test."],
+              merged.map(\.text).joined(separator: " | "))
+        check("items an agent removed can be restored", model.memoryRemoved[product.id]?.count == 2)
+        if let first = model.memoryRemoved[product.id]?.first { model.restoreMemory(first, to: model.product(product.id) ?? product) }
+        check("a restored item is back in the memory", model.product(product.id)?.memory?.count == 2 && model.memoryRemoved[product.id]?.count == 1)
+
+        // `forgedeck memory remove` queues a change the app applies.
+        let target = model.product(product.id)?.memory?.first
+        if let target, let latest = model.product(product.id) {
+            _ = try? MemoryInbox.add(ProductMemory.Change(remove: [ProductMemory.shortID(target)]), to: latest, location: model.store.location)
+            model.importMemoryInbox()
+        }
+        check("a queued command line change is applied and its file deleted", model.product(product.id)?.memory?.count == 1
+              && MemoryInbox.pending(model.store.location).items.isEmpty, model.toast?.text ?? "")
+        let optimize = ProductMemory.optimizePrompt(model.product(product.id) ?? product)
+        check("Optimize asks for every change in the memory file", optimize.contains(ProductMemory.relativePath) && optimize.contains("Merge"))
+
+        // The MCP tab lists the servers a Claude Code session in this folder loads, from the agent's own config.
+        let entries = model.mcpEntries
+        model.mcpEntries = [MCPServerEntry(name: "selftest-here", client: .claudeCode, projectPath: folder.path, transport: .stdio, program: "npx"),
+                            MCPServerEntry(name: "selftest-other", client: .claudeCode, projectPath: "/nowhere", transport: .stdio)]
+        let servers = MCPEditor.servers(program: "claude", checkout: folder.path, entries: model.mcpEntries)
+        check("the MCP tab shows this folder's servers and not other folders'", servers.map(\.entry.name) == ["selftest-here"] && servers.first?.scope == .folder)
+        let refused = await model.addMCPServer(model.product(product.id) ?? product, name: "bad name", kind: .command, target: "npx x", scope: .folder)
+        check("the MCP tab refuses a bad name before running anything", !refused && model.toast?.isError == true)
+        model.mcpEntries = entries
     }
 
     private static func genesisChecks(model: AppModel) async {
