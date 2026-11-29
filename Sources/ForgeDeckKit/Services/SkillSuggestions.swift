@@ -124,6 +124,13 @@ public enum SkillSuggestions {
         }
     }
 
+    /// How much of a kickoff prompt goes into the skills prompt. The plan gets all of it.
+    static let briefLimit = 20_000
+
+    static func quoted(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n")
+    }
+
     // MARK: Checking
 
     static func isName(_ text: String) -> Bool {
@@ -245,8 +252,18 @@ public enum SkillSuggestions {
     }
 
     /// The prompt that asks the agent for suggestions.
-    public static func prompt(for product: Product, checkout: LocalCheckout, cli: String, installedSkills: [String], installedPlugins: Set<String>) -> String {
+    /// `brief` is a new project's kickoff prompt: the folder is still empty, so the skills come from what it will be.
+    public static func prompt(for product: Product, checkout: LocalCheckout, cli: String, installedSkills: [String], installedPlugins: Set<String>,
+                              brief: String? = nil) -> String {
         let tool = cli.contains(" ") ? "\"\(cli)\"" : cli
+        let study = """
+        1. Work out what this product is and what work happens in it: read the README and the top-level files, and run \
+        `git log --oneline -30`. Note the kinds of work: UI and design, WordPress, an API, tests, docs, releases, data, mobile.
+        """
+        let newProject = """
+        1. This project is new: the folder is still empty and nothing is planned yet. Work out what it will be and the work \
+        it needs from the kickoff prompt at the end: its stack, engine or platform, tests, art or UI, releases.
+        """
         var facts = ["- Product: \(product.name) (`\(product.slug)`)\(product.tagline.isEmpty ? "" : ": \(product.tagline)")",
                      "- Folder: \(checkout.path)"]
         if !product.stack.isEmpty { facts.append("- Stack: " + product.stack.joined(separator: ", ")) }
@@ -259,13 +276,13 @@ public enum SkillSuggestions {
         What \(Brand.name) knows:
         \(facts.joined(separator: "\n"))
 
-        1. Work out what this product is and what work happens in it: read the README and the top-level files, and run \
-        `git log --oneline -30`. Note the kinds of work: UI and design, WordPress, an API, tests, docs, releases, data, mobile.
+        \(brief == nil ? study : newProject)
         2. Find between 3 and 8 skills that fit that work.
         \(findAndWrite(indent: "   "))
         3. Run `\(tool) skills check \(product.slug)` and fix every problem it prints.
-        4. Show me a short table (name, why, skill or plugin), then tell me to open \(product.name) › Development › Skills \
-        in \(Brand.name) and press Install or Use on the ones I want. Nothing is installed before that.
+        4. Show me a short table (name, why, skill or plugin), then tell me to \(brief == nil ? "open \(product.name) › Development › Skills" : "look at the Skills card in \(product.name) › Plans") \
+        in \(Brand.name) and press Install or Use on the ones I want. Nothing is installed before that.\(brief == nil ? "" : " Then stop: \(Brand.name) starts a fresh session for the plan, so the skills load. Do not plan or write code.")
+        \(brief.map { "\nThe kickoff prompt:\n" + quoted(String($0.prefix(briefLimit))) + ($0.count > briefLimit ? "\n(cut here; the rest is details)" : "") } ?? "")
         """
     }
 }

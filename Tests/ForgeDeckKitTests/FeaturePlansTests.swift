@@ -133,6 +133,24 @@ import Testing
         #expect((try? decoder.decode(FeaturePlan.self, from: old))?.autoContinue == nil)
     }
 
+    @Test func aNewProjectsSkillsComeFromItsKickoffPrompt() {
+        var product = Product(name: "BlockMaker")
+        product.slug = "blockmaker"
+        var checkout = LocalCheckout()
+        checkout.path = "/tmp/blockmaker-skills-test"
+        let brief = "# BlockMaker\nA Unity 6 voxel editor.\n" + String(repeating: "x", count: 30_000)
+        let prompt = SkillSuggestions.prompt(for: product, checkout: checkout, cli: "forgedeck", installedSkills: [], installedPlugins: [], brief: brief)
+        #expect(prompt.contains("> A Unity 6 voxel editor.") && prompt.contains("folder is still empty") && prompt.contains("Do not plan or write code"))
+        #expect(prompt.contains("(cut here") && !prompt.contains("git log --oneline"))
+        let existing = SkillSuggestions.prompt(for: product, checkout: checkout, cli: "forgedeck", installedSkills: [], installedPlugins: [])
+        #expect(existing.contains("git log --oneline") && !existing.contains("kickoff prompt"))
+        var plan = FeaturePlan(request: brief)
+        plan.waitingForSkills = true
+        let decoded = try? JSONDecoder().decode(FeaturePlan.self, from: JSONEncoder().encode(plan))
+        #expect(decoded?.waitingForSkills == true && decoded?.phase == .planning)
+        #expect(FeaturePlan(request: "\n# BlockMaker kickoff\nmore").name == "BlockMaker kickoff")
+    }
+
     @Test func leftOutStepsBecomeIssues() {
         let issues = FeaturePlans.issuesForSkippedSteps(executing())
         #expect(issues.map(\.title) == ["Switcher"] && issues[0].notes.contains("Left out of the plan"))

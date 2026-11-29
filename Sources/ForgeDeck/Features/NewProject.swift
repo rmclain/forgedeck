@@ -71,7 +71,7 @@ extension AppModel {
         for note in creation.notes { show(note, isError: true) }
         if let kickoff = request.kickoffPrompt {
             // The prompt becomes a feature plan: the agent writes tasks, the person reviews them under Plans.
-            planFeature(kickoff, in: product)
+            if request.skillsFirst { planAfterSkills(kickoff, in: product) } else { planFeature(kickoff, in: product) }
         } else if let starter = request.starter {
             if starter.needsEmptyFolder {
                 runStarter(product)
@@ -298,6 +298,7 @@ struct NewProjectSheet: View {
     @State private var idea = ""
     @State private var source: Source = .idea
     @State private var kickoff = ""
+    @State private var skillsFirst = true
     @State private var parent = ""
     @State private var folder = ""
     @State private var folderEdited = false
@@ -321,11 +322,13 @@ struct NewProjectSheet: View {
     private var starter: GenesisStarter? { mode == .starter && !isKickoff ? GenesisStarter.find(starterID) : nil }
 
     private var request: GenesisRequest {
-        GenesisRequest(name: name, idea: isKickoff ? "" : idea, parent: parent, folder: folder, preference: mode == .agent && !isKickoff ? preference : "",
+        var request = GenesisRequest(name: name, idea: isKickoff ? "" : idea, parent: parent, folder: folder, preference: mode == .agent && !isKickoff ? preference : "",
                        starter: starter, useExistingFolder: useExisting, initializeGit: initializeGit,
                        // The Settings agent with no model of its own keeps following Settings.
                        agentProgram: chosenProgram == model.portfolio.settings.aiAgentProgram && agentModel.isEmpty ? nil : chosenProgram,
                        agentModel: agentModel.isEmpty ? nil : agentModel, kickoff: isKickoff ? kickoff : nil)
+        request.skillsFirst = isKickoff && skillsFirst
+        return request
     }
 
     private var destination: GenesisDestination { ProjectGenesis.check(request, existing: model.portfolio.products) }
@@ -354,7 +357,7 @@ struct NewProjectSheet: View {
             .frame(maxHeight: 560)
             SheetFooter(note: error ?? footnote) {
                 Button("Cancel") { model.sheet = nil }.buttonStyle(.kit(.secondary)).keyboardShortcut(.cancelAction)
-                Button(creating ? "Creating…" : mode == .agent || isKickoff ? "Create and Plan" : "Create Project") { create() }
+                Button(creating ? "Creating…" : isKickoff && skillsFirst ? "Create and Suggest Skills" : mode == .agent || isKickoff ? "Create and Plan" : "Create Project") { create() }
                     .buttonStyle(.kit(.primary)).keyboardShortcut(.defaultAction).disabled(!canCreate)
             }
         }
@@ -381,7 +384,10 @@ struct NewProjectSheet: View {
     }
 
     private var footnote: String {
-        if isKickoff { return "\(agent) turns your prompt into a plan of tasks. Nothing is built until you approve it." }
+        if isKickoff {
+            return skillsFirst ? "\(agent) suggests skills first, then turns your prompt into a plan of tasks. Nothing is built until you approve it."
+                : "\(agent) turns your prompt into a plan of tasks. Nothing is built until you approve it."
+        }
         return mode == .agent ? "\(agent) researches the stack and writes a blueprint. It builds only after you approve."
             : "The generator runs in a terminal you can see. Its commands are proposed for Play."
     }
@@ -512,8 +518,11 @@ struct NewProjectSheet: View {
                 if !agentInstalled {
                     Text("\(agent) isn't installed. Choose another agent above.").kitType(.meta, Ink.warn)
                 }
-                steps(["Makes the folder\(initializeGit ? " and a Git repository" : "") and adds \(name.isEmpty ? "the product" : name) to \(Brand.name)",
-                       "\(agent) reads your prompt, asks questions if something is unclear, and writes a plan: tasks with acceptance checks",
+                Toggle("Suggest skills first", isOn: $skillsFirst).toggleStyle(.checkbox).kitType(.label, Ink.text2)
+                    .help("\(agent) suggests skills for this project from your prompt. Install the ones you want, then Start Planning opens a fresh session that has them.")
+                steps(["Makes the folder\(initializeGit ? " and a Git repository" : "") and adds \(name.isEmpty ? "the product" : name) to \(Brand.name)"]
+                      + (skillsFirst ? ["\(agent) suggests skills from your prompt. You install the ones you want, then press Start Planning"] : [])
+                      + ["\(agent) reads your prompt, asks questions if something is unclear, and writes a plan: tasks with acceptance checks",
                        "You review the plan under Plans: untick tasks, add notes, then approve",
                        "Tasks run one at a time in fresh sessions. Tick Continue automatically to run them back to back"])
             } else {

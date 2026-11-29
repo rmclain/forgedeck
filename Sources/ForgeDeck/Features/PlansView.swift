@@ -138,6 +138,29 @@ extension AppModel {
         productTab = .plans
     }
 
+    /// A new project's kickoff: the plan is recorded but held back, and the agent suggests skills first.
+    /// Start Planning then opens a fresh session, which loads the skills the person installed.
+    func planAfterSkills(_ request: String, in product: Product) {
+        guard let plan = beginPlan(request, issue: nil, in: product) else { return }
+        updatePlan(plan.id, in: product.id) { $0.waitingForSkills = true }
+        suggestSkills(product, brief: request)
+        route = .product(product.id)
+        productTab = .plans
+    }
+
+    /// Ends the wait for skills and starts the planning agent in a fresh session.
+    func startPlanning(_ plan: FeaturePlan, in product: Product) {
+        guard !product.isDemo, let checkout = checkout(for: product), plan.waitingForSkills == true else { return }
+        updatePlan(plan.id, in: product.id) { $0.waitingForSkills = nil; $0.requestedAt = .now }
+        guard let current = self.plan(plan.id, in: product.id), savePlanWorkspace(current, checkout: checkout) else { return }
+        // The skills session is done; a fresh one loads what was installed.
+        for session in terminals.sessions(for: product.id) where session.title.hasPrefix("Suggest Skills") && session.isRunning {
+            terminals.close(session)
+        }
+        startSetupAgent(product, checkout: checkout, prompt: FeaturePlans.planPrompt(current, issue: nil, product: product),
+                        title: "Plan: " + shortTitle(current.name), audit: "plan.start")
+    }
+
     private func shortTitle(_ text: String) -> String { text.count > 28 ? String(text.prefix(27)) + "…" : text }
 
     /// Copies a usable plan file into the plan that asked for it, and says so.
@@ -361,6 +384,7 @@ extension AppModel {
     func phaseText(_ plan: FeaturePlan, in product: Product? = nil) -> String {
         let agent = AgentCatalog.name(plan.startedWith ?? portfolio.agentProgram(for: product))
         switch plan.phase {
+        case .planning where plan.waitingForSkills == true: return "waiting for you to pick skills"
         case .planning: return plan.revisions == nil ? "waiting for \(agent)'s plan" : "waiting for \(agent)'s revision"
         case .ready: return "ready to review"
         case .executing: return "\(plan.progress.done) of \(plan.progress.total) steps done"
@@ -442,6 +466,11 @@ struct PlanRows: View {
 
     @ViewBuilder private func phaseControl(_ plan: FeaturePlan) -> some View {
         switch plan.phase {
+        case .planning where plan.waitingForSkills == true:
+            Button("Start Planning") { model.startPlanning(plan, in: product) }
+                .buttonStyle(.kit(.secondary, compact: true)).fixedSize()
+                .disabled(product.isDemo)
+                .help("Closes the skills session and starts a fresh agent session for the plan, with the skills you installed")
         case .planning:
             HStack(spacing: Space.xs) {
                 ProgressView().controlSize(.mini)
@@ -538,6 +567,8 @@ struct PlanRows: View {
         let agent = AgentCatalog.name(plan.startedWith ?? model.portfolio.agentProgram(for: product))
         var parts: [String] = []
         switch plan.phase {
+        case .planning where plan.waitingForSkills == true:
+            parts.append("Pick skills first: install the ones you want above, then Start Planning")
         case .planning:
             parts.append((plan.revisions == nil ? "Asked \(agent) " : "Asked \(agent) to revise ")
                          + plan.requestedAt.formatted(.relative(presentation: .named)))
@@ -775,6 +806,8 @@ struct PlansTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.lg) {
+            // A new project's plan waits here while the person picks skills.
+            if (product.plans ?? []).contains(where: { $0.waitingForSkills == true }) { SkillsCard(product: product) }
             SurfaceCard(padding: 0) {
                 VStack(alignment: .leading, spacing: Space.md) {
                     CardHeader(title: "Feature plans", subtitle: "Paste a brief, review the tasks, then build one task at a time.")

@@ -32,3 +32,5 @@ A task launch is a fresh session: it receives file references and reporting inst
 ## Starting a new project from a kickoff prompt
 
 In **New Project**, choose **Paste a kickoff prompt** instead of **Describe the idea**. ForgeDeck makes the folder (and Git repository) and the product, then asks the chosen agent to turn the prompt into a feature plan, the same way the Plans tab does. There is no blueprint step: the plan's tasks cover the setup. The prompt is kept in full as the plan's brief (up to 250,000 characters); the README and the product's tagline get only its first line.
+
+With **Suggest skills first** ticked (the default), the agent first suggests skills from the kickoff prompt and stops. The plan waits on the Plans tab under a Skills card: install the skills you want, then press **Start Planning**. That closes the skills session and starts a fresh one for the plan, so the installed skills load.

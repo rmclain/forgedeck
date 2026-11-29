@@ -185,6 +185,8 @@ public struct GenesisRequest: Sendable, Equatable {
     public var agentModel: String?
     /// A full kickoff prompt. When set, the agent turns it into a feature plan of tasks instead of writing a blueprint.
     public var kickoff: String?
+    /// With a kickoff prompt: suggest skills first, and plan once the person has picked them.
+    public var skillsFirst = false
 
     public init(name: String, idea: String, parent: String, folder: String, preference: String = "", starter: GenesisStarter? = nil,
                 useExistingFolder: Bool = false, initializeGit: Bool = true, group: String = "Products",

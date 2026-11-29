@@ -54,6 +54,8 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
     public var doneAt: Date?
     /// Start the next task on its own when the current one reports completed. Optional, so older plans load unchanged.
     public var autoContinue: Bool?
+    /// A new project's plan held back while the person picks skills, so the planning session starts with them.
+    public var waitingForSkills: Bool?
 
     public init(id: UUID = UUID(), request: String, issueID: UUID? = nil, createdAt: Date = .now) {
         self.id = id
@@ -69,7 +71,9 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
     /// The agent's title once it wrote one, otherwise the first line of the request.
     public var name: String {
         if let title, !title.isEmpty { return title }
-        let first = request.split(whereSeparator: \.isNewline).first.map(String.init) ?? request
+        // The first line with words, without Markdown heading or quote marks: a pasted prompt often starts "# Title".
+        let first = request.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#*> \t")) }
+            .first { !$0.isEmpty } ?? request
         return first.count > 80 ? String(first.prefix(79)) + "…" : first
     }
 
