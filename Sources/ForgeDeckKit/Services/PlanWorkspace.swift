@@ -23,12 +23,90 @@ public enum PlanWorkspace {
         public var unverified: [String]
         public var blockers: [String]
         public var nextAction: String
+
+        public init(plan: UUID, revision: String, task: String, run: UUID, status: Status, summary: String, changedFiles: [String] = [],
+                    checks: [String] = [], unverified: [String] = [], blockers: [String] = [], nextAction: String = "") {
+            self.plan = plan; self.revision = revision; self.task = task; self.run = run; self.status = status; self.summary = summary
+            self.changedFiles = changedFiles; self.checks = checks; self.unverified = unverified; self.blockers = blockers; self.nextAction = nextAction
+        }
+
+        enum CodingKeys: String, CodingKey { case plan, revision, task, run, status, summary, changedFiles, checks, unverified, blockers, nextAction }
+
+        /// Agents write lists in more than one shape: plain strings, or objects such as {"command": …, "result": …}.
+        /// Both are read as text, so a finished task is not lost to a format detail.
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            plan = try c.decode(UUID.self, forKey: .plan)
+            revision = try c.decode(String.self, forKey: .revision)
+            task = try c.decode(String.self, forKey: .task)
+            run = try c.decode(UUID.self, forKey: .run)
+            status = try c.decode(Status.self, forKey: .status)
+            summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+            nextAction = try c.decodeIfPresent(String.self, forKey: .nextAction) ?? ""
+            func list(_ key: CodingKeys) throws -> [String] {
+                (try c.decodeIfPresent([TextItem].self, forKey: key) ?? []).map(\.text).filter { !$0.isEmpty }
+            }
+            changedFiles = try list(.changedFiles)
+            checks = try list(.checks)
+            unverified = try list(.unverified)
+            blockers = try list(.blockers)
+        }
+    }
+
+    /// One list entry as text: a string, a number, or an object. An object reads as "command: result" when it has
+    /// those keys, else as its values in key order.
+    struct TextItem: Decodable {
+        var text: String
+
+        struct AnyKey: CodingKey {
+            var stringValue: String
+            var intValue: Int? { nil }
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { nil }
+        }
+
+        init(from decoder: any Decoder) throws {
+            if let single = try? decoder.singleValueContainer() {
+                if let string = try? single.decode(String.self) { text = string.trimmingCharacters(in: .whitespacesAndNewlines); return }
+                if let number = try? single.decode(Double.self) { text = String(number); return }
+                if let flag = try? single.decode(Bool.self) { text = String(flag); return }
+            }
+            let object = try decoder.container(keyedBy: AnyKey.self)
+            var values: [String: String] = [:]
+            for key in object.allKeys {
+                if let string = try? object.decode(String.self, forKey: key) { values[key.stringValue] = string }
+                else if let number = try? object.decode(Double.self, forKey: key) { values[key.stringValue] = String(number) }
+                else if let flag = try? object.decode(Bool.self, forKey: key) { values[key.stringValue] = String(flag) }
+            }
+            let lead = ["command", "check", "name", "file", "path", "criterion", "item"].first { values[$0] != nil }
+            let tail = ["result", "outcome", "status", "reason", "detail", "note"].first { values[$0] != nil }
+            if let lead {
+                text = [values[lead], tail.flatMap { values[$0] }].compactMap { $0 }.joined(separator: ": ")
+            } else {
+                text = values.keys.sorted().compactMap { values[$0] }.joined(separator: " · ")
+            }
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    /// A checkpoint file the agent wrote for a dispatched task that ForgeDeck can't use, and why.
+    public struct CheckpointProblem: Hashable, Sendable {
+        public var plan: UUID
+        public var task: String
+        public var problem: String
+        public var written: Date
+        public init(plan: UUID, task: String, problem: String, written: Date) {
+            self.plan = plan; self.task = task; self.problem = problem; self.written = written
+        }
     }
 
     public struct Report: Hashable, Sendable {
         public var checkpoint: Checkpoint
         public var written: Date
         public var checkoutPath: String
+        public init(checkpoint: Checkpoint, written: Date, checkoutPath: String) {
+            self.checkpoint = checkpoint; self.written = written; self.checkoutPath = checkoutPath
+        }
     }
 
     public static func path(_ plan: FeaturePlan) -> String { root + "/" + plan.id.uuidString }
@@ -102,39 +180,108 @@ public enum PlanWorkspace {
 
     struct Dispatch: Codable { var run: UUID; var revision: String; var started: Date }
 
-    public static func prepareTask(_ plan: FeaturePlan, step: FeaturePlan.Step, folder: String) throws -> UUID {
+    /// Records the dispatch and writes the task's full prompt next to it, so a running agent can be pointed at it in one line.
+    public static func prepareTask(_ plan: FeaturePlan, step: FeaturePlan.Step, folder: String, note: String? = nil) throws -> UUID {
         guard validID(step.id), !step.isDone, !step.isSkipped else { throw CocoaError(.fileWriteInvalidFileName) }
         let run = UUID()
         try write(JSONEncoder().encode(Dispatch(run: run, revision: revision(plan), started: .now)), folder: folder,
                   relative: path(plan) + "/dispatch/task-" + step.id + ".json")
+        try write(Data(taskPrompt(plan, step: step, run: run, note: note).utf8), folder: folder, relative: promptPath(plan, step: step))
         return run
     }
 
-    public static func read(_ product: Product) -> [Report] {
-        var result: [Report] = []
+    /// Where `prepareTask` writes the task's prompt, relative to the project folder.
+    public static func promptPath(_ plan: FeaturePlan, step: FeaturePlan.Step) -> String {
+        path(plan) + "/dispatch/task-" + step.id + ".md"
+    }
+
+    /// One line that hands the next task to an agent already running in a terminal. It starts a fresh context
+    /// for the task and points at the prompt file, which holds the run ID and the checkpoint format.
+    public static func taskLine(_ plan: FeaturePlan, step: FeaturePlan.Step) -> String {
+        let title = step.title.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+        return "Next ForgeDeck task \(step.id) — \(title). The previous task is finished; set it aside. "
+            + "Read `\(promptPath(plan, step: step))` and follow it exactly: it has this task's run ID and checkpoint format. "
+            + "Work only on task \(step.id) and stop when its checkpoint is written."
+    }
+
+    public static func read(_ product: Product) -> [Report] { inspect(product).reports }
+
+    /// Every usable checkpoint, and a reason for each file written for a dispatched task that can't be used.
+    public static func inspect(_ product: Product) -> (reports: [Report], problems: [CheckpointProblem]) {
+        var reports: [Report] = []
+        var problems: [CheckpointProblem] = []
         for checkout in product.checkouts {
             for plan in product.plans ?? [] {
-                for (step, relative) in zip(plan.steps, checkpointPaths(plan)) {
-                    guard validID(step.id), let url = try? safeURL(folder: checkout.path, relative: relative),
-                          let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-                          attrs[.type] as? FileAttributeType == .typeRegular,
-                          let size = attrs[.size] as? NSNumber, size.intValue <= 64 * 1024,
-                          let written = attrs[.modificationDate] as? Date, written >= plan.requestedAt,
-                          let data = try? Data(contentsOf: url),
-                          let checkpoint = try? JSONDecoder().decode(Checkpoint.self, from: data),
-                          checkpoint.plan == plan.id, checkpoint.task == step.id,
-                          checkpoint.revision == revision(plan), !step.isSkipped,
-                          let dispatchURL = try? safeURL(folder: checkout.path, relative: path(plan) + "/dispatch/task-" + step.id + ".json"),
-                          let dispatchData = try? Data(contentsOf: dispatchURL), dispatchData.count <= 4_096,
-                          let dispatch = try? JSONDecoder().decode(Dispatch.self, from: dispatchData),
-                          checkpoint.run == dispatch.run, dispatch.revision == revision(plan), written >= dispatch.started,
-                          checkpoint.changedFiles.allSatisfy(FeaturePlans.isRelativePath),
-                          !Redactor.looksLikeSecret(String(decoding: data, as: UTF8.self)) else { continue }
-                    result.append(Report(checkpoint: checkpoint, written: written, checkoutPath: checkout.path))
+                for (step, relative) in zip(plan.steps, checkpointPaths(plan)) where validID(step.id) && !step.isSkipped {
+                    switch check(plan: plan, step: step, relative: relative, folder: checkout.path) {
+                    case .none: continue
+                    case .report(let report): reports.append(report)
+                    case .problem(let problem, let written):
+                        problems.append(CheckpointProblem(plan: plan.id, task: step.id, problem: problem, written: written))
+                    }
                 }
             }
         }
-        return result.sorted { $0.written < $1.written }
+        return (reports.sorted { $0.written < $1.written }, problems.sorted { $0.written < $1.written })
+    }
+
+    enum Outcome { case none, report(Report), problem(String, Date) }
+
+    static func check(plan: FeaturePlan, step: FeaturePlan.Step, relative: String, folder: String) -> Outcome {
+        guard let url = try? safeURL(folder: folder, relative: relative),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let written = attrs[.modificationDate] as? Date, written >= plan.requestedAt else { return .none }
+        // Only a task ForgeDeck dispatched, and a file written after it started, is the agent's report for it.
+        guard let dispatchURL = try? safeURL(folder: folder, relative: path(plan) + "/dispatch/task-" + step.id + ".json"),
+              let dispatchData = try? Data(contentsOf: dispatchURL), dispatchData.count <= 4_096,
+              let dispatch = try? JSONDecoder().decode(Dispatch.self, from: dispatchData),
+              dispatch.revision == revision(plan), written >= dispatch.started else { return .none }
+        let name = "task-\(step.id).json"
+        guard attrs[.type] as? FileAttributeType == .typeRegular else { return .problem("\(name) is not a regular file.", written) }
+        guard let size = attrs[.size] as? NSNumber, size.intValue <= 64 * 1024 else { return .problem("\(name) is larger than 64 KB.", written) }
+        guard let data = try? Data(contentsOf: url) else { return .problem("\(name) could not be read.", written) }
+        let checkpoint: Checkpoint
+        do { checkpoint = try JSONDecoder().decode(Checkpoint.self, from: data) }
+        catch { return .problem("\(name) is not in the checkpoint format: \(describe(error))", written) }
+        guard checkpoint.plan == plan.id, checkpoint.task == step.id else { return .problem("\(name) names another plan or task.", written) }
+        guard checkpoint.revision == revision(plan) else { return .problem("\(name) has revision \(checkpoint.revision); the task file says \(revision(plan)).", written) }
+        guard checkpoint.run == dispatch.run else { return .problem("\(name) has a run ID from another session; this task's run is \(dispatch.run.uuidString).", written) }
+        guard checkpoint.changedFiles.allSatisfy(FeaturePlans.isRelativePath) else { return .problem("\(name) lists a changed file outside the project folder.", written) }
+        guard !Redactor.looksLikeSecret(String(decoding: data, as: UTF8.self)) else { return .problem("\(name) holds text that looks like a secret.", written) }
+        return .report(Report(checkpoint: checkpoint, written: written, checkoutPath: folder))
+    }
+
+    /// A decoding error in words: which field, and what was wrong with it.
+    static func describe(_ error: any Error) -> String {
+        guard let error = error as? DecodingError else { return "it is not valid JSON." }
+        func field(_ path: [any CodingKey]) -> String {
+            let names = path.map { $0.intValue.map { "[\($0)]" } ?? $0.stringValue }
+            return names.isEmpty ? "the file" : "\"" + names.joined(separator: ".").replacingOccurrences(of: ".[", with: "[") + "\""
+        }
+        switch error {
+        case .keyNotFound(let key, let context): return "\"\(key.stringValue)\" is missing\(context.codingPath.isEmpty ? "" : " in " + field(context.codingPath))."
+        case .typeMismatch(_, let context), .valueNotFound(_, let context): return "\(field(context.codingPath)) has the wrong type."
+        case .dataCorrupted(let context):
+            return context.codingPath.isEmpty ? "it is not valid JSON." : "\(field(context.codingPath)) has a value ForgeDeck doesn't accept."
+        @unknown default: return "it could not be read."
+        }
+    }
+
+    /// Why a completed checkpoint is not counted as done, or nil when it is.
+    public static func notCounted(_ checkpoint: Checkpoint) -> String? {
+        guard checkpoint.status == .completed else { return nil }
+        if checkpoint.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "it has no summary" }
+        if checkpoint.checks.isEmpty { return "it lists no checks" }
+        if !checkpoint.blockers.isEmpty { return "it lists \(checkpoint.blockers.count) blocker\(checkpoint.blockers.count == 1 ? "" : "s")" }
+        if !checkpoint.unverified.isEmpty { return "\(checkpoint.unverified.count) criteri\(checkpoint.unverified.count == 1 ? "on is" : "a are") unverified" }
+        return nil
+    }
+
+    /// One line, typed into the task's terminal, when its checkpoint can't be used.
+    public static func fixMessage(_ plan: FeaturePlan, problem: CheckpointProblem) -> String {
+        "\(Brand.name) can't read your checkpoint for task \(problem.task): \(problem.problem.replacingOccurrences(of: "\n", with: " ")) "
+            + "Rewrite `\(path(plan))/checkpoints/task-\(problem.task).json` in the format from the task prompt "
+            + "(checks, unverified, blockers and changedFiles are lists of strings). Change no code."
     }
 
     /// Keep an immutable local copy of every observed checkpoint for review and recovery.
@@ -167,9 +314,7 @@ public enum PlanWorkspace {
     public static func completionReports(_ reports: [Report]) -> [IssueReports.Report] {
         reports.compactMap { report in
             let c = report.checkpoint
-            guard c.status == .completed, !c.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  !c.checks.isEmpty, c.checks.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
-                  c.blockers.isEmpty, c.unverified.isEmpty else { return nil }
+            guard c.status == .completed, notCounted(c) == nil else { return nil }
             return IssueReports.Report(entries: [], steps: [.init(plan: c.plan.uuidString, step: c.task, summary: c.summary)], written: report.written)
         }
     }
@@ -184,7 +329,8 @@ public enum PlanWorkspace {
         Work only on this task. Inspect the actual code before resuming; a previous session may have stopped before reporting.
         ForgeDeck owns brief.md, plan.json, decisions.md and tasks/*.md. Do not edit them. Propose scope changes in your checkpoint and stop if they are necessary.
         Write `\(base)/checkpoints/task-\(step.id).json` atomically when starting, when blocked, and before stopping:
-        {"plan":"\(plan.id.uuidString)","revision":"\(revision(plan))","task":"\(step.id)","run":"\(run.uuidString)","status":"working","summary":"What changed and decisions made","changedFiles":[],"checks":[],"unverified":[],"blockers":[],"nextAction":"Next concrete action"}
+        {"plan":"\(plan.id.uuidString)","revision":"\(revision(plan))","task":"\(step.id)","run":"\(run.uuidString)","status":"working","summary":"What changed and decisions made","changedFiles":["relative/path"],"checks":["command: result"],"unverified":[],"blockers":[],"nextAction":"Next concrete action"}
+        changedFiles, checks, unverified and blockers are lists of plain strings.
         Status is working, blocked, paused, or completed. Include repository-relative changedFiles and checks with commands and results. Record unmet acceptance criteria in unverified. completed requires all criteria satisfied, nonempty checks, and empty blockers and unverified. ForgeDeck imports this report automatically; completion remains agent-reported evidence. Never claim a check you did not run.
         Preserve useful earlier decisions and verification in the checkpoint when updating it. Do not use issues-done.json for this task. Stop after this task; ForgeDeck dispatches the next one. Do not push, deploy, or change GitHub issues.
         """

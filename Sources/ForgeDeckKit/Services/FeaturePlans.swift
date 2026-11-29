@@ -92,6 +92,8 @@ public enum FeaturePlans {
     public static let relativePath = ".forgedeck/plan.json"
     static let maxBytes = 64 * 1024
     public static let maxSteps = 30
+    // Guidance the agent is given. Longer text is kept, not refused: the 64 KB file cap bounds it, and a plan that
+    // runs a little long is still a plan. Only a title is cut, because rows and menus show it on one line.
     static let maxTitle = 200
     static let maxDetail = 1_500
     static let maxSummary = 2_000
@@ -153,8 +155,6 @@ public enum FeaturePlans {
                 problems.append("\(label) repeats the id \(id).")
             }
             if title.isEmpty { problems.append("\(label) has no title.") }
-            if title.count > maxTitle { problems.append("\(label)'s title is longer than \(maxTitle) characters.") }
-            if (step.detail ?? "").count > maxDetail { problems.append("\(label)'s detail is longer than \(maxDetail) characters.") }
             let files = (step.files ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             if files.count > maxFiles { problems.append("\(label) lists more than \(maxFiles) files.") }
             if files.contains(where: { !isRelativePath($0) }) { problems.append("\(label) lists a file outside the project folder.") }
@@ -177,10 +177,9 @@ public enum FeaturePlans {
         if let summary, Redactor.looksLikeSecret(summary) || Redactor.looksLikeSecret(file.title ?? "") {
             problems.append("The title or summary holds text that looks like a secret.")
         }
-        if (summary ?? "").count > maxSummary { problems.append("The summary is longer than \(maxSummary) characters.") }
         let title = file.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         return PlanFile(planID: planID, title: title?.isEmpty == false ? String(title!.prefix(maxTitle)) : nil,
-                        summary: summary?.isEmpty == false ? String(summary!.prefix(maxSummary)) : nil,
+                        summary: summary?.isEmpty == false ? summary : nil,
                         steps: steps, questions: questions, risks: risks, written: written, problems: problems)
     }
 
@@ -344,6 +343,14 @@ public enum FeaturePlans {
         if let note, !note.isEmpty { lines += ["", "The person's note: " + note] }
         lines += ["", "Read the code first. " + progressInstruction(plan), "Do not push, deploy, or open, close, or comment on GitHub issues."]
         return lines.joined(separator: "\n")
+    }
+
+    /// One line, typed into the planning terminal, when ForgeDeck can't use the plan file the agent wrote.
+    public static func fixMessage(_ plan: FeaturePlan, problems: [String]) -> String {
+        let relativePath = PlanWorkspace.path(plan) + "/proposal.json"
+        let list = problems.prefix(5).map { $0.replacingOccurrences(of: "\n", with: " ") }.joined(separator: " ")
+        return "\(Brand.name) can't show the plan \(plan.id.uuidString) yet: \(list) Fix `\(relativePath)` with the same plan ID, "
+            + "then say the plan is ready. Change no code."
     }
 
     /// One line, typed into the running terminal: what to change in the plan.

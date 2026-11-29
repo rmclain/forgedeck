@@ -46,6 +46,30 @@ import Testing
         #expect(FeaturePlans.isRelativePath("src/a.ts") && !FeaturePlans.isRelativePath("/etc/hosts") && !FeaturePlans.isRelativePath("~/x"))
     }
 
+    @Test func aLongStepOrSummaryStillShowsThePlanInFull() throws {
+        let plan = plan()
+        let detail = String(repeating: "Hi3D costs up to 65 credits per image. ", count: 60)   // about 2,400 characters
+        let title = String(repeating: "t", count: 260)
+        let steps = "[{\"id\": \"1\", \"title\": \"\(title)\", \"detail\": \"\(detail)\"}, {\"id\": \"2\", \"title\": \"Golem\"}]"
+        let summary = String(repeating: "Keep Unity 6000.6.8f1. ", count: 120)                 // about 2,800 characters
+        var data = file(plan, steps: steps)
+        data = Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: "Use variables.", with: summary).utf8)
+        let parsed = FeaturePlans.parse(data, written: asked.addingTimeInterval(5))
+        #expect(parsed.isUsable, "\(parsed.problems)")
+        #expect(parsed.steps[0].detail == detail.trimmingCharacters(in: .whitespaces))
+        #expect(parsed.steps[0].title.count == 200)
+        #expect(parsed.summary == summary.trimmingCharacters(in: .whitespaces))
+        #expect(FeaturePlans.applyFiles([parsed], to: [plan]).ready.count == 1)
+    }
+
+    @Test func aProblemGoesBackToTheAgentOnOneLine() {
+        let plan = plan()
+        let line = FeaturePlans.fixMessage(plan, problems: ["It has no steps.", "Step 2 repeats the id 1.\nAgain."])
+        #expect(!line.contains("\n"))
+        #expect(line.contains(plan.id.uuidString) && line.contains("It has no steps.") && line.contains("Step 2 repeats the id 1."))
+        #expect(line.contains(PlanWorkspace.path(plan) + "/proposal.json") && line.contains("Change no code"))
+    }
+
     @Test func onlyTheWaitingPlanWithTheSameIDTakesANewFile() {
         let plan = plan()
         let other = FeaturePlan(request: "other", createdAt: asked)

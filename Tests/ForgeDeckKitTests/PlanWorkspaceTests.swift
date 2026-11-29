@@ -57,6 +57,80 @@ import Testing
         #expect(PlanWorkspace.read(product).isEmpty)
     }
 
+    private func dispatched() throws -> (URL, Product, FeaturePlan, UUID, URL) {
+        let folder = try makeTempDir()
+        var plan = FeaturePlan(request: "brief", createdAt: fixedNow)
+        plan.steps = [.init(id: "1", title: "Audit"), .init(id: "2", title: "Art pass")]
+        plan.phase = .executing
+        var product = Product(name: "Test")
+        var checkout = LocalCheckout()
+        checkout.path = folder.path
+        product.checkouts = [checkout]
+        product.plans = [plan]
+        try PlanWorkspace.save(plan, folder: folder.path)
+        let run = try PlanWorkspace.prepareTask(plan, step: plan.steps[0], folder: folder.path)
+        return (folder, product, plan, run, folder.appending(path: PlanWorkspace.path(plan) + "/checkpoints/task-1.json"))
+    }
+
+    @Test func checksWrittenAsObjectsStillFinishTheTask() throws {
+        let (folder, product, plan, run, url) = try dispatched()
+        defer { removeTemp(folder) }
+        let json = """
+        {"plan":"\(plan.id.uuidString)","revision":"\(PlanWorkspace.revision(plan))","task":"1","run":"\(run.uuidString)","status":"completed",
+         "summary":"Audited the repo","changedFiles":["docs/PROJECT_AUDIT.md","Assets/TutorialInfo (deleted)"],
+         "checks":[{"command":"unity test . --mode EditMode","result":"passed: 6/6, exit 0"},{"command":"orphan .meta scan","result":"none"}],
+         "unverified":[],"blockers":[],"nextAction":"Task complete."}
+        """
+        try Data(json.utf8).write(to: url)
+        let (reports, problems) = PlanWorkspace.inspect(product)
+        #expect(problems.isEmpty)
+        #expect(reports.first?.checkpoint.checks == ["unity test . --mode EditMode: passed: 6/6, exit 0", "orphan .meta scan: none"])
+        let result = FeaturePlans.applyProgress(PlanWorkspace.completionReports(reports), to: [plan])
+        #expect(result.stepsDone == 1 && result.plans[0].steps[0].isDone)
+    }
+
+    @Test func anUnusableCheckpointSaysWhy() throws {
+        let (folder, product, plan, run, url) = try dispatched()
+        defer { removeTemp(folder) }
+        try Data(#"{"plan":"\#(plan.id.uuidString)","task":"1","status":"completed"}"#.utf8).write(to: url)
+        let missing = PlanWorkspace.inspect(product)
+        #expect(missing.reports.isEmpty)
+        #expect(missing.problems.first?.problem.contains("\"revision\" is missing") == true, "\(missing.problems)")
+        let checkpoint = PlanWorkspace.Checkpoint(plan: plan.id, revision: PlanWorkspace.revision(plan), task: "1", run: UUID(), status: .completed,
+                                                  summary: "Done", checks: ["ok"])
+        try JSONEncoder().encode(checkpoint).write(to: url)
+        #expect(PlanWorkspace.inspect(product).problems.first?.problem.contains("run ID from another session") == true)
+        let message = PlanWorkspace.fixMessage(plan, problem: PlanWorkspace.inspect(product).problems[0])
+        #expect(!message.contains("\n") && message.contains("task-1.json") && message.contains("Change no code"))
+        // A checkpoint for a task that was never dispatched is not the agent's report, and not a problem either.
+        let other = url.deletingLastPathComponent().appending(path: "task-2.json")
+        try Data("nope".utf8).write(to: other)
+        #expect(PlanWorkspace.inspect(product).problems.allSatisfy { $0.task == "1" })
+        _ = run
+    }
+
+    @Test func aDispatchWritesThePromptSoAnOpenAgentCanTakeItInOneLine() throws {
+        let (folder, _, plan, run, _) = try dispatched()
+        defer { removeTemp(folder) }
+        let file = folder.appending(path: PlanWorkspace.promptPath(plan, step: plan.steps[0]))
+        let prompt = try String(contentsOf: file, encoding: .utf8)
+        #expect(prompt.contains(run.uuidString) && prompt.contains("checkpoints/task-1.json"))
+        let line = PlanWorkspace.taskLine(plan, step: plan.steps[0])
+        #expect(!line.contains("\n") && line.contains(PlanWorkspace.promptPath(plan, step: plan.steps[0])) && line.contains("task 1"))
+    }
+
+    @Test func aCompletedCheckpointSaysWhyItIsNotCounted() {
+        var c = PlanWorkspace.Checkpoint(plan: UUID(), revision: "1", task: "1", run: UUID(), status: .completed, summary: "Done", checks: ["ok"])
+        #expect(PlanWorkspace.notCounted(c) == nil)
+        c.unverified = ["perf"]
+        #expect(PlanWorkspace.notCounted(c) == "1 criterion is unverified")
+        c.unverified = []
+        c.checks = []
+        #expect(PlanWorkspace.notCounted(c) == "it lists no checks")
+        c.status = .working
+        #expect(PlanWorkspace.notCounted(c) == nil)
+    }
+
     @Test func promptIsFocusedAndAppOwnedFilesCannotEscapeThroughSymlinks() throws {
         let folder = try makeTempDir()
         let outside = try makeTempDir()

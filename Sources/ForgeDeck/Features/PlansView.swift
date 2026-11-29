@@ -19,25 +19,51 @@ extension AppModel {
         catch { show("Could not save plan files: \(error.localizedDescription)", isError: true); return false }
     }
 
-    func startNextPlanTask(_ plan: FeaturePlan, in product: Product, note: String? = nil) {
+    /// Starts the first unfinished task: in a fresh agent session, or typed into the agent terminal already open.
+    func startNextPlanTask(_ plan: FeaturePlan, in product: Product, note: String? = nil, inOpenTerminal: Bool = false) {
         guard !product.isDemo, let current = self.plan(plan.id, in: product.id),
               let step = current.chosenSteps.first(where: { !$0.isDone }),
               let checkout = checkout(for: product) else { return }
-        if let active = terminals.sessions(for: product.id).last(where: { $0.title.hasPrefix("Task:") }),
+        if let active = terminals.sessions(for: product.id).last(where: { $0.title.hasPrefix("Task:") && $0.isRunning }),
            !(planCheckpoints[product.id] ?? []).contains(where: {
                $0.written >= active.startedAt && $0.checkpoint.status != .working
            }) {
-            show("A task session is still running. Wait for its checkpoint or end that session before resuming.", isError: true)
+            let anyway = inOpenTerminal ? "or use Start Next Task for a fresh session." : "or close that terminal to start the next task anyway."
+            if let problem = checkpointProblem(current, in: product) {
+                show("Task \(problem.task)'s checkpoint can't be read: \(problem.problem) Use Send to Agent on the plan, \(anyway)", isError: true)
+            } else {
+                show("Task \(active.title.dropFirst(6)) is still running and hasn't reported finished. Wait for its checkpoint, \(anyway)", isError: true)
+            }
+            terminals.select(active)
             return
+        }
+        let open = agentSession(product).flatMap { $0.isRunning ? $0 : nil }
+        if inOpenTerminal, open == nil {
+            return show("No agent terminal is open for \(product.name). Use Start Next Task to open one.", isError: true)
         }
         guard savePlanWorkspace(current, checkout: checkout) else { return }
         let run: UUID
-        do { run = try PlanWorkspace.prepareTask(current, step: step, folder: checkout.path) }
+        do { run = try PlanWorkspace.prepareTask(current, step: step, folder: checkout.path, note: note) }
         catch { return show("Could not start task: \(error.localizedDescription)", isError: true) }
+        if inOpenTerminal, let open {
+            open.view.pasteText(PlanWorkspace.taskLine(current, step: step))
+            // The paste lands asynchronously; Return goes after it.
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                open.send("\r")
+            }
+            watchAgentFiles(product) { [weak open] in open?.isRunning == true }
+            terminals.select(open)
+            record("plan.task.start", product: product, detail: "task=\(step.id) into=running")
+            return show("Sent task \(step.id) to the open \(AgentCatalog.name(portfolio.agentProgram(for: product))) terminal.")
+        }
         startSetupAgent(product, checkout: checkout,
                         prompt: PlanWorkspace.taskPrompt(current, step: step, run: run, note: note),
                         title: "Task: " + shortTitle(step.title), audit: "plan.task.start")
     }
+
+    /// True when an agent terminal for the product is open, so a task can be typed into it.
+    func hasOpenAgentTerminal(_ product: Product) -> Bool { agentSession(product)?.isRunning == true }
 
     /// The plan made from an issue that is not finished yet, if any.
     func openPlan(for issue: ProductIssue, in product: Product) -> FeaturePlan? {
@@ -228,6 +254,33 @@ extension AppModel {
         sheet = nil
     }
 
+    /// The newest unreadable checkpoint for a task of this plan that has no usable report written after it.
+    func checkpointProblem(_ plan: FeaturePlan, in product: Product) -> PlanWorkspace.CheckpointProblem? {
+        let reports = planCheckpoints[product.id] ?? []
+        return (planCheckpointProblems[product.id] ?? []).last { problem in
+            problem.plan == plan.id && plan.steps.first(where: { $0.id == problem.task })?.isDone != true
+                && !reports.contains { $0.checkpoint.plan == plan.id && $0.checkpoint.task == problem.task && $0.written >= problem.written }
+        }
+    }
+
+    /// Sends a checkpoint's problem to the task's agent, so it rewrites the file and the plan can move on.
+    func askAgentToFixCheckpoint(_ plan: FeaturePlan, in product: Product, problem: PlanWorkspace.CheckpointProblem) {
+        guard !product.isDemo else { return }
+        let line = PlanWorkspace.fixMessage(plan, problem: problem)
+        sendToAgent(product, line: line, prompt: line, title: "Task: " + shortTitle(plan.steps.first { $0.id == problem.task }?.title ?? problem.task),
+                    audit: "plan.checkpoint.fix", done: "Sent the checkpoint problem to \(AgentCatalog.name(portfolio.agentProgram(for: product))).")
+    }
+
+    /// Sends the plan file's problems to the planning agent, so it fixes the file instead of saying the plan is ready.
+    func askAgentToFixPlan(_ plan: FeaturePlan, in product: Product, problems: [String]) {
+        guard !product.isDemo, plan.phase == .planning, !problems.isEmpty else { return }
+        let line = FeaturePlans.fixMessage(plan, problems: problems)
+        let issues = plan.linkedIssueIDs.compactMap { id in product.issues?.first { $0.id == id } }
+        sendToAgent(product, line: line, prompt: FeaturePlans.planPrompt(plan, issues: issues, product: product) + "\n\n" + line,
+                    title: "Plan: " + shortTitle(plan.name), audit: "plan.fix",
+                    done: "Sent the plan file's problem to \(AgentCatalog.name(portfolio.agentProgram(for: product))).")
+    }
+
     /// Types one line into the product's running agent and presses Return; with no agent running, starts one.
     private func sendToAgent(_ product: Product, line: String, prompt: String, title: String, audit: String, done: String) {
         guard let current = self.product(product.id), let checkout = checkout(for: current) else { return }
@@ -296,6 +349,7 @@ struct PlanRows: View {
     @Environment(AppModel.self) private var model
     let product: Product
     let plans: [FeaturePlan]
+    @State private var collapsed: Set<UUID> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -320,9 +374,24 @@ struct PlanRows: View {
                 if let summary = plan.summary, plan.phase != .planning { Text(summary).kitType(.meta, Ink.text2).lineLimit(2) }
                 Text(meta(plan)).kitType(.meta, Ink.text3)
                 if !problems.isEmpty {
-                    Text("The plan file has a problem: \(problems[0]) Tell the agent in its terminal.")
-                        .kitType(.meta, Ink.warn).fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                        Text("The plan file has a problem: \(problems[0])")
+                            .kitType(.meta, Ink.warn).fixedSize(horizontal: false, vertical: true)
+                        Button("Send to Agent") { model.askAgentToFixPlan(plan, in: product, problems: problems) }
+                            .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                            .help("Types the problem into the planning agent's terminal so it fixes the plan file")
+                    }
                 }
+                if plan.phase == .executing, let problem = model.checkpointProblem(plan, in: product) {
+                    HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                        Text("Task \(problem.task) reported, but its checkpoint can't be read: \(problem.problem)")
+                            .kitType(.meta, Ink.warn).fixedSize(horizontal: false, vertical: true)
+                        Button("Send to Agent") { model.askAgentToFixCheckpoint(plan, in: product, problem: problem) }
+                            .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                            .help("Types the problem into the task's terminal so the agent rewrites its checkpoint")
+                    }
+                }
+                if plan.phase == .executing { tasks(plan) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -330,6 +399,10 @@ struct PlanRows: View {
             phaseControl(plan)
             Menu {
                 if plan.phase != .planning { Button("Open") { model.sheet = .plan(productID: product.id, planID: plan.id) } }
+                if plan.phase == .executing {
+                    Button("Send Next Task to Open Terminal") { model.startNextPlanTask(plan, in: product, inOpenTerminal: true) }
+                        .disabled(!model.hasOpenAgentTerminal(product))
+                }
                 Button(plan.phase == .done ? "Mark Open" : "Mark Done") { model.setPlanDone(plan, plan.phase != .done, in: product) }
                 Divider()
                 Button("Delete", role: .destructive) { model.deletePlan(plan, from: product) }
@@ -356,13 +429,78 @@ struct PlanRows: View {
                 .buttonStyle(.kit(.secondary, compact: true)).fixedSize()
                 .help("Tick the steps to do, add notes, then execute, revise, or discard it")
         case .executing:
-            Button("Start / Resume Next Task") { model.startNextPlanTask(plan, in: product) }
+            Button("Start Next Task") { model.startNextPlanTask(plan, in: product) }
                 .buttonStyle(.kit(.secondary, compact: true))
                 .disabled(product.isDemo)
-                .help("Start a fresh agent session for the first unfinished task")
+                .help("Start a fresh agent session for the first unfinished task. Send to Open Terminal in the More menu types it into the agent already open.")
         case .done:
             EmptyView()
         }
+    }
+
+    /// The plan's tasks under its row, each with its status in words. The first one left to do is marked Next.
+    @ViewBuilder private func tasks(_ plan: FeaturePlan) -> some View {
+        let open = !collapsed.contains(plan.id)
+        let next = plan.chosenSteps.first { !$0.isDone }?.id
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Button {
+                if open { collapsed.insert(plan.id) } else { collapsed.remove(plan.id) }
+            } label: {
+                HStack(spacing: Space.xs) {
+                    Icon(open ? .chevronDown : .chevronRight, size: 9)
+                    Text(open ? "Hide tasks" : "Show \(plan.steps.count) tasks")
+                }
+            }
+            .buttonStyle(.kit(.link))
+            .accessibilityLabel(open ? "Hide the plan's tasks" : "Show the plan's \(plan.steps.count) tasks")
+            if open {
+                ForEach(plan.steps) { step in
+                    let status = taskStatus(step, in: plan, next: next)
+                    HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                        Group {
+                            if step.isDone { Icon(.check, size: 10, weight: .bold).foregroundStyle(Ink.ok) }
+                            else if step.isSkipped { Icon(.xmark, size: 9).foregroundStyle(Ink.text3) }
+                            else { Circle().strokeBorder(Ink.tone(status.tone), lineWidth: 1).frame(width: 8, height: 8) } // grid: ok pending dot
+                        }
+                        .frame(width: 12)
+                        Text(step.id).kitType(.monoSmall, Ink.text3)
+                        Text(step.title).kitType(.label, step.isSkipped || step.isDone ? Ink.text3 : Ink.text)
+                            .strikethrough(step.isSkipped, color: Ink.text3).lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: Space.sm)
+                        Text(status.words).kitType(.meta, Ink.tone(status.tone)).lineLimit(1).fixedSize()
+                        if step.id == next, status.words == "Next" {
+                            Button("Start") { model.startNextPlanTask(plan, in: product) }
+                                .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                                .help("Start a fresh agent session for task \(step.id)")
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .help(status.help ?? step.title)
+                }
+            }
+        }
+        .padding(.top, Space.xs)
+    }
+
+    private func taskStatus(_ step: FeaturePlan.Step, in plan: FeaturePlan, next: String?) -> (words: String, tone: Tone, help: String?) {
+        if step.isDone { return ("Done", .ok, step.summary) }
+        if step.isSkipped { return ("Left out", .muted, nil) }
+        let report = model.planCheckpoints[product.id]?.last { $0.checkpoint.plan == plan.id && $0.checkpoint.task == step.id }
+        if let problem = model.planCheckpointProblems[product.id]?.last(where: { $0.plan == plan.id && $0.task == step.id }),
+           report.map({ $0.written < problem.written }) ?? true {
+            return ("Checkpoint unreadable", .warn, problem.problem)
+        }
+        if let checkpoint = report?.checkpoint {
+            switch checkpoint.status {
+            case .working: return ("Working", .accent, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
+            case .blocked: return ("Blocked", .warn, checkpoint.blockers.joined(separator: "; "))
+            case .paused: return ("Paused", .muted, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
+            case .completed:
+                if let why = PlanWorkspace.notCounted(checkpoint) { return ("Reported done, not counted", .warn, "Not counted because \(why).") }
+                return ("Done", .ok, nil)
+            }
+        }
+        return step.id == next ? ("Next", .accent, nil) : ("Not started", .muted, nil)
     }
 
     private func meta(_ plan: FeaturePlan) -> String {
@@ -433,6 +571,21 @@ struct PlanSheet: View {
                     .buttonStyle(.kit(.primary)).keyboardShortcut(.defaultAction)
                     .disabled(product.isDemo || chosen == 0)
                     .help("Send the ticked steps and your notes to \(agent)")
+                } else if plan?.phase == .executing, let plan, let product {
+                    Button("Close") { model.sheet = nil }.buttonStyle(.kit(.ghost))
+                    Spacer(minLength: Space.sm)
+                    Button("Send to Open Terminal") {
+                        model.sheet = nil
+                        model.startNextPlanTask(plan, in: product, inOpenTerminal: true)
+                    }
+                    .buttonStyle(.kit(.secondary)).disabled(product.isDemo || !model.hasOpenAgentTerminal(product))
+                    .help("Type the next task into the \(agent) terminal that is already open")
+                    Button("Start Next Task") {
+                        model.sheet = nil
+                        model.startNextPlanTask(plan, in: product)
+                    }
+                    .buttonStyle(.kit(.primary)).keyboardShortcut(.defaultAction).disabled(product.isDemo)
+                    .help("Start a fresh \(agent) session for the first unfinished task")
                 } else {
                     Button("Close") { model.sheet = nil }.buttonStyle(.kit(.primary)).keyboardShortcut(.defaultAction)
                 }
