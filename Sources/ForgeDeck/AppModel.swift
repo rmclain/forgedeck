@@ -251,6 +251,8 @@ final class AppModel {
     var blueprintFiles: [UUID: BlueprintFile] = [:]
     /// `.forgedeck/plan.json` in each product's checkouts, kept to say why a waiting plan hasn't shown up.
     var planCheckpoints: [UUID: [PlanWorkspace.Report]] = [:]
+    /// Checkpoint files an agent wrote that can't be used, with the reason, so the plan row can say so.
+    var planCheckpointProblems: [UUID: [PlanWorkspace.CheckpointProblem]] = [:]
     var planFiles: [UUID: [PlanFile]] = [:]
     /// A starter's generator running in a built-in terminal, per product.
     var genesisScaffolds: [UUID: TerminalSession] = [:]
@@ -557,7 +559,8 @@ final class AppModel {
         if planFiles[product.id] != plans { planFiles[product.id] = plans }
         applyPlanFiles(plans, to: product.id)
         let latest = self.product(product.id) ?? product
-        let checkpoints = await Task.detached { PlanWorkspace.read(latest) }.value
+        let (checkpoints, checkpointProblems) = await Task.detached { PlanWorkspace.inspect(latest) }.value
+        if planCheckpointProblems[product.id] != checkpointProblems { planCheckpointProblems[product.id] = checkpointProblems }
         do { try PlanWorkspace.archive(checkpoints, product: latest) }
         catch { show("Could not preserve checkpoint history: \(error.localizedDescription)", isError: true) }
         planCheckpoints[product.id] = checkpoints

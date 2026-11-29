@@ -23,11 +23,16 @@ extension AppModel {
         guard !product.isDemo, let current = self.plan(plan.id, in: product.id),
               let step = current.chosenSteps.first(where: { !$0.isDone }),
               let checkout = checkout(for: product) else { return }
-        if let active = terminals.sessions(for: product.id).last(where: { $0.title.hasPrefix("Task:") }),
+        if let active = terminals.sessions(for: product.id).last(where: { $0.title.hasPrefix("Task:") && $0.isRunning }),
            !(planCheckpoints[product.id] ?? []).contains(where: {
                $0.written >= active.startedAt && $0.checkpoint.status != .working
            }) {
-            show("A task session is still running. Wait for its checkpoint or end that session before resuming.", isError: true)
+            if let problem = checkpointProblem(current, in: product) {
+                show("Task \(problem.task)'s checkpoint can't be read: \(problem.problem) Use Send to Agent on the plan, or close that terminal to start the next task anyway.", isError: true)
+            } else {
+                show("Task \(active.title.dropFirst(6)) is still running and hasn't reported finished. Wait for its checkpoint, or close that terminal to start the next task anyway.", isError: true)
+            }
+            terminals.select(active)
             return
         }
         guard savePlanWorkspace(current, checkout: checkout) else { return }
@@ -228,6 +233,23 @@ extension AppModel {
         sheet = nil
     }
 
+    /// The newest unreadable checkpoint for a task of this plan that has no usable report written after it.
+    func checkpointProblem(_ plan: FeaturePlan, in product: Product) -> PlanWorkspace.CheckpointProblem? {
+        let reports = planCheckpoints[product.id] ?? []
+        return (planCheckpointProblems[product.id] ?? []).last { problem in
+            problem.plan == plan.id && plan.steps.first(where: { $0.id == problem.task })?.isDone != true
+                && !reports.contains { $0.checkpoint.plan == plan.id && $0.checkpoint.task == problem.task && $0.written >= problem.written }
+        }
+    }
+
+    /// Sends a checkpoint's problem to the task's agent, so it rewrites the file and the plan can move on.
+    func askAgentToFixCheckpoint(_ plan: FeaturePlan, in product: Product, problem: PlanWorkspace.CheckpointProblem) {
+        guard !product.isDemo else { return }
+        let line = PlanWorkspace.fixMessage(plan, problem: problem)
+        sendToAgent(product, line: line, prompt: line, title: "Task: " + shortTitle(plan.steps.first { $0.id == problem.task }?.title ?? problem.task),
+                    audit: "plan.checkpoint.fix", done: "Sent the checkpoint problem to \(AgentCatalog.name(portfolio.agentProgram(for: product))).")
+    }
+
     /// Sends the plan file's problems to the planning agent, so it fixes the file instead of saying the plan is ready.
     func askAgentToFixPlan(_ plan: FeaturePlan, in product: Product, problems: [String]) {
         guard !product.isDemo, plan.phase == .planning, !problems.isEmpty else { return }
@@ -306,6 +328,7 @@ struct PlanRows: View {
     @Environment(AppModel.self) private var model
     let product: Product
     let plans: [FeaturePlan]
+    @State private var collapsed: Set<UUID> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -338,6 +361,16 @@ struct PlanRows: View {
                             .help("Types the problem into the planning agent's terminal so it fixes the plan file")
                     }
                 }
+                if plan.phase == .executing, let problem = model.checkpointProblem(plan, in: product) {
+                    HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                        Text("Task \(problem.task) reported, but its checkpoint can't be read: \(problem.problem)")
+                            .kitType(.meta, Ink.warn).fixedSize(horizontal: false, vertical: true)
+                        Button("Send to Agent") { model.askAgentToFixCheckpoint(plan, in: product, problem: problem) }
+                            .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                            .help("Types the problem into the task's terminal so the agent rewrites its checkpoint")
+                    }
+                }
+                if plan.phase == .executing { tasks(plan) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -378,6 +411,66 @@ struct PlanRows: View {
         case .done:
             EmptyView()
         }
+    }
+
+    /// The plan's tasks under its row, each with its status in words. The first one left to do is marked Next.
+    @ViewBuilder private func tasks(_ plan: FeaturePlan) -> some View {
+        let open = !collapsed.contains(plan.id)
+        let next = plan.chosenSteps.first { !$0.isDone }?.id
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Button {
+                if open { collapsed.insert(plan.id) } else { collapsed.remove(plan.id) }
+            } label: {
+                HStack(spacing: Space.xs) {
+                    Icon(open ? .chevronDown : .chevronRight, size: 9)
+                    Text(open ? "Hide tasks" : "Show \(plan.steps.count) tasks")
+                }
+            }
+            .buttonStyle(.kit(.link))
+            .accessibilityLabel(open ? "Hide the plan's tasks" : "Show the plan's \(plan.steps.count) tasks")
+            if open {
+                ForEach(plan.steps) { step in
+                    let status = taskStatus(step, in: plan, next: next)
+                    HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                        Group {
+                            if step.isDone { Icon(.check, size: 10, weight: .bold).foregroundStyle(Ink.ok) }
+                            else if step.isSkipped { Icon(.xmark, size: 9).foregroundStyle(Ink.text3) }
+                            else { Circle().strokeBorder(Ink.tone(status.tone), lineWidth: 1).frame(width: 8, height: 8) } // grid: ok pending dot
+                        }
+                        .frame(width: 12)
+                        Text(step.id).kitType(.monoSmall, Ink.text3)
+                        Text(step.title).kitType(.label, step.isSkipped || step.isDone ? Ink.text3 : Ink.text)
+                            .strikethrough(step.isSkipped, color: Ink.text3).lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: Space.sm)
+                        Text(status.words).kitType(.meta, Ink.tone(status.tone)).lineLimit(1).fixedSize()
+                    }
+                    .accessibilityElement(children: .combine)
+                    .help(status.help ?? step.title)
+                }
+            }
+        }
+        .padding(.top, Space.xs)
+    }
+
+    private func taskStatus(_ step: FeaturePlan.Step, in plan: FeaturePlan, next: String?) -> (words: String, tone: Tone, help: String?) {
+        if step.isDone { return ("Done", .ok, step.summary) }
+        if step.isSkipped { return ("Left out", .muted, nil) }
+        let report = model.planCheckpoints[product.id]?.last { $0.checkpoint.plan == plan.id && $0.checkpoint.task == step.id }
+        if let problem = model.planCheckpointProblems[product.id]?.last(where: { $0.plan == plan.id && $0.task == step.id }),
+           report.map({ $0.written < problem.written }) ?? true {
+            return ("Checkpoint unreadable", .warn, problem.problem)
+        }
+        if let checkpoint = report?.checkpoint {
+            switch checkpoint.status {
+            case .working: return ("Working", .accent, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
+            case .blocked: return ("Blocked", .warn, checkpoint.blockers.joined(separator: "; "))
+            case .paused: return ("Paused", .muted, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
+            case .completed:
+                if let why = PlanWorkspace.notCounted(checkpoint) { return ("Reported done, not counted", .warn, "Not counted because \(why).") }
+                return ("Done", .ok, nil)
+            }
+        }
+        return step.id == next ? ("Next", .accent, nil) : ("Not started", .muted, nil)
     }
 
     private func meta(_ plan: FeaturePlan) -> String {

@@ -30,6 +30,24 @@ enum Snapshot {
                 model.selectedIssues = Set((product.issues ?? []).filter { !$0.isDone }.prefix(2).map(\.id))
                 model.selectedGitHubIssues = Set(ProductIssues.githubIssues(product, cache: model.cache).prefix(1).map(\.id))
             })
+            shots.append(Shot(name: "product-plans-executing") { model in
+                // The ready demo plan, running: step 1 done, step 2 working, step 3's checkpoint unreadable.
+                guard var plan = (model.product(product.id)?.plans ?? []).first(where: { $0.phase == .ready }), plan.steps.count >= 3 else { return }
+                plan.phase = .executing
+                plan.steps[0].doneAt = .now
+                plan.steps[0].summary = "Colors moved to CSS variables."
+                model.update(product.id) { p in
+                    if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i] = plan }
+                }
+                let working = PlanWorkspace.Checkpoint(plan: plan.id, revision: PlanWorkspace.revision(plan), task: plan.steps[1].id, run: UUID(),
+                                                       status: .working, summary: "Adding the dark palette.", nextAction: "Check contrast")
+                model.planCheckpoints[product.id] = [.init(checkpoint: working, written: .now, checkoutPath: "")]
+                model.planCheckpointProblems[product.id] = [.init(plan: plan.id, task: plan.steps[2].id,
+                                                                   problem: "task-\(plan.steps[2].id).json is not in the checkpoint format: \"revision\" is missing.",
+                                                                   written: .now)]
+                model.route = .product(product.id)
+                model.productTab = .plans
+            })
             shots.append(Shot(name: "product-issues-done") { model in
                 IssuesTab.startsOnDone = true
                 model.route = .product(product.id)
