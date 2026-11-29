@@ -136,6 +136,18 @@ enum Snapshot {
                 model.productTab = .issues
                 model.sheet = .plan(productID: lumen.id, planID: plan.id)
             },
+            Shot(name: "sheet-plan-executing") { model in
+                guard let lumen = model.products.first(where: { $0.slug == "lumen" }),
+                      var plan = lumen.plans?.first(where: { $0.phase == .ready }) else { return }
+                plan.phase = .executing
+                plan.steps[0].doneAt = .now
+                model.update(lumen.id) { p in
+                    if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i] = plan }
+                }
+                model.route = .product(lumen.id)
+                model.productTab = .plans
+                model.sheet = .plan(productID: lumen.id, planID: plan.id)
+            },
             Shot(name: "sheet-plan-done") { model in
                 guard let lumen = model.products.first(where: { $0.slug == "lumen" }),
                       let plan = lumen.plans?.first(where: { $0.phase == .done }) else { return }

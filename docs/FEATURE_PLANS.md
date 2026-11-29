@@ -2,7 +2,7 @@
 
 Open a product's **Plans** tab and paste a feature brief (up to 250,000 characters; longer briefs are rejected, never truncated). **Create Plan** starts the configured coding agent to inspect the repository and propose tasks without implementing them. Alternatively, copy **Planning Instructions** to your web conversation and paste the returned JSON into **Import Plan**. Import does not call a model.
 
-Review the proposed tasks, add notes, and untick work to defer. **Approve & Start Next Task** starts a fresh agent session for the first unfinished selected task. After it stops, use **Start / Resume Next Task** to continue. Starting again creates a new run ID; reports from earlier runs are ignored. Stop an older task session before resuming it to avoid concurrent code edits. Execution never automatically advances to another task.
+Review the proposed tasks, add notes, and untick work to defer. **Approve & Start Next Task** starts a fresh agent session for the first unfinished selected task. After it stops, use **Start Next Task** (on the plan row, the Next task, or in the open plan) to continue in a fresh session, or **Send to Open Terminal** to type a one-line handoff into the agent terminal already open. Each dispatch writes the task's full prompt to `dispatch/task-N.md`, and the one-line handoff points at it. Starting again creates a new run ID; reports from earlier runs are ignored. Stop an older task session before resuming it to avoid concurrent code edits. Execution never automatically advances to another task.
 
 ## Files and ownership
 

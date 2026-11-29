@@ -109,6 +109,16 @@ import Testing
         _ = run
     }
 
+    @Test func aDispatchWritesThePromptSoAnOpenAgentCanTakeItInOneLine() throws {
+        let (folder, _, plan, run, _) = try dispatched()
+        defer { removeTemp(folder) }
+        let file = folder.appending(path: PlanWorkspace.promptPath(plan, step: plan.steps[0]))
+        let prompt = try String(contentsOf: file, encoding: .utf8)
+        #expect(prompt.contains(run.uuidString) && prompt.contains("checkpoints/task-1.json"))
+        let line = PlanWorkspace.taskLine(plan, step: plan.steps[0])
+        #expect(!line.contains("\n") && line.contains(PlanWorkspace.promptPath(plan, step: plan.steps[0])) && line.contains("task 1"))
+    }
+
     @Test func aCompletedCheckpointSaysWhyItIsNotCounted() {
         var c = PlanWorkspace.Checkpoint(plan: UUID(), revision: "1", task: "1", run: UUID(), status: .completed, summary: "Done", checks: ["ok"])
         #expect(PlanWorkspace.notCounted(c) == nil)

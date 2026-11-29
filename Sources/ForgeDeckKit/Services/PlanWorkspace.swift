@@ -180,12 +180,28 @@ public enum PlanWorkspace {
 
     struct Dispatch: Codable { var run: UUID; var revision: String; var started: Date }
 
-    public static func prepareTask(_ plan: FeaturePlan, step: FeaturePlan.Step, folder: String) throws -> UUID {
+    /// Records the dispatch and writes the task's full prompt next to it, so a running agent can be pointed at it in one line.
+    public static func prepareTask(_ plan: FeaturePlan, step: FeaturePlan.Step, folder: String, note: String? = nil) throws -> UUID {
         guard validID(step.id), !step.isDone, !step.isSkipped else { throw CocoaError(.fileWriteInvalidFileName) }
         let run = UUID()
         try write(JSONEncoder().encode(Dispatch(run: run, revision: revision(plan), started: .now)), folder: folder,
                   relative: path(plan) + "/dispatch/task-" + step.id + ".json")
+        try write(Data(taskPrompt(plan, step: step, run: run, note: note).utf8), folder: folder, relative: promptPath(plan, step: step))
         return run
+    }
+
+    /// Where `prepareTask` writes the task's prompt, relative to the project folder.
+    public static func promptPath(_ plan: FeaturePlan, step: FeaturePlan.Step) -> String {
+        path(plan) + "/dispatch/task-" + step.id + ".md"
+    }
+
+    /// One line that hands the next task to an agent already running in a terminal. It starts a fresh context
+    /// for the task and points at the prompt file, which holds the run ID and the checkpoint format.
+    public static func taskLine(_ plan: FeaturePlan, step: FeaturePlan.Step) -> String {
+        let title = step.title.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+        return "Next ForgeDeck task \(step.id) — \(title). The previous task is finished; set it aside. "
+            + "Read `\(promptPath(plan, step: step))` and follow it exactly: it has this task's run ID and checkpoint format. "
+            + "Work only on task \(step.id) and stop when its checkpoint is written."
     }
 
     public static func read(_ product: Product) -> [Report] { inspect(product).reports }
