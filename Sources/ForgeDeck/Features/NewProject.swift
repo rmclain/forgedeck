@@ -36,7 +36,7 @@ extension AppModel {
 
     func genesisChecklist(_ product: Product) -> GenesisChecklist {
         var inputs = GenesisChecklist.Inputs()
-        inputs.agentName = AgentCatalog.name(portfolio.settings.aiAgentProgram)
+        inputs.agentName = AgentCatalog.name(portfolio.agentProgram(for: product))
         inputs.blueprint = blueprint(product)
         inputs.agentRunning = product.isDemo || isAgentWorking(product)
         inputs.scaffoldRunning = genesisScaffolds[product.id]?.isRunning == true
@@ -300,15 +300,22 @@ struct NewProjectSheet: View {
     @State private var installed: Set<String>?
     @State private var creating = false
     @State private var error: String?
+    /// The agent and model the product starts with. "" until the sheet appears, then the one in Settings.
+    @State private var program = ""
+    @State private var agentModel = ""
     @FocusState private var nameFocused: Bool
 
-    private var agent: String { AgentCatalog.name(model.portfolio.settings.aiAgentProgram) }
-    private var agentInstalled: Bool { installed?.contains(model.portfolio.settings.aiAgentProgram) ?? true }
+    private var chosenProgram: String { program.isEmpty ? model.portfolio.settings.aiAgentProgram : program }
+    private var agent: String { AgentCatalog.name(chosenProgram) }
+    private var agentInstalled: Bool { installed?.contains(chosenProgram) ?? true }
     private var starter: GenesisStarter? { mode == .starter ? GenesisStarter.find(starterID) : nil }
 
     private var request: GenesisRequest {
         GenesisRequest(name: name, idea: idea, parent: parent, folder: folder, preference: mode == .agent ? preference : "",
-                       starter: starter, useExistingFolder: useExisting, initializeGit: initializeGit)
+                       starter: starter, useExistingFolder: useExisting, initializeGit: initializeGit,
+                       // The Settings agent with no model of its own keeps following Settings.
+                       agentProgram: chosenProgram == model.portfolio.settings.aiAgentProgram && agentModel.isEmpty ? nil : chosenProgram,
+                       agentModel: agentModel.isEmpty ? nil : agentModel)
     }
 
     private var destination: GenesisDestination { ProjectGenesis.check(request, existing: model.portfolio.products) }
@@ -342,6 +349,7 @@ struct NewProjectSheet: View {
         }
         .onAppear {
             if parent.isEmpty { parent = model.defaultProjectParent }
+            if program.isEmpty { program = model.portfolio.settings.aiAgentProgram }
             if let preset = Self.preset {
                 mode = preset
                 parent = "/tmp"
@@ -352,8 +360,8 @@ struct NewProjectSheet: View {
             nameFocused = true
         }
         .task {
-            let program = model.portfolio.settings.aiAgentProgram
-            installed = await Task.detached { Set(ProjectGenesis.installedTools() + (ExecutableLocator.find(program) != nil ? [program] : [])) }.value
+            let agents = AgentCatalog.all.map(\.program)
+            installed = await Task.detached { Set(ProjectGenesis.installedTools() + agents.filter { ExecutableLocator.find($0) != nil }) }.value
         }
     }
 
@@ -441,8 +449,35 @@ struct NewProjectSheet: View {
         }
     }
 
+    /// The agent and model this product starts with: planning, building, and every session after.
+    private var agentChoice: some View {
+        let inherited = model.portfolio.settings.model(for: chosenProgram)
+        return VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(spacing: Space.md) {
+                Text("Agent").kitType(.labelMedium)
+                Picker("Agent", selection: Binding(get: { chosenProgram }, set: { program = $0; agentModel = "" })) {
+                    ForEach(AgentCatalog.all) { spec in
+                        let isInstalled = installed?.contains(spec.program) ?? true
+                        Text(isInstalled ? spec.name : "\(spec.name) (not installed)").tag(spec.program)
+                    }
+                }
+                .labelsHidden().fixedSize()
+                .help("The AI agent that plans, builds, and later starts in this project. Change it any time in the product's Development tab.")
+                Text("Model").kitType(.labelMedium)
+                AgentModelPicker(agent: chosenProgram, current: agentModel, set: { agentModel = $0 },
+                                 defaultLabel: inherited.map { "Settings (\($0))" } ?? "Agent default", labeled: false)
+                Spacer(minLength: 0)
+            }
+            Text(chosenProgram == model.portfolio.settings.aiAgentProgram && agentModel.isEmpty
+                 ? "Follows Settings › Agents until you pick another agent or model."
+                 : "Kept for this project only. Settings stays as it is.")
+                .kitType(.meta, Ink.text3)
+        }
+    }
+
     private var setup: some View {
         VStack(alignment: .leading, spacing: Space.md) {
+            agentChoice
             SegmentedPill(options: [(Mode.agent, "\(agent) recommends"), (.starter, "I'll pick a starter")], selection: $mode, stretch: true)
             switch mode {
             case .agent:
@@ -451,7 +486,7 @@ struct NewProjectSheet: View {
                         KitField(placeholder: "Next.js with PostgreSQL", text: $preference)
                     }
                     if !agentInstalled {
-                        Text("\(agent) isn't installed. Pick a starter, or choose another agent in Settings › Agents.").kitType(.meta, Ink.warn)
+                        Text("\(agent) isn't installed. Choose another agent above, or pick a starter.").kitType(.meta, Ink.warn)
                     }
                     steps(["Makes the folder\(initializeGit ? " and a Git repository" : "") and adds \(name.isEmpty ? "the product" : name) to \(Brand.name)",
                            "\(agent) researches the stack and writes a blueprint: stack, structure, environments, variables",

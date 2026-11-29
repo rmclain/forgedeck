@@ -180,9 +180,13 @@ public struct GenesisRequest: Sendable, Equatable {
     public var useExistingFolder: Bool
     public var initializeGit: Bool
     public var group: String
+    /// The agent the product starts with, and its model. nil follows Settings.
+    public var agentProgram: String?
+    public var agentModel: String?
 
     public init(name: String, idea: String, parent: String, folder: String, preference: String = "", starter: GenesisStarter? = nil,
-                useExistingFolder: Bool = false, initializeGit: Bool = true, group: String = "Products") {
+                useExistingFolder: Bool = false, initializeGit: Bool = true, group: String = "Products",
+                agentProgram: String? = nil, agentModel: String? = nil) {
         self.name = name
         self.idea = idea
         self.parent = parent
@@ -192,6 +196,8 @@ public struct GenesisRequest: Sendable, Equatable {
         self.useExistingFolder = useExistingFolder
         self.initializeGit = initializeGit
         self.group = group
+        self.agentProgram = agentProgram
+        self.agentModel = agentModel
     }
 
     public var usesAgent: Bool { starter == nil }
@@ -415,6 +421,11 @@ public enum ProjectGenesis {
                                    phase: request.usesAgent ? .planning : .building, createdAt: now)
         if let starter = request.starter, !starter.needsEmptyFolder { record.scaffoldExit = 0 }
         product.genesis = record
+        let program = request.agentProgram?.trimmingCharacters(in: .whitespaces) ?? ""
+        if !program.isEmpty { product.agentProgram = program }
+        let model = request.agentModel?.trimmingCharacters(in: .whitespaces) ?? ""
+        // A model belongs to one agent, so it is kept only with the agent it was chosen for.
+        if !model.isEmpty, !program.isEmpty { product.agentModels = [program: model] }
         return product
     }
 

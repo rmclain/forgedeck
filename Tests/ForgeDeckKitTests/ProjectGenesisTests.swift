@@ -118,6 +118,20 @@ import Testing
         #expect(product.genesis?.scaffoldExit == nil && product.genesis?.phase == .building)
     }
 
+    @Test func theChosenAgentAndModelStayWithTheNewProduct() {
+        let creation = GenesisCreation(path: "/tmp/desk", createdFolder: true, gitInitialized: true, wroteFiles: [], notes: [])
+        let chosen = ProjectGenesis.product(for: GenesisRequest(name: "Desk", idea: "x", parent: "/tmp", folder: "desk",
+                                                                agentProgram: "codex", agentModel: " gpt-5.5 "), creation: creation, existing: [])
+        #expect(chosen.agentProgram == "codex" && chosen.agentModels == ["codex": "gpt-5.5"])
+        var portfolio = Portfolio()
+        #expect(portfolio.agentProgram(for: chosen) == "codex" && portfolio.agentModel(for: chosen) == "gpt-5.5")
+        let following = ProjectGenesis.product(for: GenesisRequest(name: "Desk", idea: "x", parent: "/tmp", folder: "desk", agentModel: "opus"),
+                                               creation: creation, existing: [])
+        #expect(following.agentProgram == nil && following.agentModels == nil, "a model without an agent follows Settings")
+        portfolio.settings.aiAgentProgram = "claude"
+        #expect(portfolio.agentProgram(for: following) == "claude")
+    }
+
     @Test func aFailedGitStillCreatesTheProjectWithANote() async throws {
         let root = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: root) }
