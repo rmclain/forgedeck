@@ -52,6 +52,8 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
     public var revisions: Int?
     public var executedAt: Date?
     public var doneAt: Date?
+    /// Start the next task on its own when the current one reports completed. Optional, so older plans load unchanged.
+    public var autoContinue: Bool?
 
     public init(id: UUID = UUID(), request: String, issueID: UUID? = nil, createdAt: Date = .now) {
         self.id = id
@@ -72,6 +74,13 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
     }
 
     public var chosenSteps: [Step] { steps.filter { !$0.isSkipped } }
+
+    /// The task to start on its own after a task finished: only while executing with Continue automatically on.
+    /// A blocked, paused, unreadable, or not-counted checkpoint never finishes a task, so the plan stops there.
+    public var taskToContinue: Step? {
+        guard autoContinue == true, phase == .executing else { return nil }
+        return chosenSteps.first { !$0.isDone }
+    }
     public var progress: (done: Int, total: Int) { (chosenSteps.filter(\.isDone).count, chosenSteps.count) }
 }
 

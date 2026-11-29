@@ -117,6 +117,22 @@ import Testing
         #expect(IssueReports.parseReport(Data("{}".utf8)) == nil)
     }
 
+    @Test func continuingAutomaticallyPicksTheNextChosenTaskOnlyWhenOn() {
+        var plan = executing()
+        #expect(plan.taskToContinue == nil)
+        plan.autoContinue = true
+        #expect(plan.taskToContinue?.id == "1")
+        plan.steps[0].doneAt = .now
+        #expect(plan.taskToContinue?.id == "2")
+        plan.steps[1].doneAt = .now
+        #expect(plan.taskToContinue == nil, "step 3 is left out, so nothing is left")
+        plan.phase = .done
+        #expect(plan.taskToContinue == nil)
+        let old = Data(#"{"request":"x","phase":"executing","createdAt":0,"requestedAt":0,"steps":[],"id":"\#(UUID().uuidString)"}"#.utf8)
+        let decoder = JSONDecoder()
+        #expect((try? decoder.decode(FeaturePlan.self, from: old))?.autoContinue == nil)
+    }
+
     @Test func leftOutStepsBecomeIssues() {
         let issues = FeaturePlans.issuesForSkippedSteps(executing())
         #expect(issues.map(\.title) == ["Switcher"] && issues[0].notes.contains("Left out of the plan"))

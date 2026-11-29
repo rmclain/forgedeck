@@ -184,6 +184,31 @@ extension AppModel {
         } else if let current = result.plans.first(where: { $0.phase == .executing }) {
             show("\(current.progress.done) of \(current.progress.total) steps done in \u{201C}\(current.name)\u{201D}.")
         }
+        continuePlans(before: plans, after: result.plans, in: productID)
+    }
+
+    /// For each plan set to continue automatically whose task just finished: ends the finished task's terminal
+    /// and starts the next task in a fresh session.
+    private func continuePlans(before: [FeaturePlan], after: [FeaturePlan], in productID: UUID) {
+        for plan in after {
+            guard let next = plan.taskToContinue, let old = before.first(where: { $0.id == plan.id }),
+                  old.progress.done < plan.progress.done, let product = product(productID) else { continue }
+            let open = terminals.sessions(for: productID)
+            let finished = open.filter { $0.title.hasPrefix("Task:") && $0.isRunning }
+            startNextPlanTask(plan, in: product)
+            guard let started = terminals.sessions(for: productID).last(where: { session in !open.contains { $0 === session } }) else { continue }
+            // The finished agent is idle at its prompt; its report is in the plan, so its terminal can go.
+            for session in finished { terminals.close(session) }
+            terminals.select(started)
+            record("plan.task.continue", product: product, detail: "task=\(next.id)")
+            show("Task finished. Started task \(next.id) of \(plan.progress.total) automatically: \(next.title)")
+        }
+    }
+
+    func setAutoContinue(_ plan: FeaturePlan, _ on: Bool, in product: Product) {
+        guard !product.isDemo else { return }
+        updatePlan(plan.id, in: product.id) { $0.autoContinue = on ? true : nil }
+        record("plan.autocontinue", product: product, detail: on ? "on" : "off")
     }
 
     /// Saves the person's choices, turns the left-out steps into issues, and marks the plan executing.
@@ -443,16 +468,22 @@ struct PlanRows: View {
         let open = !collapsed.contains(plan.id)
         let next = plan.chosenSteps.first { !$0.isDone }?.id
         VStack(alignment: .leading, spacing: Space.xs) {
-            Button {
-                if open { collapsed.insert(plan.id) } else { collapsed.remove(plan.id) }
-            } label: {
-                HStack(spacing: Space.xs) {
-                    Icon(open ? .chevronDown : .chevronRight, size: 9)
-                    Text(open ? "Hide tasks" : "Show \(plan.steps.count) tasks")
+            HStack(spacing: Space.lg) {
+                Button {
+                    if open { collapsed.insert(plan.id) } else { collapsed.remove(plan.id) }
+                } label: {
+                    HStack(spacing: Space.xs) {
+                        Icon(open ? .chevronDown : .chevronRight, size: 9)
+                        Text(open ? "Hide tasks" : "Show \(plan.steps.count) tasks")
+                    }
                 }
+                .buttonStyle(.kit(.link))
+                .accessibilityLabel(open ? "Hide the plan's tasks" : "Show the plan's \(plan.steps.count) tasks")
+                Toggle("Continue automatically", isOn: Binding(get: { plan.autoContinue == true },
+                                                               set: { model.setAutoContinue(plan, $0, in: product) }))
+                    .toggleStyle(.checkbox).kitType(.meta, Ink.text2).disabled(product.isDemo)
+                    .help("When a task reports completed, close its terminal and start the next task in a fresh session. Stops at a blocked, paused, or unreadable checkpoint.")
             }
-            .buttonStyle(.kit(.link))
-            .accessibilityLabel(open ? "Hide the plan's tasks" : "Show the plan's \(plan.steps.count) tasks")
             if open {
                 ForEach(plan.steps) { step in
                     let status = taskStatus(step, in: plan, next: next)
@@ -573,6 +604,10 @@ struct PlanSheet: View {
                     .help("Send the ticked steps and your notes to \(agent)")
                 } else if plan?.phase == .executing, let plan, let product {
                     Button("Close") { model.sheet = nil }.buttonStyle(.kit(.ghost))
+                    Toggle("Continue automatically", isOn: Binding(get: { plan.autoContinue == true },
+                                                                   set: { model.setAutoContinue(plan, $0, in: product) }))
+                        .toggleStyle(.checkbox).kitType(.label, Ink.text2).disabled(product.isDemo)
+                        .help("When a task reports completed, start the next one in a fresh session")
                     Spacer(minLength: Space.sm)
                     Button("Send to Open Terminal") {
                         model.sheet = nil
