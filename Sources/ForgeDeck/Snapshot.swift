@@ -123,6 +123,7 @@ enum Snapshot {
             Shot(name: "sheet-new-project") { $0.paletteOpen = false; NewProjectSheet.preset = nil; $0.sheet = .newProject },
             Shot(name: "sheet-new-project-filled") { NewProjectSheet.preset = .agent; $0.sheet = .newProject },
             Shot(name: "sheet-new-project-starter") { NewProjectSheet.preset = .starter; $0.sheet = .newProject },
+            Shot(name: "sheet-new-project-kickoff") { NewProjectSheet.preset = .agent; NewProjectSheet.presetKickoff = true; $0.sheet = .newProject },
             Shot(name: "product-setup") { model in
                 guard let orbit = model.products.first(where: { $0.slug == "orbit-crm" }) else { return }
                 model.update(orbit.id) { $0.genesis = DemoFixtures.genesis() }

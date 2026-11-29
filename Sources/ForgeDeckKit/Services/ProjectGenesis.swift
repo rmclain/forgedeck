@@ -183,10 +183,12 @@ public struct GenesisRequest: Sendable, Equatable {
     /// The agent the product starts with, and its model. nil follows Settings.
     public var agentProgram: String?
     public var agentModel: String?
+    /// A full kickoff prompt. When set, the agent turns it into a feature plan of tasks instead of writing a blueprint.
+    public var kickoff: String?
 
     public init(name: String, idea: String, parent: String, folder: String, preference: String = "", starter: GenesisStarter? = nil,
                 useExistingFolder: Bool = false, initializeGit: Bool = true, group: String = "Products",
-                agentProgram: String? = nil, agentModel: String? = nil) {
+                agentProgram: String? = nil, agentModel: String? = nil, kickoff: String? = nil) {
         self.name = name
         self.idea = idea
         self.parent = parent
@@ -198,6 +200,21 @@ public struct GenesisRequest: Sendable, Equatable {
         self.group = group
         self.agentProgram = agentProgram
         self.agentModel = agentModel
+        self.kickoff = kickoff
+    }
+
+    /// The kickoff prompt, trimmed, or nil when there is none or a starter was picked.
+    public var kickoffPrompt: String? {
+        guard starter == nil, let text = kickoff?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
+
+    /// One line for the product and the README: the first line of the idea, or the kickoff prompt's first heading or line.
+    public var summaryLine: String {
+        let source = kickoffPrompt ?? idea.trimmingCharacters(in: .whitespacesAndNewlines)
+        let line = source.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#*> \t")) }
+            .first { !$0.isEmpty } ?? ""
+        return String(line.prefix(140))
     }
 
     public var usesAgent: Bool { starter == nil }
@@ -254,6 +271,9 @@ public enum ProjectGenesis {
         var warnings: [String] = []
         let name = request.trimmedName
         if name.isEmpty { problems.append("Give the project a name.") }
+        if let kickoff = request.kickoffPrompt, kickoff.count > PlanWorkspace.maxBriefCharacters {
+            problems.append("The kickoff prompt is longer than 250,000 characters. Split it into separate plans.")
+        }
         if name.count > 60 || name.contains(where: \.isNewline) { problems.append("Keep the name to one line of 60 characters or fewer.") }
 
         let folder = request.folder.trimmingCharacters(in: .whitespaces)
@@ -380,7 +400,9 @@ public enum ProjectGenesis {
         let idea = request.idea.trimmingCharacters(in: .whitespacesAndNewlines)
         let firstLine = idea.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         var files: [String: String] = [:]
-        files["README.md"] = "# \(name)\n" + (idea.isEmpty ? "" : "\n\(idea)\n")
+        // A kickoff prompt can be pages long and stays in the plan's brief; the README gets its first line.
+        let about = request.kickoffPrompt == nil ? idea : request.summaryLine
+        files["README.md"] = "# \(name)\n" + (about.isEmpty ? "" : "\n\(about)\n")
         var ignore = [".DS_Store", ".env", ".env.*", "!.env.example"]
         ignore += request.starter?.gitignore ?? []
         files[".gitignore"] = ignore.joined(separator: "\n") + "\n"
@@ -406,7 +428,7 @@ public enum ProjectGenesis {
         var product = Product(name: request.trimmedName, group: request.group.isEmpty ? "Products" : request.group)
         product.slug = Slug.unique(product.name, taken: Set(existing.map(\.slug)))
         let idea = request.idea.trimmingCharacters(in: .whitespacesAndNewlines)
-        product.tagline = String((idea.split(whereSeparator: \.isNewline).first.map(String.init) ?? "").prefix(140))
+        product.tagline = request.summaryLine
         product.lifecycle = .idea
         product.stack = request.starter?.stack ?? []
         product.environments = [ProductEnvironment(name: "Local", tier: .development)]
@@ -420,7 +442,8 @@ public enum ProjectGenesis {
                                    starter: request.starter?.id, usesAgent: request.usesAgent,
                                    phase: request.usesAgent ? .planning : .building, createdAt: now)
         if let starter = request.starter, !starter.needsEmptyFolder { record.scaffoldExit = 0 }
-        product.genesis = record
+        // A kickoff prompt becomes a feature plan; there is no blueprint to wait for.
+        product.genesis = request.kickoffPrompt == nil ? record : nil
         let program = request.agentProgram?.trimmingCharacters(in: .whitespaces) ?? ""
         if !program.isEmpty { product.agentProgram = program }
         let model = request.agentModel?.trimmingCharacters(in: .whitespaces) ?? ""

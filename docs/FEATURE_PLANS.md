@@ -28,3 +28,7 @@ A completed report advances progress only if it includes a summary and checks, a
 The existing file watcher imports updates while an agent session runs, and reads once more when it exits. Refresh reads them too. Invalid, oversized, stale, mismatched, symlinked, or secret-looking reports are ignored. History preserves reports the app observed, not every intermediate write between polls. If an agent crashes without a checkpoint, no completion is inferred.
 
 A task launch is a fresh session: it receives file references and reporting instructions instead of the original brief or the entire plan. Actual token use still depends on what the coding agent reads. Files are local to the repository and can be included by Git; apply the repository's normal policy for generated `.forgedeck` files.
+
+## Starting a new project from a kickoff prompt
+
+In **New Project**, choose **Paste a kickoff prompt** instead of **Describe the idea**. ForgeDeck makes the folder (and Git repository) and the product, then asks the chosen agent to turn the prompt into a feature plan, the same way the Plans tab does. There is no blueprint step: the plan's tasks cover the setup. The prompt is kept in full as the plan's brief (up to 250,000 characters); the README and the product's tagline get only its first line.
