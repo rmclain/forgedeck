@@ -228,6 +228,16 @@ extension AppModel {
         sheet = nil
     }
 
+    /// Sends the plan file's problems to the planning agent, so it fixes the file instead of saying the plan is ready.
+    func askAgentToFixPlan(_ plan: FeaturePlan, in product: Product, problems: [String]) {
+        guard !product.isDemo, plan.phase == .planning, !problems.isEmpty else { return }
+        let line = FeaturePlans.fixMessage(plan, problems: problems)
+        let issues = plan.linkedIssueIDs.compactMap { id in product.issues?.first { $0.id == id } }
+        sendToAgent(product, line: line, prompt: FeaturePlans.planPrompt(plan, issues: issues, product: product) + "\n\n" + line,
+                    title: "Plan: " + shortTitle(plan.name), audit: "plan.fix",
+                    done: "Sent the plan file's problem to \(AgentCatalog.name(portfolio.agentProgram(for: product))).")
+    }
+
     /// Types one line into the product's running agent and presses Return; with no agent running, starts one.
     private func sendToAgent(_ product: Product, line: String, prompt: String, title: String, audit: String, done: String) {
         guard let current = self.product(product.id), let checkout = checkout(for: current) else { return }
@@ -320,8 +330,13 @@ struct PlanRows: View {
                 if let summary = plan.summary, plan.phase != .planning { Text(summary).kitType(.meta, Ink.text2).lineLimit(2) }
                 Text(meta(plan)).kitType(.meta, Ink.text3)
                 if !problems.isEmpty {
-                    Text("The plan file has a problem: \(problems[0]) Tell the agent in its terminal.")
-                        .kitType(.meta, Ink.warn).fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                        Text("The plan file has a problem: \(problems[0])")
+                            .kitType(.meta, Ink.warn).fixedSize(horizontal: false, vertical: true)
+                        Button("Send to Agent") { model.askAgentToFixPlan(plan, in: product, problems: problems) }
+                            .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                            .help("Types the problem into the planning agent's terminal so it fixes the plan file")
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
