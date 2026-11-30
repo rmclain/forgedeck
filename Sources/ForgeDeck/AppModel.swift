@@ -565,6 +565,7 @@ final class AppModel {
         catch { show("Could not preserve checkpoint history: \(error.localizedDescription)", isError: true) }
         planCheckpoints[product.id] = checkpoints
         applyPlanProgress(PlanWorkspace.completionReports(checkpoints), to: product.id)
+        resumePausedTasks(checkpoints, in: product.id)
         applyIssueReports(issueReports, to: product.id)
         if blueprintFiles[product.id] != blueprint { blueprintFiles[product.id] = blueprint }
         if environmentFiles[product.id] != proposals { environmentFiles[product.id] = proposals }

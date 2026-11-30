@@ -119,6 +119,43 @@ import Testing
         #expect(!line.contains("\n") && line.contains(PlanWorkspace.promptPath(plan, step: plan.steps[0])) && line.contains("task 1"))
     }
 
+    @Test func aTaskPausedWithItsContextFullIsPickedUpAgainOnlyWhenContinuingAndUnderTheLimit() throws {
+        let (folder, product, plan, run, url) = try dispatched()
+        defer { removeTemp(folder) }
+        var checkpoint = PlanWorkspace.Checkpoint(plan: plan.id, revision: PlanWorkspace.revision(plan), task: "1", run: run, status: .paused,
+                                                  summary: "Half the audit", nextAction: "Audit Assets/Art")
+        try JSONEncoder().encode(checkpoint).write(to: url)
+        let reports = PlanWorkspace.read(product)
+        #expect(PlanWorkspace.taskToResume(plan, reports: reports) == nil, "Continue automatically is off")
+        var on = plan
+        on.autoContinue = true
+        #expect(PlanWorkspace.taskToResume(on, reports: reports)?.id == "1")
+        on.steps[0].resumes = PlanWorkspace.maxResumes
+        #expect(PlanWorkspace.taskToResume(on, reports: reports) == nil, "paused too often: left to the person")
+        on.steps[0].resumes = 1
+        checkpoint.status = .blocked
+        try JSONEncoder().encode(checkpoint).write(to: url)
+        #expect(PlanWorkspace.taskToResume(on, reports: PlanWorkspace.read(product)) == nil, "blocked waits for the person")
+        // Picking it up again is a new dispatch, so the old pause no longer counts and can't start it twice.
+        checkpoint.status = .paused
+        try JSONEncoder().encode(checkpoint).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-5)], ofItemAtPath: url.path)
+        _ = try PlanWorkspace.prepareTask(on, step: on.steps[0], folder: folder.path)
+        #expect(PlanWorkspace.taskToResume(on, reports: PlanWorkspace.read(product)) == nil)
+        let prompt = PlanWorkspace.taskPrompt(on, step: on.steps[0], run: run)
+        #expect(prompt.contains("status paused") && prompt.contains("log file") && prompt.contains("search it"))
+    }
+
+    @Test func handoffsStayShortAndPointAtTheFullReport() {
+        let plan = FeaturePlan(request: "brief")
+        let long = PlanWorkspace.Checkpoint(plan: plan.id, revision: "1", task: "8", run: UUID(), status: .blocked,
+                                            summary: String(repeating: "Input actions rebuilt.\n", count: 200), nextAction: "Play it")
+        let short = PlanWorkspace.Checkpoint(plan: plan.id, revision: "1", task: "7", run: UUID(), status: .completed, summary: "Arena built.")
+        let text = PlanWorkspace.handoffs([short, long], plan: plan)
+        #expect(text.contains("## Task 7 · completed\n\nArena built.") && text.contains("Next: Play it"))
+        #expect(text.contains("(full: checkpoints/task-8.json)") && text.count < 2 * PlanWorkspace.handoffLimit)
+    }
+
     @Test func aCompletedCheckpointSaysWhyItIsNotCounted() {
         var c = PlanWorkspace.Checkpoint(plan: UUID(), revision: "1", task: "1", run: UUID(), status: .completed, summary: "Done", checks: ["ok"])
         #expect(PlanWorkspace.notCounted(c) == nil)

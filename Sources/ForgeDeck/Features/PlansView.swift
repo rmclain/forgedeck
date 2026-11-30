@@ -228,6 +228,45 @@ extension AppModel {
         }
     }
 
+    /// For each plan set to continue automatically whose current task the agent paused (its context ran low):
+    /// ends that terminal and picks the task up again in a fresh session, from its checkpoint, up to a limit.
+    func resumePausedTasks(_ reports: [PlanWorkspace.Report], in productID: UUID) {
+        guard let product = product(productID), !product.isDemo else { return }
+        for plan in product.plans ?? [] {
+            guard let step = PlanWorkspace.taskToResume(plan, reports: reports) else { continue }
+            let count = (step.resumes ?? 0) + 1
+            updatePlan(plan.id, in: productID) { plan in
+                if let index = plan.steps.firstIndex(where: { $0.id == step.id }) { plan.steps[index].resumes = count }
+            }
+            restartPlanTask(plan, in: self.product(productID) ?? product, announce: false)
+            record("plan.task.resume", product: product, detail: "task=\(step.id) count=\(count)")
+            show("Task \(step.id) paused with its context nearly full. Picked it up again in a fresh session (\(count) of \(PlanWorkspace.maxResumes)).")
+        }
+    }
+
+    /// Ends the current task's terminal and starts the same task in a fresh session, which continues from its checkpoint.
+    func restartPlanTask(_ plan: FeaturePlan, in product: Product, announce: Bool = true) {
+        guard !product.isDemo else { return }
+        for session in terminals.sessions(for: product.id) where session.title.hasPrefix("Task:") && session.isRunning {
+            terminals.close(session)
+        }
+        startNextPlanTask(plan, in: product)
+        if announce, let step = plan.chosenSteps.first(where: { !$0.isDone }) {
+            record("plan.task.restart", product: product, detail: "task=\(step.id)")
+        }
+    }
+
+    /// The person checked the task themselves (a manual play test the agent can't run): count it as done, and
+    /// go on to the next task when the plan continues automatically.
+    func markTaskDone(_ plan: FeaturePlan, step: FeaturePlan.Step, in product: Product) {
+        guard !product.isDemo else { return }
+        let reported = planCheckpoints[product.id]?.last { $0.checkpoint.plan == plan.id && $0.checkpoint.task == step.id }?.checkpoint.summary
+        let summary = "Marked done by you." + (reported.map { " Agent reported: " + $0 } ?? "")
+        record("plan.task.markdone", product: product, detail: "task=\(step.id)")
+        applyPlanProgress([IssueReports.Report(entries: [], steps: [.init(plan: plan.id.uuidString, step: step.id, summary: summary)], written: .now)],
+                          to: product.id)
+    }
+
     func setAutoContinue(_ plan: FeaturePlan, _ on: Bool, in product: Product) {
         guard !product.isDemo else { return }
         updatePlan(plan.id, in: product.id) { $0.autoContinue = on ? true : nil }
@@ -511,7 +550,7 @@ struct PlanRows: View {
                 Toggle("Continue automatically", isOn: Binding(get: { plan.autoContinue == true },
                                                                set: { model.setAutoContinue(plan, $0, in: product) }))
                     .toggleStyle(.checkbox).kitType(.meta, Ink.text2).disabled(product.isDemo)
-                    .help("When a task reports completed, close its terminal and start the next task in a fresh session. Stops at a blocked, paused, or unreadable checkpoint.")
+                    .help("When a task reports completed, close its terminal and start the next task in a fresh session. A task paused with its context nearly full starts again in a fresh session. Stops at a blocked or unreadable checkpoint.")
             }
             if open {
                 ForEach(plan.steps) { step in
@@ -532,6 +571,13 @@ struct PlanRows: View {
                             Button("Start") { model.startNextPlanTask(plan, in: product) }
                                 .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
                                 .help("Start a fresh agent session for task \(step.id)")
+                        } else if step.id == next {
+                            Button("Restart") { model.restartPlanTask(plan, in: product) }
+                                .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                                .help("Close task \(step.id)'s terminal and pick the task up again in a fresh session, from its checkpoint. Use it when the agent's context is full.")
+                            Button("Mark Done") { model.markTaskDone(plan, step: step, in: product) }
+                                .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                                .help("You checked task \(step.id) yourself: count it as done and go on to the next task")
                         }
                     }
                     .accessibilityElement(children: .combine)
@@ -553,7 +599,9 @@ struct PlanRows: View {
         if let checkpoint = report?.checkpoint {
             switch checkpoint.status {
             case .working: return ("Working", .accent, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
-            case .blocked: return ("Blocked", .warn, checkpoint.blockers.joined(separator: "; "))
+            case .blocked:
+                let next = checkpoint.nextAction.isEmpty ? "" : "\nNext: " + checkpoint.nextAction
+                return ("Blocked", .warn, checkpoint.blockers.joined(separator: "; ") + next)
             case .paused: return ("Paused", .muted, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
             case .completed:
                 if let why = PlanWorkspace.notCounted(checkpoint) { return ("Reported done, not counted", .warn, "Not counted because \(why).") }

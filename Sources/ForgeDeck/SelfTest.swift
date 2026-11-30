@@ -444,6 +444,25 @@ enum SelfTest {
             let saved = try JSONDecoder().decode(FeaturePlan.self, from: Data(contentsOf: folder.appending(path: PlanWorkspace.path(executing) + "/plan.json")))
             check("workspace progress survives reopening", saved.phase == .done && saved.steps.first?.isDone == true)
         } catch { check("checkpoint round trip", false, error.localizedDescription) }
+
+        // A task that only the person can finish (a manual play test) waits as blocked until they mark it done.
+        model.importFeaturePlan(brief: "Manual check", json: "{\"title\":\"Needs a person\",\"steps\":[{\"id\":\"1\",\"title\":\"Play it\"}]}",
+                                product: model.product(product.id) ?? product)
+        guard let manual = model.product(product.id)?.plans?.last,
+              let running = model.recordExecution(manual.id, in: model.product(product.id) ?? product, skipped: [], notes: [:]),
+              let first = running.steps.first else { return check("a plan for the manual check", false) }
+        do {
+            try PlanWorkspace.save(running, folder: folder.path)
+            let run = try PlanWorkspace.prepareTask(running, step: first, folder: folder.path)
+            let blocked = PlanWorkspace.Checkpoint(plan: running.id, revision: PlanWorkspace.revision(running), task: "1", run: run, status: .blocked,
+                                                   summary: "Built; needs a play test", checks: ["tests: passed"], blockers: ["Manual play test"])
+            try JSONEncoder().encode(blocked).write(to: folder.appending(path: PlanWorkspace.path(running) + "/checkpoints/task-1.json"))
+            await model.reloadAgentFiles(model.product(product.id) ?? product)
+            check("a blocked task stays open", model.plan(running.id, in: product.id)?.phase == .executing)
+            model.markTaskDone(running, step: first, in: model.product(product.id) ?? product)
+            let marked = model.plan(running.id, in: product.id)
+            check("the person can mark a blocked task done", marked?.phase == .done && marked?.steps.first?.summary?.hasPrefix("Marked done by you") == true)
+        } catch { check("manual check round trip", false, error.localizedDescription) }
     }
 
     /// The agent's done report moves an item it was started on to Done, and a reopened item stays open.

@@ -20,6 +20,8 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         /// Reported by the agent while executing.
         public var doneAt: Date?
         public var summary: String?
+        /// How many times ForgeDeck picked the task up again in a fresh session after its agent paused it.
+        public var resumes: Int?
 
         public init(id: String, title: String, detail: String? = nil, files: [String]? = nil, optional: Bool? = nil) {
             self.id = id
@@ -312,7 +314,8 @@ public enum FeaturePlans {
                   "    \"steps\": [{\"id\": \"1\", \"title\": \"What this step does\", \"detail\": \"What changes and how you'll check it\", "
                       + "\"files\": [\"src/example.ts\"], \"optional\": false}],",
                   "    \"questions\": [\"Anything still open\"], \"risks\": [\"What could break\"]}",
-                  "   Steps go in the order you would do them, each small enough to finish and test on its own, usually 3 to 12. Include explicit acceptance criteria and dependencies in each detail. Put essential cross-task constraints in summary. "
+                  "   Steps go in the order you would do them, usually 3 to 12. Each step is one agent session: one context window, so keep it to one area of the code "
+                      + "and a handful of files, finished and tested on its own. Split anything bigger into more steps. Include explicit acceptance criteria and dependencies in each detail. Put essential cross-task constraints in summary. "
                       + "Ids are \"1\", \"2\", and so on. Files are paths relative to this folder. Mark a step optional when the feature works without it.",
                   "   The person reviews it in \(Brand.name), unticks steps they don't want, and adds notes.",
                   "4. Then say the plan is ready in \(Brand.name) and stop. Until \(Brand.name) or the person gives the go-ahead, change no code and no file other than `\(relativePath)`.",

@@ -4,6 +4,16 @@ Open a product's **Plans** tab and paste a feature brief (up to 250,000 characte
 
 Review the proposed tasks, add notes, and untick work to defer. **Approve & Start Next Task** starts a fresh agent session for the first unfinished selected task. After it stops, use **Start Next Task** (on the plan row, the Next task, or in the open plan) to continue in a fresh session, or **Send to Open Terminal** to type a one-line handoff into the agent terminal already open. Each dispatch writes the task's full prompt to `dispatch/task-N.md`, and the one-line handoff points at it. Starting again creates a new run ID; reports from earlier runs are ignored. Stop an older task session before resuming it to avoid concurrent code edits. Execution advances to another task on its own only when **Continue automatically** is ticked on the plan: when a task's checkpoint reports completed and counts, ForgeDeck closes that task's terminal and starts the next task in a fresh session. A blocked, paused, unreadable, or not-counted checkpoint stops it there.
 
+## Keeping each task inside one context window
+
+A task runs in its own session, so its context starts empty. What fills it is the task itself, so ForgeDeck keeps each session lean:
+
+- The planning prompt asks for tasks that fit one agent session: one area of the code and a handful of files. Bigger work becomes more tasks.
+- The task prompt tells the agent to search `brief.md` and logs instead of reading them whole, to send long build and test output to a log file and read only the summary and errors, and to update its checkpoint after each milestone.
+- `decisions.md` keeps a short handoff per task (700 characters), with a pointer to the task's full checkpoint. Every task reads it, so it stays small as the plan grows.
+- When a task won't fit (its context was compacted or is mostly used), the agent stops at a clean point and writes status `paused` with an exact `nextAction`. With **Continue automatically** on, ForgeDeck closes that terminal and starts the same task in a fresh session, which continues from the checkpoint. It does this up to 3 times per task (`PlanWorkspace.maxResumes`), then leaves the task to the person.
+- On the current task's row, **Restart** closes its terminal and picks the task up again in a fresh session, for a session whose context is full. **Mark Done** counts the task as done when the person checked it themselves, such as a manual play test the agent reported as blocked; the plan then goes on to the next task.
+
 ## Files and ownership
 
 Each plan gets `.forgedeck/plans/<UUID>/` in the selected checkout:
