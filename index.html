@@ -93,13 +93,13 @@
 
   <aside class="titleblock" aria-label="Release">
     <div class="tb-name"><span class="tb-k">Title</span><strong>ForgeDeck</strong></div>
-    <div><span class="tb-k">Rev</span><strong data-version>0.14.1</strong></div>
+    <div><span class="tb-k">Rev</span><strong data-version>0.14.2</strong></div>
     <div><span class="tb-k">Fits</span>macOS 26+</div>
     <div><span class="tb-k">Arch</span>Apple silicon · Intel</div>
     <div><span class="tb-k">Price</span>Free</div>
     <a class="stamp" data-download href="https://github.com/rmclain/forgedeck/releases/latest">
       <span class="seal" aria-hidden="true"><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17"/><circle cx="20" cy="20" r="13"/><path d="M13.5 20.5l4.5 4.5 8.5-9"/></svg></span>
-      <span class="stamp-text"><span class="stamp-k">Notarized · Rev <span data-version>0.14.1</span></span><span class="stamp-a">Download <span data-version-label>ForgeDeck</span></span></span>
+      <span class="stamp-text"><span class="stamp-k">Notarized · Rev <span data-version>0.14.2</span></span><span class="stamp-a">Download <span data-version-label>ForgeDeck</span></span></span>
     </a>
     <a class="tb-link" href="https://github.com/rmclain/forgedeck">Source on GitHub</a>
   </aside>
@@ -115,10 +115,11 @@
       <tr><td>Which version is live in production, and how do I know?</td><td>Local, GitHub, Staging, and Production side by side, each with where the fact came from and how old it is. Never guessed from a green build.</td><td><a href="#view-deploy">2</a></td></tr>
       <tr><td>How do I run this project again?</td><td>The Play button works out how it runs (dev server, simulator, Mac app, Docker, a local WordPress site) and starts it.</td><td><a href="#view-work">3</a></td></tr>
       <tr><td>Can an AI agent just fix this?</td><td>Keep a to-do list per product and send items to Claude Code, Codex, Gemini, or OpenCode, started in the right folder with a map of the code.</td><td><a href="#agents">4</a></td></tr>
-      <tr><td>How do I start something new?</td><td>Describe the idea. Your agent recommends a stack in a blueprint you approve, then builds it. The project arrives in ForgeDeck with Play, an agent, and its environments ready.</td><td><a href="#view-setup">5</a></td></tr>
-      <tr><td>Which CI run failed, and why?</td><td>Every checkout's branch, uncommitted work, and CI status in one table. A failed run opens its log trimmed to the error, with a fix prompt.</td><td><a href="#view-git">6</a></td></tr>
-      <tr><td>Did anyone sign up or pay today?</td><td>Leads, signups, and payments from each product, read from sources you connect, each labelled with where it came from.</td><td><a href="#view-leads">7</a></td></tr>
-      <tr><td>Where's the staging API key?</td><td>A Keychain vault scoped by product and environment. Commands get only the variables you allow; production asks for Touch ID.</td><td><a href="#view-secrets">8</a></td></tr>
+      <tr><td>Can an AI agent build a whole feature?</td><td>Paste a brief and review the plan of small tasks it makes. Add, move, or remove steps, then let it run one task per fresh session.</td><td><a href="#view-plans">5</a></td></tr>
+      <tr><td>How do I start something new?</td><td>Describe the idea. Your agent recommends a stack in a blueprint you approve, then builds it. The project arrives in ForgeDeck with Play, an agent, and its environments ready.</td><td><a href="#view-setup">6</a></td></tr>
+      <tr><td>Which CI run failed, and why?</td><td>Every checkout's branch, uncommitted work, and CI status in one table. A failed run opens its log trimmed to the error, with a fix prompt.</td><td><a href="#view-git">7</a></td></tr>
+      <tr><td>Did anyone sign up or pay today?</td><td>Leads, signups, and payments from each product, read from sources you connect, each labelled with where it came from.</td><td><a href="#view-leads">8</a></td></tr>
+      <tr><td>Where's the staging API key?</td><td>A Keychain vault scoped by product and environment. Commands get only the variables you allow; production asks for Touch ID.</td><td><a href="#view-secrets">9</a></td></tr>
     </tbody>
   </table>
 </section>
@@ -214,7 +215,6 @@
     <p class="lede">Jot a short note, like "CSV export drops the last row". Press <em>Implement with Claude Code</em>. The agent opens in that product's folder, reads the code, tells you what it thinks the note means, and asks its questions before it changes anything.</p>
     <ul class="specs" role="list">
       <li><strong>Issues per product</strong> A to-do list that lives on your Mac. Select several and the agent asks about all of them at once, then works through them one at a time with tests after each.</li>
-      <li><strong>Feature plans</strong> Paste a brief and the agent breaks it into small tasks you review. Each task runs in a fresh session sized to one context window. Tick <em>Continue automatically</em> and each finished task starts the next. A task that runs out of room picks up again from its checkpoint, and one that needs you, like a manual play test, waits for <em>Mark Done</em>.</li>
       <li><strong>Any agent</strong> Claude Code, Codex, Gemini CLI, OpenCode, or Antigravity. Pick one in Settings, or a different agent and model per product.</li>
       <li><strong>The right context</strong> The agent gets a short map of the product and of related repos, not a wall of text. It reads more only when the work needs it.</li>
       <li><strong>GitHub, if you want</strong> Copy an item to a GitHub issue with your own <code>gh</code> login. Off until you turn it on.</li>
@@ -223,13 +223,30 @@
   </div>
 </section>
 
-<section class="view" id="view-setup" aria-labelledby="v5-title">
+<section class="view" id="view-plans" aria-labelledby="v5-title">
   <figure class="shot">
-    <a href="img/sheet-blueprint-light.webp" class="zoom" aria-label="Open the full-size screenshot"><img src="img/sheet-blueprint-light.webp" alt="The blueprint review for a new demo project: the agent recommends Next.js with PostgreSQL and Stripe and says why, with two alternatives, the planned structure, and which tools are installed. Nothing is built until it is approved." width="1800" height="1125" loading="lazy"></a>
-    <figcaption>Sheet 5 · Reviewing a new project's blueprint · demo data</figcaption>
+    <a href="img/sheet-plan-light.webp" class="zoom" aria-label="Open the full-size screenshot"><img src="img/sheet-plan-light.webp" alt="A feature plan under review for a demo product: six steps, each with a scope and the files it touches, one marked Added by you, a menu on each step to move or remove it, an Add Step link, and Revise and Approve buttons." width="1800" height="1125" loading="lazy"></a>
+    <figcaption>Sheet 5 · Reviewing a feature plan · demo data</figcaption>
   </figure>
   <div class="v-text">
-    <header class="dh"><span class="dletter" aria-hidden="true">5</span><h2 id="v5-title">Start new, or let the agent set up</h2></header>
+    <header class="dh"><span class="dletter" aria-hidden="true">5</span><h2 id="v5-title">Plan a feature, then build it task by task</h2></header>
+    <p class="lede">Paste a brief or a kickoff prompt. The agent reads the code and breaks the work into small tasks. You review the plan before anything changes: untick what you don't want, add a note to a step, or add your own steps and put them where they belong.</p>
+    <ul class="specs" role="list">
+      <li><strong>Your plan, not just the agent's</strong> Add a step, move it up or down, or remove one that isn't done, while you review or while the plan runs. Steps you add are marked <em>Added by you</em>, and <em>Revise</em> keeps them.</li>
+      <li><strong>One task per session</strong> Each task runs in a fresh session sized to one context window and hands the next one a short summary, so a long plan doesn't run out of room halfway.</li>
+      <li><strong>Continue automatically</strong> Tick it and each finished task starts the next. A task that runs out of room picks up again from its checkpoint.</li>
+      <li><strong>You stay in charge</strong> <em>Restart</em> unsticks a task. One that needs you, like a manual play test, waits for <em>Mark Done</em>.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="view flip" id="view-setup" aria-labelledby="v6-title">
+  <figure class="shot">
+    <a href="img/sheet-blueprint-light.webp" class="zoom" aria-label="Open the full-size screenshot"><img src="img/sheet-blueprint-light.webp" alt="The blueprint review for a new demo project: the agent recommends Next.js with PostgreSQL and Stripe and says why, with two alternatives, the planned structure, and which tools are installed. Nothing is built until it is approved." width="1800" height="1125" loading="lazy"></a>
+    <figcaption>Sheet 6 · Reviewing a new project's blueprint · demo data</figcaption>
+  </figure>
+  <div class="v-text">
+    <header class="dh"><span class="dletter" aria-hidden="true">6</span><h2 id="v6-title">Start new, or let the agent set up</h2></header>
     <p class="lede">New Project turns an idea into a working project. ForgeDeck makes the folder, the Git repository, and the product; your agent recommends a stack in a blueprint. You approve it, and the agent builds it. Already have a kickoff prompt? Paste it instead, and the agent suggests skills to install first, then turns the prompt into a plan of tasks. Pick the agent and model the project starts with. For an existing repository, ask once and the agent works out the setup. Either way it writes to a file, ForgeDeck checks it, and you approve before anything changes.</p>
     <ul class="modes compact" role="list">
       <li class="mode" tabindex="0"><span class="m-k">New project</span><span class="m-t">Stack, structure, build steps, production plan, variable names</span><code>.forgedeck/blueprint.json</code></li>
@@ -242,13 +259,13 @@
   </div>
 </section>
 
-<section class="view flip" id="view-git" aria-labelledby="v6-title">
+<section class="view" id="view-git" aria-labelledby="v7-title">
   <figure class="shot">
     <a href="img/git-light.webp" class="zoom" aria-label="Open the full-size screenshot"><img src="img/git-light.webp" alt="The Git and CI page: every checkout with its branch, working tree state, commits ahead and behind, and CI status, one of them failing. Demo data." width="1800" height="1125" loading="lazy"></a>
-    <figcaption>Sheet 6 · Git &amp; CI · demo data</figcaption>
+    <figcaption>Sheet 7 · Git &amp; CI · demo data</figcaption>
   </figure>
   <div class="v-text">
-    <header class="dh"><span class="dletter" aria-hidden="true">6</span><h2 id="v6-title">Catch what's uncommitted or failing</h2></header>
+    <header class="dh"><span class="dletter" aria-hidden="true">7</span><h2 id="v7-title">Catch what's uncommitted or failing</h2></header>
     <p class="lede">Every checkout and worktree on your Mac in one table: branch, uncommitted work, ahead or behind, and whether CI passes.</p>
     <ul class="specs" role="list">
       <li><strong>Read from disk</strong> Local state comes straight from git and works offline.</li>
@@ -258,13 +275,13 @@
   </div>
 </section>
 
-<section class="view" id="view-leads" aria-labelledby="v7-title">
+<section class="view flip" id="view-leads" aria-labelledby="v8-title">
   <figure class="shot">
     <a href="img/leads-light.webp" class="zoom" aria-label="Open the full-size screenshot"><img src="img/leads-light.webp" alt="The Leads and Metrics page: leads, signups, paid, and cancellations for the last 7 days with trends, a funnel, and a table of every number with its source and age. Demo data." width="1800" height="1125" loading="lazy"></a>
-    <figcaption>Sheet 7 · Leads &amp; Metrics · demo data</figcaption>
+    <figcaption>Sheet 8 · Leads &amp; Metrics · demo data</figcaption>
   </figure>
   <div class="v-text">
-    <header class="dh"><span class="dletter" aria-hidden="true">7</span><h2 id="v7-title">See what your products bring in</h2></header>
+    <header class="dh"><span class="dletter" aria-hidden="true">8</span><h2 id="v8-title">See what your products bring in</h2></header>
     <p class="lede">Leads, signups, payments, and cancellations from every product in one place, so a quiet contact form doesn't go unnoticed for a week.</p>
     <ul class="specs" role="list">
       <li><strong>Only real sources</strong> Numbers come from endpoints you connect. Each shows its source and age; a source that stops answering turns Stale rather than dropping to zero.</li>
@@ -273,13 +290,13 @@
   </div>
 </section>
 
-<section class="view flip" id="view-secrets" aria-labelledby="v8-title">
+<section class="view" id="view-secrets" aria-labelledby="v9-title">
   <figure class="shot">
     <a href="img/secrets-light.webp" class="zoom" aria-label="Open the full-size screenshot"><img src="img/secrets-light.webp" alt="The Secrets Vault: variables scoped globally, by product, and by environment, with Keychain values hidden and production marked; a preview of what a process would receive in Staging. Demo data." width="1800" height="1125" loading="lazy"></a>
-    <figcaption>Sheet 8 · Secrets Vault · demo data</figcaption>
+    <figcaption>Sheet 9 · Secrets Vault · demo data</figcaption>
   </figure>
   <div class="v-text">
-    <header class="dh"><span class="dletter" aria-hidden="true">8</span><h2 id="v8-title">Keep secrets out of .env files</h2></header>
+    <header class="dh"><span class="dletter" aria-hidden="true">9</span><h2 id="v9-title">Keep secrets out of .env files</h2></header>
     <p class="lede">API keys and database URLs live in the macOS Keychain, scoped to a product and an environment, and go only to the commands you allow.</p>
     <ul class="specs" role="list">
       <li><strong>Scoped</strong> Global, product, environment, or profile. See exactly what a process would receive before it runs.</li>
@@ -289,13 +306,13 @@
   </div>
 </section>
 
-<section class="view" id="view-keys" aria-labelledby="v9-title">
+<section class="view flip" id="view-keys" aria-labelledby="v10-title">
   <figure class="shot">
     <a href="img/palette-light.webp" class="zoom" aria-label="Open the full-size screenshot"><img src="img/palette-light.webp" alt="The command palette open over the Overview, listing products to open and actions to run." width="1800" height="1125" loading="lazy"></a>
-    <figcaption>Sheet 9 · Command palette · demo data</figcaption>
+    <figcaption>Sheet 10 · Command palette · demo data</figcaption>
   </figure>
   <div class="v-text">
-    <header class="dh"><span class="dletter" aria-hidden="true">9</span><h2 id="v9-title">Keyboard first, and a command line</h2></header>
+    <header class="dh"><span class="dletter" aria-hidden="true">10</span><h2 id="v10-title">Keyboard first, and a command line</h2></header>
     <p class="lede">Press ⌘K to open any product, start its agent, run an action, or jump to a page. Every button has a palette command.</p>
     <ul class="specs" role="list">
       <li><strong>The <code>forgedeck</code> command</strong> The app is also a CLI: <code>list</code>, <code>status</code>, <code>exec</code>, <code>context</code>, <code>ci</code>, <code>usage</code>. Your agents use it too.</li>
@@ -332,6 +349,7 @@
   <table>
     <thead><tr><th scope="col">Rev</th><th scope="col">Description</th></tr></thead>
     <tbody>
+      <tr><td>0.14.2</td><td>Review and edit a feature plan: add your own steps, move steps up or down, and remove steps that are not done, while reviewing the plan or while it runs. Steps you add are marked Added by you, and Revise keeps them.</td></tr>
       <tr><td>0.14.1</td><td>Start a new project from a kickoff prompt: the agent suggests skills first, so the planning session starts with them, then turns the prompt into tasks. Pick the agent and model for each new project. Tick Continue automatically on a plan and each finished task starts the next in a fresh session. Tasks are planned to fit one context window, keep short handoffs, and pick up again from their checkpoint when the agent runs out of room; Restart and Mark Done unstick a task, including one that needs your own manual check. Skill suggestions show as a count on the Development tab. Screen Recording permission granted once keeps working.</td></tr>
       <tr><td>0.14.0</td><td>A running feature plan lists its tasks with their status under the plan, and finished tasks count even when the agent writes its checks as objects. Long plans show in full instead of waiting forever. When a plan file or checkpoint can't be read, the plan says why and Send to Agent asks the agent to fix it. Start the next task from the open plan or its Next row, or send it to the agent terminal that's already open.</td></tr>
       <tr><td>0.13.9</td><td>Optimize a product's Memory: the agent merges repeats, rewords vague items, and removes what is out of date, and you can restore anything it removed. Agents and <code>forgedeck memory</code> can now edit, merge, and remove items, not just add them. A new MCP tab shows the MCP servers the next agent session loads, and adds or removes them through Claude Code or Codex. Feature plans keep their task files and agent checkpoints between sessions.</td></tr>
