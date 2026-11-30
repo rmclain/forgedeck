@@ -151,6 +151,35 @@ import Testing
         #expect(FeaturePlan(request: "\n# BlockMaker kickoff\nmore").name == "BlockMaker kickoff")
     }
 
+    @Test func thePersonCanAddRemoveAndMoveStepsWhileReviewingOrRunning() throws {
+        let waiting = plan()
+        let ready = FeaturePlans.applyFiles([FeaturePlans.parse(file(waiting), written: asked.addingTimeInterval(5))], to: [waiting]).plans[0]
+        var edited = try FeaturePlans.addStep(to: ready, title: "  Docs page\nfor themes ", detail: "Acceptance: page builds").get()
+        #expect(edited.steps.map(\.id) == ["1", "2", "3", "4"] && edited.steps[3].title == "Docs page for themes" && edited.steps[3].added == true)
+        #expect(FeaturePlans.addStep(to: ready, title: "  ") == .failure(.noTitle))
+        #expect(FeaturePlans.addStep(to: ready, title: "Use key sk_live_\("51Habcdefghijklmnopqrstuvwx")") == .failure(.secret))
+        edited = try #require(FeaturePlans.moveStep("4", by: -1, in: edited))
+        #expect(edited.steps.map(\.id) == ["1", "2", "4", "3"])
+        #expect(FeaturePlans.moveStep("1", by: -1, in: edited) == nil)
+        edited = try FeaturePlans.removeStep("3", from: edited).get()
+        #expect(edited.steps.map(\.id) == ["1", "2", "4"])
+        let line = FeaturePlans.reviseMessage(edited, note: "")
+        #expect(line.contains("I added step 4 (Docs page for themes); keep it") && !line.contains("\n"))
+        // Running: a finished step stays; removing the last open step finishes the plan.
+        var running = edited
+        running.phase = .executing
+        running.steps[0].doneAt = asked
+        running.steps[1].doneAt = asked
+        #expect(FeaturePlans.removeStep("1", from: running) == .failure(.done))
+        let finished = try FeaturePlans.removeStep("4", from: running, now: asked).get()
+        #expect(finished.phase == .done && finished.doneAt == asked)
+        var done = finished
+        done.steps = [done.steps[0]]
+        #expect(FeaturePlans.addStep(to: done, title: "More") == .failure(.notEditable))
+        let added = try FeaturePlans.addStep(to: running, title: "Polish", after: "1").get()
+        #expect(added.steps.map(\.id) == ["1", "5", "2", "4"], "ids never repeat and it goes where asked")
+    }
+
     @Test func leftOutStepsBecomeIssues() {
         let issues = FeaturePlans.issuesForSkippedSteps(executing())
         #expect(issues.map(\.title) == ["Switcher"] && issues[0].notes.contains("Left out of the plan"))

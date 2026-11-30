@@ -22,6 +22,8 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         public var summary: String?
         /// How many times ForgeDeck picked the task up again in a fresh session after its agent paused it.
         public var resumes: Int?
+        /// Added by the person while reviewing or running the plan, not proposed by the agent.
+        public var added: Bool?
 
         public init(id: String, title: String, detail: String? = nil, files: [String]? = nil, optional: Bool? = nil) {
             self.id = id
@@ -272,6 +274,66 @@ public enum FeaturePlans {
         }
     }
 
+    // MARK: The person's edits
+
+    /// Adds a step the person wrote, after `after` or at the end, or says why it can't be added.
+    public static func addStep(to plan: FeaturePlan, title: String, detail: String = "", after: String? = nil)
+        -> Result<FeaturePlan, EditProblem> {
+        let title = title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        let detail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard plan.phase == .ready || plan.phase == .executing else { return .failure(.notEditable) }
+        guard !title.isEmpty else { return .failure(.noTitle) }
+        guard plan.steps.count < maxSteps else { return .failure(.tooMany) }
+        guard !Redactor.looksLikeSecret(title), !Redactor.looksLikeSecret(detail) else { return .failure(.secret) }
+        let next = (plan.steps.compactMap { Int($0.id) }.max() ?? 0) + 1
+        var id = String(next)
+        while plan.steps.contains(where: { $0.id == id }) { id += "a" }
+        var step = FeaturePlan.Step(id: id, title: String(title.prefix(maxTitle)), detail: detail.isEmpty ? nil : String(detail.prefix(maxDetail)))
+        step.added = true
+        var plan = plan
+        let index = after.flatMap { a in plan.steps.firstIndex { $0.id == a } }.map { $0 + 1 } ?? plan.steps.endIndex
+        plan.steps.insert(step, at: index)
+        return .success(plan)
+    }
+
+    /// Removes a step that isn't done, or says why not. A running plan whose remaining steps are all done is then finished.
+    public static func removeStep(_ id: String, from plan: FeaturePlan, now: Date = .now) -> Result<FeaturePlan, EditProblem> {
+        guard plan.phase == .ready || plan.phase == .executing else { return .failure(.notEditable) }
+        guard let index = plan.steps.firstIndex(where: { $0.id == id }) else { return .failure(.notEditable) }
+        guard !plan.steps[index].isDone else { return .failure(.done) }
+        guard plan.steps.count > 1 else { return .failure(.last) }
+        var plan = plan
+        plan.steps.remove(at: index)
+        if plan.phase == .executing, plan.progress.total > 0, plan.progress.done == plan.progress.total {
+            plan.phase = .done
+            plan.doneAt = now
+        }
+        return .success(plan)
+    }
+
+    /// Moves a step up (-1) or down (+1). Nil when it's already at that end.
+    public static func moveStep(_ id: String, by offset: Int, in plan: FeaturePlan) -> FeaturePlan? {
+        guard plan.phase == .ready || plan.phase == .executing,
+              let index = plan.steps.firstIndex(where: { $0.id == id }), plan.steps.indices.contains(index + offset) else { return nil }
+        var plan = plan
+        plan.steps.swapAt(index, index + offset)
+        return plan
+    }
+
+    public enum EditProblem: Error, Equatable {
+        case notEditable, noTitle, tooMany, secret, done, last
+        public var message: String {
+            switch self {
+            case .notEditable: "Only a plan being reviewed or running can be changed."
+            case .noTitle: "Give the step a title."
+            case .tooMany: "A plan has at most \(FeaturePlans.maxSteps) steps."
+            case .secret: "The step holds text that looks like a secret. Keep secrets in the Secrets tab."
+            case .done: "A finished step stays in the plan."
+            case .last: "A plan needs at least one step. Delete the plan instead."
+            }
+        }
+    }
+
     // MARK: Messages to the agent
 
     /// The agent's first message: plan only, change nothing.
@@ -380,6 +442,11 @@ public enum FeaturePlans {
         if !steps.isEmpty { text += " Notes on steps: " + steps.joined(separator: "; ") + "." }
         let skipped = plan.steps.filter(\.isSkipped).map(\.id)
         if !skipped.isEmpty { text += " I unticked step\(skipped.count == 1 ? "" : "s") \(skipped.joined(separator: ", "))." }
+        let added = plan.steps.filter { $0.added == true }.map { "\($0.id) (\($0.title))" }
+        if !added.isEmpty {
+            text += " I added step\(added.count == 1 ? "" : "s") \(added.joined(separator: ", ")); keep \(added.count == 1 ? "it" : "them") in the new version"
+                + " (details in `\(PlanWorkspace.path(plan))/plan.json`)."
+        }
         return text + " Write the new version to `\(relativePath)` with the same plan ID, and change no code until \(Brand.name) sends the go-ahead."
     }
 }
