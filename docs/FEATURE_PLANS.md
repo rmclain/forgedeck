@@ -4,6 +4,10 @@ Open a product's **Plans** tab and paste a feature brief (up to 250,000 characte
 
 Review the proposed tasks, add notes, and untick work to defer. **Approve & Start Next Task** starts a fresh agent session for the first unfinished selected task. After it stops, use **Start Next Task** (on the plan row, the Next task, or in the open plan) to continue in a fresh session, or **Send to Open Terminal** to type a one-line handoff into the agent terminal already open. Each dispatch writes the task's full prompt to `dispatch/task-N.md`, and the one-line handoff points at it. Starting again creates a new run ID; reports from earlier runs are ignored. Stop an older task session before resuming it to avoid concurrent code edits. Execution advances to another task on its own only when **Continue automatically** is ticked on the plan: when a task's checkpoint reports completed and counts, ForgeDeck closes that task's terminal and starts the next task in a fresh session. A blocked, paused, unreadable, or not-counted checkpoint stops it there.
 
+## Editing the plan
+
+While reviewing, and while the plan runs, the person can change its steps in the open plan. **Add Step** adds one of their own with a title and an optional scope; it is marked *Added by you* and gets the next unused ID. Each step not yet done has a menu with **Move Up**, **Move Down**, and **Remove Step**. Finished steps stay. Removing the last open step of a running plan finishes it. Every edit rewrites the task files, so the next dispatched task sees it, and Revise tells the agent which steps the person added so the new version keeps them. Edits never change the plan revision, so checkpoints already written still count.
+
 ## Keeping each task inside one context window
 
 A task runs in its own session, so its context starts empty. What fills it is the task itself, so ForgeDeck keeps each session lean:

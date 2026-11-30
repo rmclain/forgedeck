@@ -145,6 +145,21 @@ enum Snapshot {
                 model.productTab = .issues
                 model.sheet = .plan(productID: lumen.id, planID: plan.id)
             },
+            Shot(name: "sheet-plan-added-step") { model in
+                // A plan under review with a step the person added (once: the shot runs in both modes).
+                guard let lumen = model.products.first(where: { $0.slug == "lumen" }),
+                      let plan = lumen.plans?.first(where: { $0.phase == .ready }) else { return }
+                if !plan.steps.contains(where: { $0.added == true }),
+                   case .success(let edited) = FeaturePlans.addStep(to: plan, title: "Document the theme options",
+                                                                    detail: "A docs page for data-theme.", after: plan.steps.first?.id) {
+                    model.update(lumen.id) { p in
+                        if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i] = edited }
+                    }
+                }
+                model.route = .product(lumen.id)
+                model.productTab = .plans
+                model.sheet = .plan(productID: lumen.id, planID: plan.id)
+            },
             Shot(name: "sheet-plan-executing") { model in
                 guard let lumen = model.products.first(where: { $0.slug == "lumen" }),
                       var plan = lumen.plans?.first(where: { $0.phase == .ready }) else { return }

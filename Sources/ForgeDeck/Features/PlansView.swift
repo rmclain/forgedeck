@@ -273,6 +273,41 @@ extension AppModel {
         record("plan.autocontinue", product: product, detail: on ? "on" : "off")
     }
 
+    /// Adds a step the person wrote to a plan being reviewed or running. True when it was added.
+    @discardableResult
+    func addPlanStep(_ plan: FeaturePlan, title: String, detail: String, in product: Product) -> Bool {
+        guard !product.isDemo, let current = self.plan(plan.id, in: product.id) else { return false }
+        switch FeaturePlans.addStep(to: current, title: title, detail: detail) {
+        case .failure(let problem): show(problem.message, isError: true); return false
+        case .success(let edited):
+            savePlanEdit(edited, in: product, audit: "plan.step.add")
+            return true
+        }
+    }
+
+    func removePlanStep(_ plan: FeaturePlan, step: String, in product: Product) {
+        guard !product.isDemo, let current = self.plan(plan.id, in: product.id) else { return }
+        switch FeaturePlans.removeStep(step, from: current) {
+        case .failure(let problem): show(problem.message, isError: true)
+        case .success(let edited):
+            savePlanEdit(edited, in: product, audit: "plan.step.remove")
+            if edited.phase == .done { show("Every remaining step is done, so the plan \u{201C}\(edited.name)\u{201D} moved to Done.") }
+        }
+    }
+
+    func movePlanStep(_ plan: FeaturePlan, step: String, by offset: Int, in product: Product) {
+        guard !product.isDemo, let current = self.plan(plan.id, in: product.id),
+              let edited = FeaturePlans.moveStep(step, by: offset, in: current) else { return }
+        savePlanEdit(edited, in: product, audit: "plan.step.move")
+    }
+
+    /// Stores an edited plan and rewrites its task files, so the next task dispatched sees the change.
+    private func savePlanEdit(_ edited: FeaturePlan, in product: Product, audit: String) {
+        updatePlan(edited.id, in: product.id) { $0 = edited }
+        if let checkout = checkout(for: product) { _ = savePlanWorkspace(edited, checkout: checkout) }
+        record(audit, product: product, detail: "steps=\(edited.steps.count)")
+    }
+
     /// Saves the person's choices, turns the left-out steps into issues, and marks the plan executing.
     /// Separate from sending so the self-test can use it.
     @discardableResult
@@ -647,6 +682,9 @@ struct PlanSheet: View {
     @State private var noting: Set<String> = []
     @State private var note = ""
     @State private var loaded = false
+    @State private var adding = false
+    @State private var newTitle = ""
+    @State private var newDetail = ""
 
     var body: some View {
         let product = model.product(productID)
@@ -739,10 +777,13 @@ struct PlanSheet: View {
             if let summary = plan.summary { Text(summary).kitType(.body, Ink.text).fixedSize(horizontal: false, vertical: true) }
             group(reviewing ? "Steps · \(plan.steps.count - skipped.count) of \(plan.steps.count) ticked" : "Steps") {
                 VStack(spacing: 0) {
-                    ForEach(plan.steps) { step in stepRow(step, reviewing: reviewing, disabled: product.isDemo) }
+                    ForEach(plan.steps) { step in
+                        stepRow(step, reviewing: reviewing, disabled: product.isDemo, plan: plan, product: product)
+                    }
                 }
                 .background(Ink.panel, in: RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous).strokeBorder(Ink.line, lineWidth: Metric.hairline))
+                if plan.phase == .ready || plan.phase == .executing { addStep(plan, product: product) }
             }
             if let questions = plan.questions, !questions.isEmpty { list("Open questions", questions) }
             if let risks = plan.risks, !risks.isEmpty { list("Risks", risks) }
@@ -763,7 +804,34 @@ struct PlanSheet: View {
         }
     }
 
-    private func stepRow(_ step: FeaturePlan.Step, reviewing: Bool, disabled: Bool) -> some View {
+    /// Add Step: the person writes a step of their own. It goes at the end; Move Up places it.
+    @ViewBuilder private func addStep(_ plan: FeaturePlan, product: Product) -> some View {
+        if adding {
+            VStack(alignment: .leading, spacing: Space.sm) {
+                KitField(placeholder: "What this step does", text: $newTitle).disabled(product.isDemo)
+                KitField(placeholder: "Optional. Scope and how to check it's done", text: $newDetail).disabled(product.isDemo)
+                HStack(spacing: Space.sm) {
+                    Spacer()
+                    Button("Cancel") { adding = false; newTitle = ""; newDetail = "" }.buttonStyle(.kit(.ghost))
+                    Button("Add Step") {
+                        if model.addPlanStep(plan, title: newTitle, detail: newDetail, in: product) {
+                            newTitle = ""; newDetail = ""; adding = false
+                        }
+                    }
+                    .buttonStyle(.kit(.secondary))
+                    .disabled(product.isDemo || newTitle.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        } else {
+            Button { adding = true } label: {
+                HStack(spacing: Space.xs) { Icon(.plus, size: 10); Text("Add Step") }
+            }
+            .buttonStyle(.kit(.link)).disabled(product.isDemo || plan.steps.count >= FeaturePlans.maxSteps)
+            .help(plan.phase == .ready ? "Add a step of your own to the plan" : "Add a step to the running plan. Tasks run in list order.")
+        }
+    }
+
+    private func stepRow(_ step: FeaturePlan.Step, reviewing: Bool, disabled: Bool, plan: FeaturePlan, product: Product) -> some View {
         let isSkipped = reviewing ? skipped.contains(step.id) : step.isSkipped
         return HStack(alignment: .top, spacing: Space.md) {
             if reviewing {
@@ -787,6 +855,7 @@ struct PlanSheet: View {
                     Text(step.title).kitType(.labelMedium, isSkipped ? Ink.text3 : Ink.text).strikethrough(isSkipped, color: Ink.text3)
                         .fixedSize(horizontal: false, vertical: true)
                     if step.optional == true { TagBadge("Optional") }
+                    if step.added == true { TagBadge("Added by you") }
                 }
                 if let report = model.planCheckpoints[productID]?.last(where: { $0.checkpoint.plan == planID && $0.checkpoint.task == step.id }) {
                     Text("Agent reported: \(report.checkpoint.status.rawValue)").kitType(.meta, Ink.text2)
@@ -821,6 +890,22 @@ struct PlanSheet: View {
                 Button("Note") { noting.insert(step.id) }
                     .buttonStyle(.kit(.link)).disabled(disabled)
                     .help("Add a note the agent gets with this step")
+            }
+            if (plan.phase == .ready || plan.phase == .executing), !step.isDone {
+                let index = plan.steps.firstIndex { $0.id == step.id } ?? 0
+                Menu {
+                    Button("Move Up") { model.movePlanStep(plan, step: step.id, by: -1, in: product) }.disabled(index == 0)
+                    Button("Move Down") { model.movePlanStep(plan, step: step.id, by: 1, in: product) }.disabled(index == plan.steps.count - 1)
+                    Divider()
+                    Button("Remove Step", role: .destructive) {
+                        skipped.remove(step.id); notes[step.id] = nil; noting.remove(step.id)
+                        model.removePlanStep(plan, step: step.id, in: product)
+                    }
+                    .disabled(plan.steps.count == 1)
+                } label: { Icon(.more, size: 12) }
+                    .menuStyle(.button).buttonStyle(.kit(.icon)).menuIndicator(.hidden).fixedSize()
+                    .disabled(disabled)
+                    .help("Move or remove this step").accessibilityLabel("More for step \(step.id): \(step.title)")
             }
         }
         .padding(Space.md)
