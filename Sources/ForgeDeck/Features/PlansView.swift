@@ -138,6 +138,29 @@ extension AppModel {
         productTab = .plans
     }
 
+    /// A new project's kickoff: the plan is recorded but held back, and the agent suggests skills first.
+    /// Start Planning then opens a fresh session, which loads the skills the person installed.
+    func planAfterSkills(_ request: String, in product: Product) {
+        guard let plan = beginPlan(request, issue: nil, in: product) else { return }
+        updatePlan(plan.id, in: product.id) { $0.waitingForSkills = true }
+        suggestSkills(product, brief: request)
+        route = .product(product.id)
+        productTab = .plans
+    }
+
+    /// Ends the wait for skills and starts the planning agent in a fresh session.
+    func startPlanning(_ plan: FeaturePlan, in product: Product) {
+        guard !product.isDemo, let checkout = checkout(for: product), plan.waitingForSkills == true else { return }
+        updatePlan(plan.id, in: product.id) { $0.waitingForSkills = nil; $0.requestedAt = .now }
+        guard let current = self.plan(plan.id, in: product.id), savePlanWorkspace(current, checkout: checkout) else { return }
+        // The skills session is done; a fresh one loads what was installed.
+        for session in terminals.sessions(for: product.id) where session.title.hasPrefix("Suggest Skills") && session.isRunning {
+            terminals.close(session)
+        }
+        startSetupAgent(product, checkout: checkout, prompt: FeaturePlans.planPrompt(current, issue: nil, product: product),
+                        title: "Plan: " + shortTitle(current.name), audit: "plan.start")
+    }
+
     private func shortTitle(_ text: String) -> String { text.count > 28 ? String(text.prefix(27)) + "…" : text }
 
     /// Copies a usable plan file into the plan that asked for it, and says so.
@@ -184,6 +207,70 @@ extension AppModel {
         } else if let current = result.plans.first(where: { $0.phase == .executing }) {
             show("\(current.progress.done) of \(current.progress.total) steps done in \u{201C}\(current.name)\u{201D}.")
         }
+        continuePlans(before: plans, after: result.plans, in: productID)
+    }
+
+    /// For each plan set to continue automatically whose task just finished: ends the finished task's terminal
+    /// and starts the next task in a fresh session.
+    private func continuePlans(before: [FeaturePlan], after: [FeaturePlan], in productID: UUID) {
+        for plan in after {
+            guard let next = plan.taskToContinue, let old = before.first(where: { $0.id == plan.id }),
+                  old.progress.done < plan.progress.done, let product = product(productID) else { continue }
+            let open = terminals.sessions(for: productID)
+            let finished = open.filter { $0.title.hasPrefix("Task:") && $0.isRunning }
+            startNextPlanTask(plan, in: product)
+            guard let started = terminals.sessions(for: productID).last(where: { session in !open.contains { $0 === session } }) else { continue }
+            // The finished agent is idle at its prompt; its report is in the plan, so its terminal can go.
+            for session in finished { terminals.close(session) }
+            terminals.select(started)
+            record("plan.task.continue", product: product, detail: "task=\(next.id)")
+            show("Task finished. Started task \(next.id) of \(plan.progress.total) automatically: \(next.title)")
+        }
+    }
+
+    /// For each plan set to continue automatically whose current task the agent paused (its context ran low):
+    /// ends that terminal and picks the task up again in a fresh session, from its checkpoint, up to a limit.
+    func resumePausedTasks(_ reports: [PlanWorkspace.Report], in productID: UUID) {
+        guard let product = product(productID), !product.isDemo else { return }
+        for plan in product.plans ?? [] {
+            guard let step = PlanWorkspace.taskToResume(plan, reports: reports) else { continue }
+            let count = (step.resumes ?? 0) + 1
+            updatePlan(plan.id, in: productID) { plan in
+                if let index = plan.steps.firstIndex(where: { $0.id == step.id }) { plan.steps[index].resumes = count }
+            }
+            restartPlanTask(plan, in: self.product(productID) ?? product, announce: false)
+            record("plan.task.resume", product: product, detail: "task=\(step.id) count=\(count)")
+            show("Task \(step.id) paused with its context nearly full. Picked it up again in a fresh session (\(count) of \(PlanWorkspace.maxResumes)).")
+        }
+    }
+
+    /// Ends the current task's terminal and starts the same task in a fresh session, which continues from its checkpoint.
+    func restartPlanTask(_ plan: FeaturePlan, in product: Product, announce: Bool = true) {
+        guard !product.isDemo else { return }
+        for session in terminals.sessions(for: product.id) where session.title.hasPrefix("Task:") && session.isRunning {
+            terminals.close(session)
+        }
+        startNextPlanTask(plan, in: product)
+        if announce, let step = plan.chosenSteps.first(where: { !$0.isDone }) {
+            record("plan.task.restart", product: product, detail: "task=\(step.id)")
+        }
+    }
+
+    /// The person checked the task themselves (a manual play test the agent can't run): count it as done, and
+    /// go on to the next task when the plan continues automatically.
+    func markTaskDone(_ plan: FeaturePlan, step: FeaturePlan.Step, in product: Product) {
+        guard !product.isDemo else { return }
+        let reported = planCheckpoints[product.id]?.last { $0.checkpoint.plan == plan.id && $0.checkpoint.task == step.id }?.checkpoint.summary
+        let summary = "Marked done by you." + (reported.map { " Agent reported: " + $0 } ?? "")
+        record("plan.task.markdone", product: product, detail: "task=\(step.id)")
+        applyPlanProgress([IssueReports.Report(entries: [], steps: [.init(plan: plan.id.uuidString, step: step.id, summary: summary)], written: .now)],
+                          to: product.id)
+    }
+
+    func setAutoContinue(_ plan: FeaturePlan, _ on: Bool, in product: Product) {
+        guard !product.isDemo else { return }
+        updatePlan(plan.id, in: product.id) { $0.autoContinue = on ? true : nil }
+        record("plan.autocontinue", product: product, detail: on ? "on" : "off")
     }
 
     /// Saves the person's choices, turns the left-out steps into issues, and marks the plan executing.
@@ -336,6 +423,7 @@ extension AppModel {
     func phaseText(_ plan: FeaturePlan, in product: Product? = nil) -> String {
         let agent = AgentCatalog.name(plan.startedWith ?? portfolio.agentProgram(for: product))
         switch plan.phase {
+        case .planning where plan.waitingForSkills == true: return "waiting for you to pick skills"
         case .planning: return plan.revisions == nil ? "waiting for \(agent)'s plan" : "waiting for \(agent)'s revision"
         case .ready: return "ready to review"
         case .executing: return "\(plan.progress.done) of \(plan.progress.total) steps done"
@@ -417,6 +505,11 @@ struct PlanRows: View {
 
     @ViewBuilder private func phaseControl(_ plan: FeaturePlan) -> some View {
         switch plan.phase {
+        case .planning where plan.waitingForSkills == true:
+            Button("Start Planning") { model.startPlanning(plan, in: product) }
+                .buttonStyle(.kit(.secondary, compact: true)).fixedSize()
+                .disabled(product.isDemo)
+                .help("Closes the skills session and starts a fresh agent session for the plan, with the skills you installed")
         case .planning:
             HStack(spacing: Space.xs) {
                 ProgressView().controlSize(.mini)
@@ -443,16 +536,22 @@ struct PlanRows: View {
         let open = !collapsed.contains(plan.id)
         let next = plan.chosenSteps.first { !$0.isDone }?.id
         VStack(alignment: .leading, spacing: Space.xs) {
-            Button {
-                if open { collapsed.insert(plan.id) } else { collapsed.remove(plan.id) }
-            } label: {
-                HStack(spacing: Space.xs) {
-                    Icon(open ? .chevronDown : .chevronRight, size: 9)
-                    Text(open ? "Hide tasks" : "Show \(plan.steps.count) tasks")
+            HStack(spacing: Space.lg) {
+                Button {
+                    if open { collapsed.insert(plan.id) } else { collapsed.remove(plan.id) }
+                } label: {
+                    HStack(spacing: Space.xs) {
+                        Icon(open ? .chevronDown : .chevronRight, size: 9)
+                        Text(open ? "Hide tasks" : "Show \(plan.steps.count) tasks")
+                    }
                 }
+                .buttonStyle(.kit(.link))
+                .accessibilityLabel(open ? "Hide the plan's tasks" : "Show the plan's \(plan.steps.count) tasks")
+                Toggle("Continue automatically", isOn: Binding(get: { plan.autoContinue == true },
+                                                               set: { model.setAutoContinue(plan, $0, in: product) }))
+                    .toggleStyle(.checkbox).kitType(.meta, Ink.text2).disabled(product.isDemo)
+                    .help("When a task reports completed, close its terminal and start the next task in a fresh session. A task paused with its context nearly full starts again in a fresh session. Stops at a blocked or unreadable checkpoint.")
             }
-            .buttonStyle(.kit(.link))
-            .accessibilityLabel(open ? "Hide the plan's tasks" : "Show the plan's \(plan.steps.count) tasks")
             if open {
                 ForEach(plan.steps) { step in
                     let status = taskStatus(step, in: plan, next: next)
@@ -472,6 +571,13 @@ struct PlanRows: View {
                             Button("Start") { model.startNextPlanTask(plan, in: product) }
                                 .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
                                 .help("Start a fresh agent session for task \(step.id)")
+                        } else if step.id == next {
+                            Button("Restart") { model.restartPlanTask(plan, in: product) }
+                                .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                                .help("Close task \(step.id)'s terminal and pick the task up again in a fresh session, from its checkpoint. Use it when the agent's context is full.")
+                            Button("Mark Done") { model.markTaskDone(plan, step: step, in: product) }
+                                .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                                .help("You checked task \(step.id) yourself: count it as done and go on to the next task")
                         }
                     }
                     .accessibilityElement(children: .combine)
@@ -493,7 +599,9 @@ struct PlanRows: View {
         if let checkpoint = report?.checkpoint {
             switch checkpoint.status {
             case .working: return ("Working", .accent, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
-            case .blocked: return ("Blocked", .warn, checkpoint.blockers.joined(separator: "; "))
+            case .blocked:
+                let next = checkpoint.nextAction.isEmpty ? "" : "\nNext: " + checkpoint.nextAction
+                return ("Blocked", .warn, checkpoint.blockers.joined(separator: "; ") + next)
             case .paused: return ("Paused", .muted, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
             case .completed:
                 if let why = PlanWorkspace.notCounted(checkpoint) { return ("Reported done, not counted", .warn, "Not counted because \(why).") }
@@ -507,6 +615,8 @@ struct PlanRows: View {
         let agent = AgentCatalog.name(plan.startedWith ?? model.portfolio.agentProgram(for: product))
         var parts: [String] = []
         switch plan.phase {
+        case .planning where plan.waitingForSkills == true:
+            parts.append("Pick skills first: install the ones you want above, then Start Planning")
         case .planning:
             parts.append((plan.revisions == nil ? "Asked \(agent) " : "Asked \(agent) to revise ")
                          + plan.requestedAt.formatted(.relative(presentation: .named)))
@@ -573,6 +683,10 @@ struct PlanSheet: View {
                     .help("Send the ticked steps and your notes to \(agent)")
                 } else if plan?.phase == .executing, let plan, let product {
                     Button("Close") { model.sheet = nil }.buttonStyle(.kit(.ghost))
+                    Toggle("Continue automatically", isOn: Binding(get: { plan.autoContinue == true },
+                                                                   set: { model.setAutoContinue(plan, $0, in: product) }))
+                        .toggleStyle(.checkbox).kitType(.label, Ink.text2).disabled(product.isDemo)
+                        .help("When a task reports completed, start the next one in a fresh session")
                     Spacer(minLength: Space.sm)
                     Button("Send to Open Terminal") {
                         model.sheet = nil
@@ -740,6 +854,8 @@ struct PlansTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.lg) {
+            // A new project's plan waits here while the person picks skills.
+            if (product.plans ?? []).contains(where: { $0.waitingForSkills == true }) { SkillsCard(product: product) }
             SurfaceCard(padding: 0) {
                 VStack(alignment: .leading, spacing: Space.md) {
                     CardHeader(title: "Feature plans", subtitle: "Paste a brief, review the tasks, then build one task at a time.")

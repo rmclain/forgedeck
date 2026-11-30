@@ -26,14 +26,14 @@ extension AppModel {
     }
 
     /// Starts the agent with the suggestion prompt. What it writes shows up in the Skills card within a second.
-    func suggestSkills(_ product: Product) {
+    func suggestSkills(_ product: Product, brief: String? = nil) {
         guard !product.isDemo else { return show("\(product.name) is a demo product. Its suggestions are a fixture.", isError: true) }
         guard let checkout = checkout(for: product) else { return }
         Task {
             if installedPlugins == nil { await loadInstalledPlugins() }
             let prompt = SkillSuggestions.prompt(for: product, checkout: checkout, cli: cliCommand,
                                                  installedSkills: Array(SkillSuggestions.installedSkills(home: agentHomeURL)),
-                                                 installedPlugins: installedPlugins ?? [])
+                                                 installedPlugins: installedPlugins ?? [], brief: brief)
             startSetupAgent(product, checkout: checkout, prompt: prompt, title: "Suggest Skills", audit: "skills.suggest")
         }
     }

@@ -20,6 +20,10 @@ struct ProductPage: View {
         case .memory:
             let n = ProductMemory.count(product)
             return n > 0 ? "\(n)" : nil
+        case .development:
+            // Skill suggestions waiting to be installed or dismissed, so they stay findable after setup finishes.
+            let n = model.skillSuggestions(product).filter(\.isValid).count
+            return n > 0 ? "\(n)" : nil
         case .mcp:
             let n = model.mcpSessionServers(product).count
             return n > 0 ? "\(n)" : nil

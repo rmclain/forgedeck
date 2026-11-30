@@ -14,11 +14,16 @@ scratch="$HOME/Library/Developer/$name/build"
 config=release
 [[ " $* " == *" --debug "* ]] && config=debug
 
-# Sign with your Apple Development certificate when you have one (Xcode >
-# Settings > Accounts). Otherwise sign ad hoc, which is fine for your own Mac.
+# Sign with your Developer ID Application certificate when you have one, the
+# same one releases use. macOS ties privacy permissions (Screen Recording,
+# Accessibility) and Keychain access to the signature, so a local build and a
+# release signed differently each ask again. Otherwise use your Apple
+# Development certificate (Xcode > Settings > Accounts), else sign ad hoc.
 identity="${SIGN_IDENTITY:-}"
 if [[ -z "$identity" ]]; then
-  identity=$(security find-identity -v -p codesigning 2>/dev/null | grep -m1 -o '"Apple Development: [^"]*"' | tr -d '"' || true)
+  ids=$(security find-identity -v -p codesigning 2>/dev/null || true)
+  identity=$(grep -m1 -o '"Developer ID Application: [^"]*"' <<<"$ids" | tr -d '"' || true)
+  [[ -n "$identity" ]] || identity=$(grep -m1 -o '"Apple Development: [^"]*"' <<<"$ids" | tr -d '"' || true)
 fi
 [[ -n "$identity" ]] || identity=-
 

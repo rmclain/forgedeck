@@ -20,6 +20,8 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         /// Reported by the agent while executing.
         public var doneAt: Date?
         public var summary: String?
+        /// How many times ForgeDeck picked the task up again in a fresh session after its agent paused it.
+        public var resumes: Int?
 
         public init(id: String, title: String, detail: String? = nil, files: [String]? = nil, optional: Bool? = nil) {
             self.id = id
@@ -52,6 +54,10 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
     public var revisions: Int?
     public var executedAt: Date?
     public var doneAt: Date?
+    /// Start the next task on its own when the current one reports completed. Optional, so older plans load unchanged.
+    public var autoContinue: Bool?
+    /// A new project's plan held back while the person picks skills, so the planning session starts with them.
+    public var waitingForSkills: Bool?
 
     public init(id: UUID = UUID(), request: String, issueID: UUID? = nil, createdAt: Date = .now) {
         self.id = id
@@ -67,11 +73,20 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
     /// The agent's title once it wrote one, otherwise the first line of the request.
     public var name: String {
         if let title, !title.isEmpty { return title }
-        let first = request.split(whereSeparator: \.isNewline).first.map(String.init) ?? request
+        // The first line with words, without Markdown heading or quote marks: a pasted prompt often starts "# Title".
+        let first = request.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#*> \t")) }
+            .first { !$0.isEmpty } ?? request
         return first.count > 80 ? String(first.prefix(79)) + "…" : first
     }
 
     public var chosenSteps: [Step] { steps.filter { !$0.isSkipped } }
+
+    /// The task to start on its own after a task finished: only while executing with Continue automatically on.
+    /// A blocked, paused, unreadable, or not-counted checkpoint never finishes a task, so the plan stops there.
+    public var taskToContinue: Step? {
+        guard autoContinue == true, phase == .executing else { return nil }
+        return chosenSteps.first { !$0.isDone }
+    }
     public var progress: (done: Int, total: Int) { (chosenSteps.filter(\.isDone).count, chosenSteps.count) }
 }
 
@@ -299,7 +314,8 @@ public enum FeaturePlans {
                   "    \"steps\": [{\"id\": \"1\", \"title\": \"What this step does\", \"detail\": \"What changes and how you'll check it\", "
                       + "\"files\": [\"src/example.ts\"], \"optional\": false}],",
                   "    \"questions\": [\"Anything still open\"], \"risks\": [\"What could break\"]}",
-                  "   Steps go in the order you would do them, each small enough to finish and test on its own, usually 3 to 12. Include explicit acceptance criteria and dependencies in each detail. Put essential cross-task constraints in summary. "
+                  "   Steps go in the order you would do them, usually 3 to 12. Each step is one agent session: one context window, so keep it to one area of the code "
+                      + "and a handful of files, finished and tested on its own. Split anything bigger into more steps. Include explicit acceptance criteria and dependencies in each detail. Put essential cross-task constraints in summary. "
                       + "Ids are \"1\", \"2\", and so on. Files are paths relative to this folder. Mark a step optional when the feature works without it.",
                   "   The person reviews it in \(Brand.name), unticks steps they don't want, and adds notes.",
                   "4. Then say the plan is ready in \(Brand.name) and stop. Until \(Brand.name) or the person gives the go-ahead, change no code and no file other than `\(relativePath)`.",

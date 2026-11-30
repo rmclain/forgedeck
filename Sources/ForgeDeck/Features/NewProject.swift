@@ -36,7 +36,7 @@ extension AppModel {
 
     func genesisChecklist(_ product: Product) -> GenesisChecklist {
         var inputs = GenesisChecklist.Inputs()
-        inputs.agentName = AgentCatalog.name(portfolio.settings.aiAgentProgram)
+        inputs.agentName = AgentCatalog.name(portfolio.agentProgram(for: product))
         inputs.blueprint = blueprint(product)
         inputs.agentRunning = product.isDemo || isAgentWorking(product)
         inputs.scaffoldRunning = genesisScaffolds[product.id]?.isRunning == true
@@ -69,7 +69,10 @@ extension AppModel {
         sheet = nil
         open(product)
         for note in creation.notes { show(note, isError: true) }
-        if let starter = request.starter {
+        if let kickoff = request.kickoffPrompt {
+            // The prompt becomes a feature plan: the agent writes tasks, the person reviews them under Plans.
+            if request.skillsFirst { planAfterSkills(kickoff, in: product) } else { planFeature(kickoff, in: product) }
+        } else if let starter = request.starter {
             if starter.needsEmptyFolder {
                 runStarter(product)
             } else {
@@ -282,13 +285,20 @@ extension AppModel {
 
 struct NewProjectSheet: View {
     enum Mode: Hashable { case agent, starter }
+    /// A short idea the agent turns into a blueprint, or a full kickoff prompt it turns into a plan of tasks.
+    enum Source: Hashable { case idea, kickoff }
 
     /// Snapshot mode opens the sheet filled in, in this mode.
     static var preset: Mode?
+    /// Snapshot mode opens the sheet on a filled-in kickoff prompt.
+    static var presetKickoff = false
 
     @Environment(AppModel.self) private var model
     @State private var name = ""
     @State private var idea = ""
+    @State private var source: Source = .idea
+    @State private var kickoff = ""
+    @State private var skillsFirst = true
     @State private var parent = ""
     @State private var folder = ""
     @State private var folderEdited = false
@@ -300,21 +310,32 @@ struct NewProjectSheet: View {
     @State private var installed: Set<String>?
     @State private var creating = false
     @State private var error: String?
+    /// The agent and model the product starts with. "" until the sheet appears, then the one in Settings.
+    @State private var program = ""
+    @State private var agentModel = ""
     @FocusState private var nameFocused: Bool
 
-    private var agent: String { AgentCatalog.name(model.portfolio.settings.aiAgentProgram) }
-    private var agentInstalled: Bool { installed?.contains(model.portfolio.settings.aiAgentProgram) ?? true }
-    private var starter: GenesisStarter? { mode == .starter ? GenesisStarter.find(starterID) : nil }
+    private var chosenProgram: String { program.isEmpty ? model.portfolio.settings.aiAgentProgram : program }
+    private var agent: String { AgentCatalog.name(chosenProgram) }
+    private var agentInstalled: Bool { installed?.contains(chosenProgram) ?? true }
+    private var isKickoff: Bool { source == .kickoff }
+    private var starter: GenesisStarter? { mode == .starter && !isKickoff ? GenesisStarter.find(starterID) : nil }
 
     private var request: GenesisRequest {
-        GenesisRequest(name: name, idea: idea, parent: parent, folder: folder, preference: mode == .agent ? preference : "",
-                       starter: starter, useExistingFolder: useExisting, initializeGit: initializeGit)
+        var request = GenesisRequest(name: name, idea: isKickoff ? "" : idea, parent: parent, folder: folder, preference: mode == .agent && !isKickoff ? preference : "",
+                       starter: starter, useExistingFolder: useExisting, initializeGit: initializeGit,
+                       // The Settings agent with no model of its own keeps following Settings.
+                       agentProgram: chosenProgram == model.portfolio.settings.aiAgentProgram && agentModel.isEmpty ? nil : chosenProgram,
+                       agentModel: agentModel.isEmpty ? nil : agentModel, kickoff: isKickoff ? kickoff : nil)
+        request.skillsFirst = isKickoff && skillsFirst
+        return request
     }
 
     private var destination: GenesisDestination { ProjectGenesis.check(request, existing: model.portfolio.products) }
 
     private var canCreate: Bool {
         guard destination.canCreate, !creating else { return false }
+        if isKickoff { return agentInstalled && !kickoff.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         switch mode {
         case .agent: return agentInstalled && !idea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .starter: return starter.map { $0.tool == nil || installed?.contains($0.tool!) != false } ?? false
@@ -336,29 +357,38 @@ struct NewProjectSheet: View {
             .frame(maxHeight: 560)
             SheetFooter(note: error ?? footnote) {
                 Button("Cancel") { model.sheet = nil }.buttonStyle(.kit(.secondary)).keyboardShortcut(.cancelAction)
-                Button(creating ? "Creating…" : mode == .agent ? "Create and Plan" : "Create Project") { create() }
+                Button(creating ? "Creating…" : isKickoff && skillsFirst ? "Create and Suggest Skills" : mode == .agent || isKickoff ? "Create and Plan" : "Create Project") { create() }
                     .buttonStyle(.kit(.primary)).keyboardShortcut(.defaultAction).disabled(!canCreate)
             }
         }
         .onAppear {
             if parent.isEmpty { parent = model.defaultProjectParent }
+            if program.isEmpty { program = model.portfolio.settings.aiAgentProgram }
             if let preset = Self.preset {
                 mode = preset
                 parent = "/tmp"
                 name = "Subscription Desk"
                 folder = "subscription-desk"
                 idea = "A SaaS app for managing customer subscriptions, with a web dashboard, PostgreSQL, Stripe billing, and a production deployment."
+                if Self.presetKickoff {
+                    source = .kickoff
+                    kickoff = "# Subscription Desk kickoff\n\nBuild a subscription dashboard for small SaaS teams.\nStack: Next.js, PostgreSQL, Stripe.\nPhase 1: accounts and plans. Phase 2: billing. Phase 3: reports.\nEvery phase ships with tests that pass."
+                }
             }
             nameFocused = true
         }
         .task {
-            let program = model.portfolio.settings.aiAgentProgram
-            installed = await Task.detached { Set(ProjectGenesis.installedTools() + (ExecutableLocator.find(program) != nil ? [program] : [])) }.value
+            let agents = AgentCatalog.all.map(\.program)
+            installed = await Task.detached { Set(ProjectGenesis.installedTools() + agents.filter { ExecutableLocator.find($0) != nil }) }.value
         }
     }
 
     private var footnote: String {
-        mode == .agent ? "\(agent) researches the stack and writes a blueprint. It builds only after you approve."
+        if isKickoff {
+            return skillsFirst ? "\(agent) suggests skills first, then turns your prompt into a plan of tasks. Nothing is built until you approve it."
+                : "\(agent) turns your prompt into a plan of tasks. Nothing is built until you approve it."
+        }
+        return mode == .agent ? "\(agent) researches the stack and writes a blueprint. It builds only after you approve."
             : "The generator runs in a terminal you can see. Its commands are proposed for Play."
     }
 
@@ -385,19 +415,33 @@ struct NewProjectSheet: View {
                 KitField(placeholder: "Subscription Desk", text: $name).focused($nameFocused)
                     .onChange(of: name) { if !folderEdited { folder = ProjectGenesis.folderName(for: name) } }
             }
-            LabeledField(label: "The idea", hint: mode == .agent ? "Who it's for, what it does, and anything it must use. A sentence or a page." : "Optional. Goes in the README.") {
-                ZStack(alignment: .topLeading) {
-                    if idea.isEmpty {
-                        Text("A SaaS app for managing customer subscriptions, with a web dashboard, PostgreSQL, Stripe billing, and a production deployment.")
-                            .kitType(.body, Ink.text3).padding(.horizontal, Space.sm).padding(.vertical, Space.sm).allowsHitTesting(false)
-                    }
-                    TextEditor(text: $idea).font(KitType.body.font).scrollContentBackground(.hidden).padding(Space.xs)
-                        .accessibilityLabel("The idea")
+            SegmentedPill(options: [(Source.idea, "Describe the idea"), (.kickoff, "Paste a kickoff prompt")], selection: $source, stretch: true)
+                .help("A kickoff prompt is the full brief you'd give an agent: goals, stack, phases, checks. It becomes a plan of tasks you review.")
+            if isKickoff {
+                LabeledField(label: "Kickoff prompt",
+                             hint: "\(agent) turns it into a plan of tasks with acceptance checks. \(kickoff.count.formatted()) / 250,000 characters") {
+                    textArea($kickoff, placeholder: "Paste the prompt you'd give an agent to build this: what it is, the stack, phases, constraints, and how to check each part.",
+                             height: 180, label: "Kickoff prompt")
                 }
-                .frame(height: 84)
-                .background(Ink.field, in: RoundedRectangle(cornerRadius: Metric.controlRadius, style: .continuous))
+            } else {
+                LabeledField(label: "The idea", hint: mode == .agent ? "Who it's for, what it does, and anything it must use. A sentence or a page." : "Optional. Goes in the README.") {
+                    textArea($idea, placeholder: "A SaaS app for managing customer subscriptions, with a web dashboard, PostgreSQL, Stripe billing, and a production deployment.",
+                             height: 84, label: "The idea")
+                }
             }
         }
+    }
+
+    private func textArea(_ text: Binding<String>, placeholder: String, height: CGFloat, label: String) -> some View {
+        ZStack(alignment: .topLeading) {
+            if text.wrappedValue.isEmpty {
+                Text(placeholder).kitType(.body, Ink.text3).padding(.horizontal, Space.sm).padding(.vertical, Space.sm).allowsHitTesting(false)
+            }
+            TextEditor(text: text).font(KitType.body.font).scrollContentBackground(.hidden).padding(Space.xs)
+                .accessibilityLabel(label)
+        }
+        .frame(height: height)
+        .background(Ink.field, in: RoundedRectangle(cornerRadius: Metric.controlRadius, style: .continuous))
     }
 
     private var location: some View {
@@ -441,26 +485,66 @@ struct NewProjectSheet: View {
         }
     }
 
+    /// The agent and model this product starts with: planning, building, and every session after.
+    private var agentChoice: some View {
+        let inherited = model.portfolio.settings.model(for: chosenProgram)
+        return VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(spacing: Space.md) {
+                Text("Agent").kitType(.labelMedium)
+                Picker("Agent", selection: Binding(get: { chosenProgram }, set: { program = $0; agentModel = "" })) {
+                    ForEach(AgentCatalog.all) { spec in
+                        let isInstalled = installed?.contains(spec.program) ?? true
+                        Text(isInstalled ? spec.name : "\(spec.name) (not installed)").tag(spec.program)
+                    }
+                }
+                .labelsHidden().fixedSize()
+                .help("The AI agent that plans, builds, and later starts in this project. Change it any time in the product's Development tab.")
+                Text("Model").kitType(.labelMedium)
+                AgentModelPicker(agent: chosenProgram, current: agentModel, set: { agentModel = $0 },
+                                 defaultLabel: inherited.map { "Settings (\($0))" } ?? "Agent default", labeled: false)
+                Spacer(minLength: 0)
+            }
+            Text(chosenProgram == model.portfolio.settings.aiAgentProgram && agentModel.isEmpty
+                 ? "Follows Settings › Agents until you pick another agent or model."
+                 : "Kept for this project only. Settings stays as it is.")
+                .kitType(.meta, Ink.text3)
+        }
+    }
+
     private var setup: some View {
         VStack(alignment: .leading, spacing: Space.md) {
-            SegmentedPill(options: [(Mode.agent, "\(agent) recommends"), (.starter, "I'll pick a starter")], selection: $mode, stretch: true)
-            switch mode {
-            case .agent:
-                VStack(alignment: .leading, spacing: Space.sm) {
-                    LabeledField(label: "Stack preference", hint: "Optional. Leave it empty and \(agent) recommends one, with alternatives and reasons.") {
-                        KitField(placeholder: "Next.js with PostgreSQL", text: $preference)
-                    }
-                    if !agentInstalled {
-                        Text("\(agent) isn't installed. Pick a starter, or choose another agent in Settings › Agents.").kitType(.meta, Ink.warn)
-                    }
-                    steps(["Makes the folder\(initializeGit ? " and a Git repository" : "") and adds \(name.isEmpty ? "the product" : name) to \(Brand.name)",
-                           "\(agent) researches the stack and writes a blueprint: stack, structure, environments, variables",
-                           "You review the blueprint here and approve it",
-                           "\(agent) builds it, checks that it runs, and proposes commands, environments, and skills"])
+            agentChoice
+            if isKickoff {
+                if !agentInstalled {
+                    Text("\(agent) isn't installed. Choose another agent above.").kitType(.meta, Ink.warn)
                 }
-            case .starter:
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: Space.sm), GridItem(.flexible(), spacing: Space.sm)], spacing: Space.sm) {
-                    ForEach(GenesisStarter.all) { starter in starterTile(starter) }
+                Toggle("Suggest skills first", isOn: $skillsFirst).toggleStyle(.checkbox).kitType(.label, Ink.text2)
+                    .help("\(agent) suggests skills for this project from your prompt. Install the ones you want, then Start Planning opens a fresh session that has them.")
+                steps(["Makes the folder\(initializeGit ? " and a Git repository" : "") and adds \(name.isEmpty ? "the product" : name) to \(Brand.name)"]
+                      + (skillsFirst ? ["\(agent) suggests skills from your prompt. You install the ones you want, then press Start Planning"] : [])
+                      + ["\(agent) reads your prompt, asks questions if something is unclear, and writes a plan: tasks with acceptance checks",
+                       "You review the plan under Plans: untick tasks, add notes, then approve",
+                       "Tasks run one at a time in fresh sessions. Tick Continue automatically to run them back to back"])
+            } else {
+                SegmentedPill(options: [(Mode.agent, "\(agent) recommends"), (.starter, "I'll pick a starter")], selection: $mode, stretch: true)
+                switch mode {
+                case .agent:
+                    VStack(alignment: .leading, spacing: Space.sm) {
+                        LabeledField(label: "Stack preference", hint: "Optional. Leave it empty and \(agent) recommends one, with alternatives and reasons.") {
+                            KitField(placeholder: "Next.js with PostgreSQL", text: $preference)
+                        }
+                        if !agentInstalled {
+                            Text("\(agent) isn't installed. Choose another agent above, or pick a starter.").kitType(.meta, Ink.warn)
+                        }
+                        steps(["Makes the folder\(initializeGit ? " and a Git repository" : "") and adds \(name.isEmpty ? "the product" : name) to \(Brand.name)",
+                               "\(agent) researches the stack and writes a blueprint: stack, structure, environments, variables",
+                               "You review the blueprint here and approve it",
+                               "\(agent) builds it, checks that it runs, and proposes commands, environments, and skills"])
+                    }
+                case .starter:
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: Space.sm), GridItem(.flexible(), spacing: Space.sm)], spacing: Space.sm) {
+                        ForEach(GenesisStarter.all) { starter in starterTile(starter) }
+                    }
                 }
             }
             Toggle("Create a Git repository", isOn: $initializeGit).toggleStyle(.checkbox).kitType(.label, Ink.text2)

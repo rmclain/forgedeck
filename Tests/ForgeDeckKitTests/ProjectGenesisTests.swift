@@ -118,6 +118,35 @@ import Testing
         #expect(product.genesis?.scaffoldExit == nil && product.genesis?.phase == .building)
     }
 
+    @Test func theChosenAgentAndModelStayWithTheNewProduct() {
+        let creation = GenesisCreation(path: "/tmp/desk", createdFolder: true, gitInitialized: true, wroteFiles: [], notes: [])
+        let chosen = ProjectGenesis.product(for: GenesisRequest(name: "Desk", idea: "x", parent: "/tmp", folder: "desk",
+                                                                agentProgram: "codex", agentModel: " gpt-5.5 "), creation: creation, existing: [])
+        #expect(chosen.agentProgram == "codex" && chosen.agentModels == ["codex": "gpt-5.5"])
+        var portfolio = Portfolio()
+        #expect(portfolio.agentProgram(for: chosen) == "codex" && portfolio.agentModel(for: chosen) == "gpt-5.5")
+        let following = ProjectGenesis.product(for: GenesisRequest(name: "Desk", idea: "x", parent: "/tmp", folder: "desk", agentModel: "opus"),
+                                               creation: creation, existing: [])
+        #expect(following.agentProgram == nil && following.agentModels == nil, "a model without an agent follows Settings")
+        portfolio.settings.aiAgentProgram = "claude"
+        #expect(portfolio.agentProgram(for: following) == "claude")
+    }
+
+    @Test func aKickoffPromptSkipsTheBlueprintAndKeepsTheReadmeShort() {
+        let prompt = "# BlockMaker kickoff\n\nBuild a voxel level editor.\n" + String(repeating: "Detail. ", count: 500)
+        let request = GenesisRequest(name: "BlockMaker", idea: "", parent: "/tmp", folder: "blockmaker", kickoff: "  \(prompt)  ")
+        #expect(request.kickoffPrompt == prompt.trimmingCharacters(in: .whitespacesAndNewlines) && request.summaryLine == "BlockMaker kickoff")
+        let creation = GenesisCreation(path: "/tmp/blockmaker", createdFolder: true, gitInitialized: true, wroteFiles: [], notes: [])
+        let product = ProjectGenesis.product(for: request, creation: creation, existing: [])
+        #expect(product.genesis == nil && product.tagline == "BlockMaker kickoff" && product.lifecycle == .idea)
+        #expect(ProjectGenesis.starterFiles(request)["README.md"] == "# BlockMaker\n\nBlockMaker kickoff\n")
+        // A starter wins over a kickoff prompt; an empty prompt is no prompt.
+        #expect(GenesisRequest(name: "A", idea: "", parent: "/tmp", folder: "a", starter: GenesisStarter.find("nextjs"), kickoff: "x").kickoffPrompt == nil)
+        #expect(GenesisRequest(name: "A", idea: "", parent: "/tmp", folder: "a", kickoff: " \n ").kickoffPrompt == nil)
+        let huge = GenesisRequest(name: "A", idea: "", parent: "/tmp", folder: "a", kickoff: String(repeating: "x", count: PlanWorkspace.maxBriefCharacters + 1))
+        #expect(ProjectGenesis.check(huge, existing: []).problems.contains { $0.contains("250,000") })
+    }
+
     @Test func aFailedGitStillCreatesTheProjectWithANote() async throws {
         let root = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: root) }

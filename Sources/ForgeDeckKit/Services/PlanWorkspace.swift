@@ -5,7 +5,7 @@ public enum PlanWorkspace {
     public static let importInstructions = """
     Convert our feature brief into an implementation plan. Return only a JSON object, without Markdown fences:
     {"title":"Feature title","summary":"Short approach and essential constraints","steps":[{"id":"1","title":"Task title","detail":"Scope, dependencies on earlier tasks, and explicit testable acceptance criteria","files":["relative/path.swift"],"optional":false}],"questions":[],"risks":[]}
-    Use 1–30 tasks in dependency order, each independently verifiable. Put cross-task constraints in the summary and task-specific requirements in detail. Title limit 200 characters, summary 2,000, detail 1,500 per task, at most 20 relative files per task. Ask clarifying questions before producing the final plan if necessary. Preserve every requirement; explicitly flag scope that cannot fit. Do not implement code.
+    Use 1–30 tasks in dependency order, each independently verifiable and small enough for one agent session (one context window): one area of the code and a handful of files. Put cross-task constraints in the summary and task-specific requirements in detail. Title limit 200 characters, summary 2,000, detail 1,500 per task, at most 20 relative files per task. Ask clarifying questions before producing the final plan if necessary. Preserve every requirement; explicitly flag scope that cannot fit. Do not implement code.
     """
     public static let root = ".forgedeck/plans"
     public static let maxBriefCharacters = 250_000
@@ -298,9 +298,7 @@ public enum PlanWorkspace {
             for plan in product.plans ?? [] {
                 let summaries = reports.filter { $0.checkoutPath == checkout.path && $0.checkpoint.plan == plan.id }
                 guard !summaries.isEmpty else { continue }
-                let text = "# Task handoffs and decisions\n\nAgent-reported context, maintained by ForgeDeck.\n\n" + summaries.map {
-                    "## Task \($0.checkpoint.task) · \($0.checkpoint.status.rawValue)\n\n\($0.checkpoint.summary)\n\nNext: \($0.checkpoint.nextAction)"
-                }.joined(separator: "\n\n")
+                let text = handoffs(summaries.map(\.checkpoint), plan: plan)
                 let relative = path(plan) + "/decisions.md"
                 let url = try safeURL(folder: checkout.path, relative: relative)
                 if (try? String(contentsOf: url, encoding: .utf8)) != text {
@@ -308,6 +306,34 @@ public enum PlanWorkspace {
                 }
             }
         }
+    }
+
+    /// How much of each task's summary decisions.md keeps. Every task reads the file, so it stays short as the plan
+    /// grows; the full report stays in the task's checkpoint.
+    public static let handoffLimit = 700
+
+    /// decisions.md: a short handoff per task, with where to read the rest.
+    public static func handoffs(_ checkpoints: [Checkpoint], plan: FeaturePlan) -> String {
+        "# Task handoffs and decisions\n\nAgent-reported context, maintained by ForgeDeck. Each task's full report is in "
+            + "`\(path(plan))/checkpoints/`; read one only when this task depends on it.\n\n" + checkpoints.map { c in
+                let summary = c.summary.split(whereSeparator: \.isNewline).joined(separator: " ")
+                let short = summary.count > handoffLimit
+                    ? String(summary.prefix(handoffLimit)).split(separator: " ").dropLast().joined(separator: " ") + " … (full: checkpoints/task-\(c.task).json)"
+                    : summary
+                return "## Task \(c.task) · \(c.status.rawValue)\n\n\(short)" + (c.nextAction.isEmpty ? "" : "\n\nNext: \(c.nextAction)")
+            }.joined(separator: "\n\n")
+    }
+
+    /// The most times Continue automatically picks a paused task up again before leaving it to the person.
+    public static let maxResumes = 3
+
+    /// The plan's current task when its agent paused it at a clean point (its context ran low) and Continue
+    /// automatically is on: ForgeDeck picks it up again in a fresh session, from the checkpoint.
+    public static func taskToResume(_ plan: FeaturePlan, reports: [Report]) -> FeaturePlan.Step? {
+        guard let step = plan.taskToContinue, (step.resumes ?? 0) < maxResumes,
+              let last = reports.last(where: { $0.checkpoint.plan == plan.id && $0.checkpoint.task == step.id }),
+              last.checkpoint.status == .paused else { return nil }
+        return step
     }
 
     /// Only explicit, verified completion is translated into the existing progress importer.
@@ -324,9 +350,12 @@ public enum PlanWorkspace {
         return """
         ForgeDeck assigns ONE approved task: \(step.id) — \(step.title).
         Read `\(base)/tasks/\(taskName(step))`, `\(base)/decisions.md`, and this task's existing checkpoint if present.
-        Read earlier task checkpoint summaries only when needed for dependencies. The full brief is `\(base)/brief.md`; consult only relevant sections if the task lacks necessary context.
+        Read earlier task checkpoints only when needed for dependencies. The full brief is `\(base)/brief.md`; it is long, so search it for the sections you need instead of reading it whole.
         Review notes: \(note ?? "None.")
-        Work only on this task. Inspect the actual code before resuming; a previous session may have stopped before reporting.
+        Work only on this task. If its checkpoint exists, an earlier session started it: continue from its nextAction and don't redo what it lists as done. Inspect the actual code before resuming; a previous session may have stopped before reporting.
+        Your context window is limited, so keep this session lean: search files and logs for what you need rather than reading them whole, and send long build or test output to a log file, then read only its summary and errors.
+        Update the checkpoint (status working) after each milestone, so a fresh session can pick up from it. If the task won't fit in this session (your context was compacted, or most of it is used), stop at a clean point: write status paused with what is done and an exact nextAction, and stop. ForgeDeck resumes the task in a fresh session.
+        If only the person can finish something (a manual play test, a decision, an account or a purchase), use status blocked and say exactly what they must do in nextAction; they can mark the task done in ForgeDeck.
         ForgeDeck owns brief.md, plan.json, decisions.md and tasks/*.md. Do not edit them. Propose scope changes in your checkpoint and stop if they are necessary.
         Write `\(base)/checkpoints/task-\(step.id).json` atomically when starting, when blocked, and before stopping:
         {"plan":"\(plan.id.uuidString)","revision":"\(revision(plan))","task":"\(step.id)","run":"\(run.uuidString)","status":"working","summary":"What changed and decisions made","changedFiles":["relative/path"],"checks":["command: result"],"unverified":[],"blockers":[],"nextAction":"Next concrete action"}

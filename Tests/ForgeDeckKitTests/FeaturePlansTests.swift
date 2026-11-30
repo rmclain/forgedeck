@@ -117,6 +117,40 @@ import Testing
         #expect(IssueReports.parseReport(Data("{}".utf8)) == nil)
     }
 
+    @Test func continuingAutomaticallyPicksTheNextChosenTaskOnlyWhenOn() {
+        var plan = executing()
+        #expect(plan.taskToContinue == nil)
+        plan.autoContinue = true
+        #expect(plan.taskToContinue?.id == "1")
+        plan.steps[0].doneAt = .now
+        #expect(plan.taskToContinue?.id == "2")
+        plan.steps[1].doneAt = .now
+        #expect(plan.taskToContinue == nil, "step 3 is left out, so nothing is left")
+        plan.phase = .done
+        #expect(plan.taskToContinue == nil)
+        let old = Data(#"{"request":"x","phase":"executing","createdAt":0,"requestedAt":0,"steps":[],"id":"\#(UUID().uuidString)"}"#.utf8)
+        let decoder = JSONDecoder()
+        #expect((try? decoder.decode(FeaturePlan.self, from: old))?.autoContinue == nil)
+    }
+
+    @Test func aNewProjectsSkillsComeFromItsKickoffPrompt() {
+        var product = Product(name: "BlockMaker")
+        product.slug = "blockmaker"
+        var checkout = LocalCheckout()
+        checkout.path = "/tmp/blockmaker-skills-test"
+        let brief = "# BlockMaker\nA Unity 6 voxel editor.\n" + String(repeating: "x", count: 30_000)
+        let prompt = SkillSuggestions.prompt(for: product, checkout: checkout, cli: "forgedeck", installedSkills: [], installedPlugins: [], brief: brief)
+        #expect(prompt.contains("> A Unity 6 voxel editor.") && prompt.contains("folder is still empty") && prompt.contains("Do not plan or write code"))
+        #expect(prompt.contains("(cut here") && !prompt.contains("git log --oneline"))
+        let existing = SkillSuggestions.prompt(for: product, checkout: checkout, cli: "forgedeck", installedSkills: [], installedPlugins: [])
+        #expect(existing.contains("git log --oneline") && !existing.contains("kickoff prompt"))
+        var plan = FeaturePlan(request: brief)
+        plan.waitingForSkills = true
+        let decoded = try? JSONDecoder().decode(FeaturePlan.self, from: JSONEncoder().encode(plan))
+        #expect(decoded?.waitingForSkills == true && decoded?.phase == .planning)
+        #expect(FeaturePlan(request: "\n# BlockMaker kickoff\nmore").name == "BlockMaker kickoff")
+    }
+
     @Test func leftOutStepsBecomeIssues() {
         let issues = FeaturePlans.issuesForSkippedSteps(executing())
         #expect(issues.map(\.title) == ["Switcher"] && issues[0].notes.contains("Left out of the plan"))

@@ -48,6 +48,14 @@ enum Snapshot {
                 model.route = .product(product.id)
                 model.productTab = .plans
             })
+            shots.append(Shot(name: "product-plans-skills-first") { model in
+                // A new project's kickoff plan, held back while the person picks skills.
+                var plan = FeaturePlan(request: "# Subscription Desk kickoff\nBuild a subscription dashboard for small SaaS teams.")
+                plan.waitingForSkills = true
+                model.update(product.id) { $0.plans = [plan] }
+                model.route = .product(product.id)
+                model.productTab = .plans
+            })
             shots.append(Shot(name: "product-issues-done") { model in
                 IssuesTab.startsOnDone = true
                 model.route = .product(product.id)
@@ -123,6 +131,7 @@ enum Snapshot {
             Shot(name: "sheet-new-project") { $0.paletteOpen = false; NewProjectSheet.preset = nil; $0.sheet = .newProject },
             Shot(name: "sheet-new-project-filled") { NewProjectSheet.preset = .agent; $0.sheet = .newProject },
             Shot(name: "sheet-new-project-starter") { NewProjectSheet.preset = .starter; $0.sheet = .newProject },
+            Shot(name: "sheet-new-project-kickoff") { NewProjectSheet.preset = .agent; NewProjectSheet.presetKickoff = true; $0.sheet = .newProject },
             Shot(name: "product-setup") { model in
                 guard let orbit = model.products.first(where: { $0.slug == "orbit-crm" }) else { return }
                 model.update(orbit.id) { $0.genesis = DemoFixtures.genesis() }
