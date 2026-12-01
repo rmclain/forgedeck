@@ -5,17 +5,50 @@ import Testing
 @Suite struct StarterKitsTests {
     @Test func everyKitHasUsableSkillsAndAPrompt() {
         #expect(Set(StarterKit.all.map(\.id)).count == StarterKit.all.count)
-        for kit in StarterKit.all {
-            #expect(!kit.skills.isEmpty && kit.skills.count <= SkillSuggestions.maxEntries, "\(kit.id)")
-            #expect(Set(kit.skills.map(\.name)).count == kit.skills.count, "\(kit.id) names a skill twice")
-            for skill in kit.skills {
-                let checked = SkillSuggestions.check(skill)
-                #expect(checked.isValid, "\(kit.id) › \(skill.name): \(checked.problems)")
-                #expect(!(skill.why ?? "").isEmpty, "\(kit.id) › \(skill.name) says why")
+        for base in StarterKit.all {
+            let choices = base.designs.isEmpty ? [base] : base.designs.map { base.choosing(design: $0.id) }
+            for kit in choices {
+                #expect(!kit.skills.isEmpty && kit.skills.count <= SkillSuggestions.maxEntries, "\(kit.id)")
+                #expect(Set(kit.skills.map(\.name)).count == kit.skills.count, "\(kit.id) names a skill twice")
+                for skill in kit.skills {
+                    let checked = SkillSuggestions.check(skill)
+                    #expect(checked.isValid, "\(kit.id) › \(skill.name): \(checked.problems)")
+                    #expect(!(skill.why ?? "").isEmpty, "\(kit.id) › \(skill.name) says why")
+                }
+                let text = kit.kickoff(name: "Demo", idea: "An idea.")
+                #expect(!text.contains("{") || !["{name}", "{idea}", "{references}", "{design}"].contains { text.contains($0) }, "\(kit.id)")
+                #expect(text.count < PlanWorkspace.maxBriefCharacters)
             }
-            #expect(kit.prompt.contains("{name}") && kit.prompt.contains("{idea}"), "\(kit.id)")
-            #expect(kit.prompt.count < PlanWorkspace.maxBriefCharacters)
+            #expect(base.prompt.contains("{name}") && base.prompt.contains("{idea}"), "\(base.id)")
+            #expect(base.prompt.contains("{references}") == !base.references.isEmpty, "\(base.id) lists its references")
+            #expect(base.prompt.contains("{design}") == !base.designs.isEmpty, "\(base.id) places its design")
+            #expect(base.references.allSatisfy { UpdateChecker.isValidRepository($0.repo) && !$0.why.isEmpty }, "\(base.id)")
+            #expect(Set(base.designs.map(\.id)).count == base.designs.count)
         }
+        #expect(Set(StarterKit.all.map(\.category)) == Set(StarterKit.Category.allCases))
+    }
+
+    @Test func aDesignChoiceAddsItsSkillAndGuidance() throws {
+        let base = try #require(StarterKit.all.first { $0.designs.count >= 3 })
+        #expect(base.skillCount == "\(base.skills.count + 1) skills")
+        for design in base.designs {
+            let kit = base.choosing(design: design.id)
+            #expect(kit.skills.first == design.skill && kit.skills.count == base.skills.count + 1)
+            #expect(kit.kickoff(name: "A", idea: "B").contains("## Design: \(design.title)"))
+            // Only the chosen design's skill goes into the file.
+            let names = SkillSuggestions.parse(try #require(kit.skillsFile)).entries.map(\.name)
+            #expect(names.contains(design.skill.name))
+            #expect(base.designs.filter { $0.id != design.id }.allSatisfy { !names.contains($0.skill.name) })
+        }
+        // No choice made: the first design.
+        #expect(base.kickoff(name: "A", idea: "B").contains("## Design: \(base.designs[0].title)"))
+        #expect(base.choosing(design: "nope").chosenDesign == base.designs[0].id)
+    }
+
+    @Test func theReferencesGoIntoThePrompt() throws {
+        let kit = try #require(StarterKit.all.first { !$0.references.isEmpty })
+        let text = kit.kickoff(name: "A", idea: "B")
+        #expect(text.contains("## Projects to learn from") && kit.references.allSatisfy { text.contains($0.url) })
     }
 
     @Test func theKitsUseTheSkillsTheyWereMadeFrom() {
@@ -37,8 +70,9 @@ import Testing
     }
 
     @Test func theSkillsFileIsTheOneTheSkillsCardReads() throws {
-        for kit in StarterKit.all {
-            let parsed = SkillSuggestions.parse(try #require(kit.skillsFile))
+        for base in StarterKit.all {
+            let kit = base.choosing(design: nil)
+            let parsed = SkillSuggestions.parse(try #require(base.skillsFile))
             #expect(parsed.error == nil && parsed.entries == kit.skills, "\(kit.id)")
         }
     }

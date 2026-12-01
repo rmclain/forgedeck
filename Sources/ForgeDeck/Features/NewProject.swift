@@ -295,6 +295,8 @@ struct NewProjectSheet: View {
     static var presetKickoff = false
     /// Snapshot mode opens the sheet on this starter kit.
     static var presetKit: String?
+    static var presetDesign: String?
+    static var presetCategory: StarterKit.Category?
 
     @Environment(AppModel.self) private var model
     @State private var name = ""
@@ -302,6 +304,9 @@ struct NewProjectSheet: View {
     @State private var source: Source = .idea
     @State private var kickoff = ""
     @State private var kitID = StarterKit.all[0].id
+    @State private var kitCategory: StarterKit.Category?
+    /// The design skill for a kit that offers a choice. nil: the kit's first.
+    @State private var designID: String?
     /// The kit whose prompt was opened for editing. Its skills still come with the project.
     @State private var editedKit: String?
     @State private var skillsFirst = true
@@ -330,8 +335,8 @@ struct NewProjectSheet: View {
     /// The kit this project starts from: the one picked, or the one whose prompt is being edited.
     private var kit: StarterKit? {
         switch source {
-        case .kit: StarterKit.find(kitID)
-        case .kickoff: StarterKit.find(editedKit)
+        case .kit: StarterKit.find(kitID)?.choosing(design: designID)
+        case .kickoff: StarterKit.find(editedKit)?.choosing(design: designID)
         case .idea: nil
         }
     }
@@ -395,9 +400,15 @@ struct NewProjectSheet: View {
                 if let presetKit = Self.presetKit {
                     source = .kit
                     kitID = presetKit
-                    name = "Island Tycoon"
-                    folder = "island-tycoon"
-                    idea = "A tycoon game where players build and upgrade a tropical island resort, hire staff, and welcome visitors. Short sessions on phones."
+                    designID = Self.presetDesign
+                    kitCategory = Self.presetCategory
+                    if StarterKit.find(presetKit)?.category == .games {
+                        name = "Island Tycoon"
+                        folder = "island-tycoon"
+                        idea = "A tycoon game where players build and upgrade a tropical island resort, hire staff, and welcome visitors. Short sessions on phones."
+                    } else {
+                        idea = "Subscription management for small SaaS teams: plans, billing, invoices, and a dashboard of who pays what."
+                    }
                 }
             }
             nameFocused = true
@@ -464,29 +475,65 @@ struct NewProjectSheet: View {
         }
     }
 
-    /// The kits, the idea that fills the kit's prompt, and a way to edit the whole prompt.
+    /// The kits by category, the design skill for a kit that offers a choice, the idea that fills the kit's prompt,
+    /// and a way to edit the whole prompt.
     private var kitPicker: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: Space.sm), GridItem(.flexible(), spacing: Space.sm)], spacing: Space.sm) {
-                ForEach(StarterKit.all) { kit in kitTile(kit) }
+        let shown = StarterKit.all.filter { kitCategory == nil || $0.category == kitCategory }
+        return VStack(alignment: .leading, spacing: Space.md) {
+            HStack(spacing: Space.xs) {
+                FilterChip(label: "All", selected: kitCategory == nil) { kitCategory = nil }
+                ForEach(StarterKit.Category.allCases, id: \.self) { category in
+                    FilterChip(label: category.rawValue, selected: kitCategory == category) { kitCategory = category }
+                }
             }
-            LabeledField(label: "The idea", hint: "What it is and who it's for. The kit adds the stack, the steps, the checks, and the skills.") {
-                textArea($idea, placeholder: kit?.id == "roblox-game" ? "An obby where players race through floating islands and unlock new worlds."
-                                                                       : "A menu bar app that keeps a running list of what I worked on today.",
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.sm), count: 3), spacing: Space.sm) {
+                ForEach(shown) { kit in kitTile(kit) }
+            }
+            if let kit, !kit.designs.isEmpty { designChoice(kit) }
+            LabeledField(label: "The idea", hint: "What it is and who it's for. The kit adds the stack, the steps, the checks, the skills, and projects to learn from.") {
+                textArea($idea, placeholder: kit?.category == .games ? "An obby where players race through floating islands and unlock new worlds."
+                                                                     : "A menu bar app that keeps a running list of what I worked on today.",
                          height: 84, label: "The idea")
             }
-            if let kit {
-                HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-                    Text("\(kit.stack.joined(separator: ", ")). The build wants \(kit.tools.joined(separator: " and ")). Skills: \(kit.skills.map(\.name).joined(separator: ", ")).")
-                        .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: Space.sm)
-                    Button("Edit Prompt") {
-                        kickoff = kit.kickoff(name: name, idea: idea)
-                        editedKit = kit.id
-                        source = .kickoff
+            if let kit { kitDetails(kit) }
+        }
+    }
+
+    /// The design skill the kit's interface is built with.
+    private func designChoice(_ kit: StarterKit) -> some View {
+        let chosen = kit.design(designID)
+        return LabeledField(label: "Design skill", hint: chosen?.summary ?? "") {
+            SegmentedPill(options: kit.designs.map { ($0.id, $0.title) },
+                          selection: Binding(get: { chosen?.id ?? "" }, set: { designID = $0 }), stretch: true)
+        }
+    }
+
+    /// What the kit brings: stack, tools, skills, the projects the agent learns from, and Edit Prompt.
+    private func kitDetails(_ kit: StarterKit) -> some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                Text("\(kit.stack.joined(separator: ", ")). The build wants \(kit.tools.formatted(.list(type: .and))). Skills: \(kit.skills.map(\.name).joined(separator: ", ")).")
+                    .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: Space.sm)
+                Button("Edit Prompt") {
+                    kickoff = kit.kickoff(name: name, idea: idea)
+                    editedKit = kit.id
+                    source = .kickoff
+                }
+                .buttonStyle(.kit(.link)).fixedSize()
+                .help("Opens the kit's whole kickoff prompt, with your idea in it, to change before you create the project. The kit's skills still come with it.")
+            }
+            if !kit.references.isEmpty {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text("The agent learns from").kitType(.labelMedium, Ink.text2)
+                    ForEach(kit.references, id: \.repo) { reference in
+                        HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                            Button(reference.repo) { model.openLink(reference.url) }
+                                .buttonStyle(.kit(.link)).fixedSize()
+                                .help("Open \(reference.repo) on GitHub")
+                            Text(reference.why).kitType(.meta, Ink.text3).lineLimit(1).truncationMode(.tail)
+                        }
                     }
-                    .buttonStyle(.kit(.link)).fixedSize()
-                    .help("Opens the kit's whole kickoff prompt, with your idea in it, to change before you create the project. The kit's skills still come with it.")
                 }
             }
         }
@@ -494,15 +541,15 @@ struct NewProjectSheet: View {
 
     private func kitTile(_ kit: StarterKit) -> some View {
         let selected = kitID == kit.id
-        return Button { kitID = kit.id } label: {
+        return Button { kitID = kit.id; designID = nil } label: {
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack(spacing: Space.xs) {
-                    Text(kit.title).kitType(.labelMedium, Ink.text)
+                    Text(kit.title).kitType(.labelMedium, Ink.text).lineLimit(1)
                     Spacer(minLength: 0)
-                    TagBadge(kit.skillCount, tone: .muted)
                     if selected { Icon(.check, size: 11).foregroundStyle(Ink.accent) }
                 }
-                Text(kit.summary).kitType(.meta, Ink.text3).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+                Text(kit.summary).kitType(.meta, Ink.text3).lineLimit(3, reservesSpace: true).multilineTextAlignment(.leading)
+                Text(kit.skillCount).kitType(.meta, Ink.text2)
             }
             .padding(Space.md).frame(maxWidth: .infinity, alignment: .leading)
             .background(selected ? Ink.accent.soft(0.08) : Ink.panel, in: RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous))

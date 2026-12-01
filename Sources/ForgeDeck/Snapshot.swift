@@ -134,8 +134,18 @@ enum Snapshot {
             Shot(name: "sheet-new-project-kickoff") { NewProjectSheet.preset = .agent; NewProjectSheet.presetKickoff = true; $0.sheet = .newProject },
             Shot(name: "sheet-new-project-kit") { model in
                 NewProjectSheet.presetKickoff = false
+                NewProjectSheet.preset = .agent
                 NewProjectSheet.presetKit = "roblox-game"
                 // The previous shot shows the same sheet: close it so this one opens fresh on the kit.
+                model.sheet = nil
+                DispatchQueue.main.async { model.sheet = .newProject }
+            },
+            Shot(name: "sheet-new-project-kit-web") { model in
+                // A website kit, with a design skill chosen.
+                NewProjectSheet.preset = .agent
+                NewProjectSheet.presetKit = "saas"
+                NewProjectSheet.presetDesign = "hallmark"
+                NewProjectSheet.presetCategory = .web
                 model.sheet = nil
                 DispatchQueue.main.async { model.sheet = .newProject }
             },
