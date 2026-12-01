@@ -255,6 +255,15 @@ A numbered circle (`sheet` fill, 2.2 px ink ring, bold condensed numeral) with a
 ### Evidence marks (signature)
 A 40 px circle drawn beside its word, never instead of it. Filled is Verified, hollow is Reported, struck with a diagonal is Stale, and a dashed ring is Unknown. Marks for the Production station are stroked vermilion.
 
+### Kit schedule (Detail K)
+A drawing table listing the starter kits, one `tbody` per group. Each group opens with a reversed-tag row (Apps, Web, AI, Games), and each kit row has its part number (K-01 to K-10) in `ink-2`, then the name in condensed caps over a sentence in `ink-2`, then its skills, then its reference repositories. Skill names and repositories are literal values, so they are set in mono at 0.875rem, a step below station mono, which keeps four columns readable. "Design skill" is an outlined key (1.5 px `currentColor` rule). A row of outlined-key buttons above the table filters it by group. The pressed button reverses. Without script the buttons stay hidden and every group shows. Under 860 px each row becomes a two-column grid (number, then everything else stacked), and names may break anywhere.
+
+### Design alternates
+Alternates A to C for the web kits' design skill reuse the launch-mode cells in three columns: the first is struck forward, and hovering moves the strike. Each cell ends with its repository as a mono link.
+
+### New-revision note
+A ruled box (1.5 px `line`) under the hero note: a reversed tag naming the revision, over one underlined sentence that links to the new detail. On hover it takes the struck-forward treatment (`sheet-deep` ground, inset 2 px ink frame).
+
 ### Detail letter and step number
 Sections that are details open with a 52 px ringed capital letter beside the heading, as on a print. Assembly steps use a 36 px square `ink` block with a reversed numeral.
 

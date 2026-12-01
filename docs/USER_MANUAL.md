@@ -58,7 +58,16 @@ Notes:
 
 Choose **File › New Project…** (⌘⇧N), or **Create a project from an idea** at the top of Add Product.
 
-1. **What are we building?** Give it a name and describe the idea in your own words.
+1. **What are we building?** Give it a name and describe the idea in your own words, start from a kit, or paste a kickoff prompt.
+   - **Start from a kit.** A kit is a kickoff prompt, a set of skills, and well-known GitHub projects for the agent to learn from, for one kind of project. Ten kits in four groups:
+     - **Apps:** **Mac App** (the bama plugin and swift-lsp; the app updates itself from GitHub releases the way ForgeDeck does) and **Mobile App** (Expo, with Expo's and Callstack's React Native skills).
+     - **Web:** **Web App** (Next.js 16), **SaaS** (Next.js, Supabase, and Stripe, with tests for every row level security policy and the Stripe webhook), and **WordPress Plugin** (WordPress's own agent skills and Plugin Check).
+     - **AI:** **AI Agent** (the Claude Agent SDK, with the `claude-api` skill and evals) and **MCP Server** (MCP TypeScript SDK v2, tested with the MCP Inspector).
+     - **Games:** **Roblox Game** (Rojo and Rokit in Git, Studio playtests), **Unity Game** (Unity 6.3 LTS with Unity's own plugin), and **Web Game** (Phaser 4 with Phaser's own skills).
+
+     Web App and SaaS let you pick the design skill: **Impeccable** (pbakaus/impeccable), **Taste Skill** (Leonxlnx/taste-skill), or **Hallmark** (Nutlope/hallmark). The choice's skill joins the kit's skills, and its approach goes into the prompt.
+
+     Describe the idea and the kit puts it into its prompt. Under the idea, **The agent learns from** lists the reference projects; the prompt tells the agent to read them before it plans, and to take their structure and conventions, not their code. **Edit Prompt** opens the whole prompt so you can change it; the kit's skills still come with the project unless you press **Leave Out the Kit**. The kit's skills go into `.forgedeck/skills.json` and wait on the Plans tab. Install the ones you want, then press **Start Planning**. No agent runs to suggest them, and nothing installs until you press Install. Plugins that add hooks or an MCP server say so before they install.
 2. **Where should it live?** Pick the folder that holds it. ForgeDeck shows the full path and refuses a name that's taken, a link, a file, or a folder another product already uses. To set up in a folder that already has files, tick the box: nothing in it is changed or overwritten.
 3. **How should it be set up?**
    - **Your agent recommends.** ForgeDeck makes the folder, a Git repository, and the product, then starts your agent to plan. The agent researches the stack and writes `.forgedeck/blueprint.json`, which holds the recommended stack and why, alternatives, structure, tools, build steps, a production plan, and the variables it will need (names only). It also suggests skills for that stack in `.forgedeck/skills.json`; the blueprint lists them, and **Choose Skills…** opens Development › Skills so you can install them before the build. It builds nothing yet.

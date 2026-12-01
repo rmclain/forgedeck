@@ -1,0 +1,562 @@
+import Foundation
+
+// The starter kits. Every skill name, plugin name, and repository here was read from its repository or marketplace,
+// not guessed; StarterKitsTests checks each entry the way the Skills card does. Versions and conventions as of
+// December 2026. Reviewed against: bama, AshExplained/roblox-skills, gamedev-skills/awesome-gamedev-agent-skills,
+// WordPress/agent-skills, expo/skills, callstackincubator/agent-skills, anthropics/skills, phaserjs/phaser,
+// Unity-Technologies/skills, pbakaus/impeccable, Leonxlnx/taste-skill, Nutlope/hallmark.
+
+extension StarterKit {
+    public static let all: [StarterKit] = [macApp, mobileApp, webApp, saas, wordpressPlugin, aiAgent, mcpServer, roblox, unity, phaser]
+
+    // MARK: Shared pieces
+
+    static let official = SkillSuggestions.officialMarketplace
+
+    /// The three ways to design a website, for the web kits.
+    static let webDesigns: [Design] = [
+        Design(id: "impeccable", title: "Impeccable",
+               summary: "A design vocabulary and review loop: shape, critique, audit, polish. Catches generic AI-made patterns.",
+               skill: ProposedSkill(name: "impeccable", repo: "pbakaus/impeccable",
+                                    why: "Design direction, critique, audit, and polish for every screen, with a DESIGN.md design system"),
+               guidance: """
+               Use the `impeccable` skill for the interface. Before the first screen, shape the direction and write \
+               DESIGN.md (type, color, spacing, motion). After each screen, run its critique and audit and fix what they \
+               find before the task is done. Avoid the generic patterns it flags.
+               """),
+        Design(id: "taste", title: "Taste Skill",
+               summary: "Art direction for marketing sites at the level of the best product companies: real imagery, one idea per screen.",
+               skill: ProposedSkill(name: "taste-skill", plugin: "taste-skill", marketplace: "Leonxlnx/taste-skill",
+                                    why: "Art direction for the site: real imagery and product UI, one idea per section, a real-browser finish check",
+                                    includes: ["skills"]),
+               guidance: """
+               Use the Taste Skill (`design-taste-frontend`) for the interface. Art-direct it like a top product company's \
+               site: real photography and real product UI instead of placeholders, one idea per section, and its \
+               real-browser finish check before a page is done.
+               """),
+        Design(id: "hallmark", title: "Hallmark",
+               summary: "Builds each page around what the visitor came to do, from material themes, then lints it in a real browser.",
+               skill: ProposedSkill(name: "hallmark", repo: "Nutlope/hallmark",
+                                    why: "Pages built around the visitor's goal from material themes, checked in a real browser and by a fresh reviewer"),
+               guidance: """
+               Use the `hallmark` skill for the interface. For each new page, let it pick a material theme and build \
+               around what the visitor came to do, then run its audit in a real browser and its fresh-context review \
+               before the page is done.
+               """),
+    ]
+
+    static let playwright = ProposedSkill(name: "playwright", plugin: "playwright", marketplace: official,
+                                          why: "Drives a real browser to check each flow", includes: ["mcp"])
+    static let typescriptLSP = ProposedSkill(name: "typescript-lsp", plugin: "typescript-lsp", marketplace: official,
+                                             why: "TypeScript errors and types as the agent edits", includes: ["lsp"])
+    static let vercel = ProposedSkill(name: "vercel", plugin: "vercel", marketplace: official,
+                                      why: "Next.js on Vercel: functions, caching, environment variables, deployments", includes: ["skills", "hooks", "mcp"])
+    static let shadcn = ProposedSkill(name: "shadcn", repo: "shadcn-ui/ui", why: "shadcn/ui components and its CLI")
+    static let reactBestPractices = ProposedSkill(name: "react-best-practices", repo: "vercel-labs/agent-skills",
+                                                  why: "Vercel's React and Next.js performance rules")
+    static let mcpBuilder = ProposedSkill(name: "mcp-builder", repo: "anthropics/skills",
+                                          why: "How to design, build, and evaluate an MCP server's tools")
+
+    static let doneLine = "Commit after each working change with a message that says what I can now do."
+
+    // MARK: Apps
+
+    static let macApp = StarterKit(
+        id: "mac-app", title: "Mac App", summary: "Native SwiftUI app with the bama skills, a self-test, and updates from GitHub releases",
+        category: .apps, stack: ["Swift", "SwiftUI", "macOS"], tools: ["swift", "gh"],
+        prompt: """
+        # {name}: a native macOS app
+
+        ## What it is
+        {idea}
+
+        ## How to build it
+        Use the bama skills (Build any Mac app) for every step, in this order, and name the skill each task uses:
+        1. `app-brief`: docs/BRIEF.md from the idea above. If something important is missing, ask me up to four questions.
+        2. `user-stories`: docs/STORIES.md, a prioritized backlog with checkable acceptance criteria.
+        3. `new-mac-app`: scaffold the app as a Swift package with SwiftUI, a build script that signs and installs \
+        ~/Applications/{name}.app, a snapshot mode, an icon script, and git. No Xcode project.
+        4. `mac-design`, `design-system`, and `app-icon`: the look and the real icon before the features.
+        5. The stories in priority order with `swift-swiftui`, `os-integrations`, and `ux-design`. Each task ends with \
+        `build-and-verify` (build with no warnings, look at the light and dark snapshots) and `test-mac-app` (Swift Testing \
+        tests for the logic, and a self-test check for the story).
+        6. `agent-cli` if the app holds data an agent should read or change.
+
+        ## Updates from GitHub releases (required)
+        The app updates itself the way ForgeDeck does: from the newest GitHub release of its own repository. No Sparkle, \
+        no appcast, no server. Read ForgeDeck's code first: \
+        https://github.com/rmclain/forgedeck/blob/main/Sources/ForgeDeckKit/Services/Updater.swift, \
+        https://github.com/rmclain/forgedeck/blob/main/Sources/ForgeDeck/AppModel+Update.swift, and \
+        https://github.com/rmclain/forgedeck/blob/main/scripts/release.sh. Then build the same design:
+        - Info.plist names the update repository (owner/repo) in its own key. A build without it never checks.
+        - Check once a day at most, on launch, and from a Check for Updates… menu item and a Settings › About row with \
+        a "Check automatically" switch (on by default). Never check in snapshot, test, or self-test runs.
+        - The check is one unauthenticated GET of `api.github.com/repos/<repo>/releases/latest`. Nothing about the Mac \
+        or its data is sent. Ignore drafts and pre-releases. Compare dotted versions numerically ("0.10" is newer than "0.9").
+        - The download is the release's zip asset, over https, with redirects allowed only to github.com and \
+        *.githubusercontent.com, and no credentials attached.
+        - Unzip with `/usr/bin/ditto -x -k`. Install only when `codesign --verify --deep --strict` passes and the new \
+        app's TeamIdentifier equals the running app's. An unsigned or ad hoc copy does not update itself; it says so.
+        - Ask first: a sheet with the version, the release notes, and Install and Relaunch. Move the old app to the Trash, \
+        move the new one into place (put the old one back if that fails), relaunch, and quit. User data is not touched.
+        - `scripts/package.sh` builds, signs with the Developer ID Application identity and the hardened runtime, zips \
+        with `ditto -c -k --keepParent`, and notarizes when a notarytool profile is set. `scripts/release.sh` checks that \
+        the version was raised, runs package.sh, and publishes `v<version>` with the zip and notes from the commits since \
+        the last release (`gh release create`).
+        - Put the version logic, the release parsing, the trusted-host check, and the team parsing in testable code with tests.
+
+        {references}
+
+        ## Done means
+        The build has no warnings, the tests and the self-test pass, and you looked at the light and dark snapshots. \(doneLine)
+        """,
+        skills: [
+            ProposedSkill(name: "bama", plugin: "bama", marketplace: "daveebbelaar/bama",
+                          why: "Build any Mac app: brief, stories, the SwiftUI template, design, icon, build-and-verify, and tests", includes: ["skills"]),
+            ProposedSkill(name: "swift-lsp", plugin: "swift-lsp", marketplace: official,
+                          why: "SourceKit-LSP, so the agent sees Swift errors and types as it edits", includes: ["lsp"]),
+        ],
+        references: [
+            Reference("mrkai77/Loop", "A SwiftUI Mac app with its own updater from GitHub releases (Loop/Updater), no Sparkle"),
+            Reference("exelban/stats", "A menu bar app that updates from GitHub releases/latest (Kit/plugins/Updater.swift)"),
+            Reference("CodeEditApp/CodeEdit", "A large SwiftUI and AppKit codebase, for structure as the app grows"),
+        ])
+
+    static let mobileApp = StarterKit(
+        id: "mobile-app", title: "Mobile App", summary: "iOS and Android from one codebase with Expo, Expo Router, and EAS builds",
+        category: .apps, stack: ["Expo", "React Native", "TypeScript"], tools: ["node", "npx"],
+        prompt: """
+        # {name}: a mobile app for iOS and Android
+
+        ## What it is
+        {idea}
+
+        ## How to build it
+        - Expo (SDK 58 or newer) with Expo Router and TypeScript, created with `npx create-expo-app@latest`. Use the \
+        Expo skills for structure, navigation, native UI, data fetching, and EAS. Add native packages with \
+        `npx expo install` so versions match the SDK, and develop in a development build, not Expo Go.
+        - Follow the React Native best practices skills: lists that stay smooth, no work on the JS thread during \
+        animations, images sized for the screen. Respect safe areas, dynamic type, dark mode, and VoiceOver and TalkBack labels.
+        - Keep secrets out of the app bundle: anything secret lives on a server. Public config goes in `app.config.ts`.
+        - Tests: Jest with `jest-expo` and React Native Testing Library for logic and screens.
+        - Builds and store releases go through EAS. Do not submit to a store, create an EAS project, or change store \
+        listings; tell me what to do and I do it.
+
+        ## Plan
+        Start with the smallest version of the main flow a person can use on a phone, then add to it. If something \
+        important is missing, ask me up to four questions first.
+
+        {references}
+
+        ## Done means
+        `npx expo install --check`, `npx expo-doctor`, `npx tsc --noEmit`, `npx expo lint`, and `npx jest --ci` pass, \
+        `npx expo export --platform all` succeeds, and you looked at each changed screen on the iOS simulator and an \
+        Android emulator. \(doneLine)
+        """,
+        skills: [
+            ProposedSkill(name: "expo", plugin: "expo", marketplace: official,
+                          why: "Expo's own skills: project structure, Expo Router, native UI, data fetching, dev builds, EAS", includes: ["skills", "mcp"]),
+            ProposedSkill(name: "building-react-native-apps", plugin: "building-react-native-apps", marketplace: "callstackincubator/agent-skills",
+                          why: "Callstack's React Native performance, navigation, and upgrade skills", includes: ["skills"]),
+            ProposedSkill(name: "testing-react-native-apps", plugin: "testing-react-native-apps", marketplace: "callstackincubator/agent-skills",
+                          why: "React Native Testing Library, driving a device, and CI", includes: ["skills"]),
+            ProposedSkill(name: "react-native-skills", repo: "vercel-labs/agent-skills", why: "React Native performance rules"),
+            ProposedSkill(name: "app-store-screenshots", repo: "ParthJadhav/app-store-screenshots",
+                          why: "Marketing screenshots for the App Store and Google Play"),
+        ],
+        references: [
+            Reference("bluesky-social/social-app", "A large production Expo app on iOS, Android, and web"),
+            Reference("infinitered/ignite", "A proven project structure, generators, and test setup for React Native"),
+            Reference("obytes/react-native-template-obytes", "Expo with pnpm, NativeWind, environment handling, and CI"),
+            Reference("expo/examples", "One small example per integration"),
+        ])
+
+    // MARK: Web
+
+    static let webApp = StarterKit(
+        id: "web-app", title: "Web App", summary: "Next.js and TypeScript with your choice of design skill, tested in a real browser",
+        category: .web, stack: ["Next.js", "React", "TypeScript"], tools: ["node", "npx"],
+        prompt: """
+        # {name}: a web app
+
+        ## What it is
+        {idea}
+
+        ## How to build it
+        - Next.js 16 with the App Router and TypeScript in strict mode, created with `create-next-app`. Server \
+        components by default; client components only where there is interaction. Tailwind and shadcn/ui for components.
+        - Every screen has light and dark, and states for loading, empty, and errors. No placeholder text in a finished task.
+        - Keep secrets in environment variables and list their names in `.env.example`. Validate every request body on \
+        the server.
+        - Tests: unit tests for logic, and a Playwright check of each main flow in a real browser.
+        - Deployment is planned for Vercel. Do not deploy, link a project, or add environment variables to Vercel; \
+        describe what I need to do and I do it.
+
+        {design}
+
+        ## Plan
+        Start with the smallest version of the main flow a person can use end to end, then add to it. If something \
+        important is missing, ask me up to four questions first.
+
+        {references}
+
+        ## Done means
+        `npm run build`, `npm run lint`, and the tests pass, and you looked at each changed page in light and dark at a \
+        phone and a desktop width. \(doneLine)
+        """,
+        skills: [shadcn, reactBestPractices, vercel, playwright, typescriptLSP],
+        references: [
+            Reference("vercel/next.js", "The examples folder: the official pattern for nearly every integration"),
+            Reference("shadcn-ui/ui", "How components, theming, and the registry fit together"),
+            Reference("vercel/chatbot", "A current, production-grade Next.js 16 app from Vercel"),
+        ],
+        designs: webDesigns)
+
+    static let saas = StarterKit(
+        id: "saas", title: "SaaS", summary: "Accounts, teams, and subscriptions with Next.js, Supabase, and Stripe",
+        category: .web, stack: ["Next.js", "Supabase", "Stripe", "TypeScript"], tools: ["node", "supabase", "stripe"],
+        prompt: """
+        # {name}: a SaaS product
+
+        ## What it is
+        {idea}
+
+        ## How to build it
+        - Next.js 16 with the App Router and TypeScript in strict mode, Tailwind and shadcn/ui for components.
+        - Supabase for Postgres and auth, with `@supabase/ssr` for sessions. Every table has row level security, and \
+        every policy has a pgTAP test. Schema changes are migrations in `supabase/migrations`, run against a local \
+        Supabase (`supabase start`).
+        - Stripe for billing: Checkout Sessions to subscribe, the Customer Portal to change or cancel, and a webhook \
+        that verifies the signature and is safe to receive twice. The database follows the webhook, never the redirect.
+        - Plans and prices live in one config file. Feature access is checked on the server from the subscription.
+        - Keep secrets in environment variables and list their names in `.env.example`. Use Stripe test mode and a local \
+        Supabase only. Do not create live products, deploy, or touch a hosted Supabase project; tell me what to do.
+
+        {design}
+
+        ## Plan
+        Build in this order, each one usable before the next: sign up and sign in; the app's core feature for one \
+        account; plans, checkout, and the webhook; the customer portal and plan limits; teams and invitations if the \
+        idea needs them; the marketing site. If something important is missing, ask me up to four questions first.
+
+        {references}
+
+        ## Done means
+        `npm run lint`, `npx tsc --noEmit`, the unit tests, and `next build` pass; `supabase db reset`, `supabase db lint`, \
+        and `supabase test db` pass; `stripe trigger checkout.session.completed` and \
+        `stripe trigger customer.subscription.updated` update the database through `stripe listen`; and the Playwright \
+        tests of sign-up and checkout pass. \(doneLine)
+        """,
+        skills: [
+            ProposedSkill(name: "stripe", plugin: "stripe", marketplace: official,
+                          why: "Stripe's best practices, docs, and integration planner, with Stripe's MCP server", includes: ["skills", "mcp"]),
+            ProposedSkill(name: "supabase", repo: "supabase/agent-skills", why: "Supabase auth, storage, and the CLI"),
+            ProposedSkill(name: "supabase-postgres-best-practices", repo: "supabase/agent-skills",
+                          why: "Schema, migrations, indexes, and row level security policies with their tests"),
+            shadcn, vercel, playwright,
+        ],
+        references: [
+            Reference("mickasmt/next-saas-stripe-starter", "A current Next.js 16 SaaS starter with Stripe subscriptions, roles, and organizations"),
+            Reference("nextjs/saas-starter", "A clean model of Stripe Checkout, the Customer Portal, and the webhook"),
+            Reference("vercel/next.js", "examples/with-supabase: the official @supabase/ssr auth pattern"),
+        ],
+        designs: webDesigns)
+
+    static let wordpressPlugin = StarterKit(
+        id: "wordpress-plugin", title: "WordPress Plugin", summary: "A secure, tested plugin with WordPress's own agent skills and Plugin Check",
+        category: .web, stack: ["WordPress", "PHP"], tools: ["php", "composer"],
+        prompt: """
+        # {name}: a WordPress plugin
+
+        ## What it is
+        {idea}
+
+        ## How to build it
+        - A plugin folder with its main file and header, a namespace and an autoloader through Composer, and no code \
+        that runs when the file is loaded directly. Requires PHP 8.1 and a current WordPress.
+        - Use WordPress's own skills: `wp-plugin-development` for structure, hooks, settings, and activation; \
+        `wp-plugin-directory-guidelines` so it can be published on WordPress.org; `wp-env` or `wp-playground` to run it \
+        locally; `wp-phpstan` for static analysis.
+        - Security in every task: nonces, capability checks, sanitize input, escape output, and prepared queries \
+        (`wp-security-review`).
+        - Text goes through translation functions with the plugin's text domain.
+
+        ## Plan
+        Start with the smallest version that does the main job in the admin and on the site, then add to it. If \
+        something important is missing, ask me up to four questions first.
+
+        {references}
+
+        ## Done means
+        PHPStan, the WordPress coding standards, and the PHPUnit tests pass, `wp plugin check` reports no errors, and the \
+        plugin activates and works locally with no notices. \(doneLine) Never push to a live site.
+        """,
+        skills: [
+            ProposedSkill(name: "wp-plugin-development", repo: "WordPress/agent-skills",
+                          why: "WordPress's own skill for plugin structure, hooks, settings, activation, and releases"),
+            ProposedSkill(name: "wp-plugin-directory-guidelines", repo: "WordPress/agent-skills",
+                          why: "What WordPress.org requires before a plugin can be listed"),
+            ProposedSkill(name: "wp-env", repo: "WordPress/agent-skills", why: "A local WordPress in Docker for development and tests"),
+            ProposedSkill(name: "wp-playground", repo: "WordPress/agent-skills", why: "Runs the plugin in WordPress Playground with a blueprint"),
+            ProposedSkill(name: "wp-phpstan", repo: "WordPress/agent-skills", why: "Static analysis with PHPStan and the WordPress stubs"),
+            ProposedSkill(name: "wp-security-review", repo: "jorgerosal/wordpress-skills",
+                          why: "Nonces, capabilities, sanitizing, escaping, and safe queries"),
+            ProposedSkill(name: "php-lsp", plugin: "php-lsp", marketplace: official, why: "PHP errors and types as the agent edits", includes: ["lsp"]),
+        ],
+        references: [
+            Reference("WordPress/plugin-check", "The checks WordPress.org runs on a plugin; also the done check"),
+            Reference("10up/wp-scaffold", "A maintained, modern plugin and theme structure from 10up"),
+            Reference("WordPress/block-development-examples", "Official examples for blocks, if the plugin adds any"),
+            Reference("WordPress/blueprints", "Playground blueprints to run the plugin with demo content"),
+        ])
+
+    // MARK: AI
+
+    static let aiAgent = StarterKit(
+        id: "ai-agent", title: "AI Agent", summary: "An agent or AI feature built on Claude with the Agent SDK, tools, and evals",
+        category: .ai, stack: ["TypeScript", "Claude Agent SDK"], tools: ["node", "npx"],
+        prompt: """
+        # {name}: an AI agent
+
+        ## What it is
+        {idea}
+
+        ## How to build it
+        - TypeScript with the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`) for an agent that uses tools, or the \
+        Claude API SDK (`@anthropic-ai/sdk`) for a single call. Use the `claude-api` skill for current model names, \
+        prompt caching, streaming, and tool use; never pick a model from memory. Pin exact SDK versions: they change often.
+        - Tools are small, typed, and safe to retry. Anything that writes, spends money, or sends a message asks first.
+        - The API key comes from an environment variable and is listed in `.env.example`. Log token use per run.
+        - Tests mock the client for logic. A small eval script with real cases runs against the live API and reports a \
+        pass rate, so changes to prompts can be compared.
+
+        ## Plan
+        Start with the smallest version that does the main job end to end on one real example, then add tools, \
+        evals, and an interface. If something important is missing, ask me up to four questions first.
+
+        {references}
+
+        ## Done means
+        `npx tsc --noEmit` and the tests pass, the `agent-sdk-verifier-ts` agent finds no problems, and the eval script \
+        runs. \(doneLine)
+        """,
+        skills: [
+            ProposedSkill(name: "claude-api", repo: "anthropics/skills",
+                          why: "Current Claude models, the SDKs, tool use, caching, streaming, and the Agent SDK"),
+            ProposedSkill(name: "agent-sdk-dev", plugin: "agent-sdk-dev", marketplace: official,
+                          why: "Anthropic's /new-sdk-app command and the Agent SDK verifier agents", includes: ["commands", "agents"]),
+            mcpBuilder, typescriptLSP,
+        ],
+        references: [
+            Reference("anthropics/claude-agent-sdk-demos", "Small, complete Agent SDK apps: email, research, and chat agents"),
+            Reference("anthropics/claude-quickstarts", "Anthropic's starting points for Claude apps"),
+            Reference("vercel/chatbot", "A production chat interface with the AI SDK, if the agent needs a web front end"),
+        ])
+
+    static let mcpServer = StarterKit(
+        id: "mcp-server", title: "MCP Server", summary: "Give agents a new tool: a TypeScript MCP server tested with the Inspector",
+        category: .ai, stack: ["TypeScript", "MCP"], tools: ["node", "npx"],
+        prompt: """
+        # {name}: an MCP server
+
+        ## What it is
+        {idea}
+
+        ## How to build it
+        - TypeScript with the MCP TypeScript SDK v2 (`@modelcontextprotocol/server`, and `@modelcontextprotocol/node` \
+        for Streamable HTTP), Zod 4 for schemas, and the current spec (2026-07-28). Do not start from the v1 \
+        `@modelcontextprotocol/sdk` package.
+        - Design the tools first with the `mcp-builder` skill: few tools with clear names and descriptions, inputs the \
+        model can fill in, outputs it can use, and errors that say how to recover. Read-only tools are marked so.
+        - Transports: stdio for local use, and Streamable HTTP if the idea needs a remote server. Secrets come from \
+        environment variables, never from tool arguments.
+        - Tests: Vitest for each tool's logic, and an in-memory client test that lists and calls the tools.
+
+        ## Plan
+        Start with one tool that does the main job end to end, tested with the Inspector, then add the rest. If \
+        something important is missing, ask me up to four questions first.
+
+        {references}
+
+        ## Done means
+        `npm run build`, `npx tsc --noEmit`, and `npx vitest run` pass, and `npx @modelcontextprotocol/inspector --cli \
+        node build/index.js --method tools/list` lists the tools and a `tools/call` of each one works. Then tell me the \
+        `claude mcp add` command to try it. \(doneLine)
+        """,
+        skills: [
+            mcpBuilder,
+            ProposedSkill(name: "mcp-server-dev", plugin: "mcp-server-dev", marketplace: official,
+                          why: "Anthropic's skills for building MCP servers, MCP Apps, and MCPB bundles", includes: ["skills"]),
+            ProposedSkill(name: "mcp-typescript-sdk-skills", repo: "modelcontextprotocol/typescript-sdk",
+                          why: "The TypeScript SDK's own guide to its v2 packages"),
+            typescriptLSP,
+        ],
+        references: [
+            Reference("modelcontextprotocol/servers", "The reference servers, including everything and filesystem"),
+            Reference("modelcontextprotocol/typescript-sdk", "examples/: the v2 server patterns, stdio and Streamable HTTP"),
+            Reference("github/github-mcp-server", "Toolsets, a read-only mode, and tool naming in a widely used server"),
+            Reference("cloudflare/mcp-server-cloudflare", "Remote MCP servers with OAuth"),
+        ])
+
+    // MARK: Games
+
+    static let roblox = StarterKit(
+        id: "roblox-game", title: "Roblox Game", summary: "Luau game in Git with Rojo, built in vertical slices and playtested in Studio",
+        category: .games, stack: ["Roblox", "Luau", "Rojo"], tools: ["rokit", "rojo"],
+        prompt: """
+        # {name}: a Roblox game
+
+        ## What it is
+        {idea}
+
+        ## How the project works
+        - Code lives in this Git repository, not only in the cloud place. A Rojo 7 project (`default.project.json`) maps \
+        `src/` into the place and is the source of truth: a Studio edit to a script Rojo maps is overwritten on the next \
+        sync, so change code here. Pin the tools with Rokit (Rojo, selene, StyLua, luau-lsp, Wally) in `rokit.toml`, and \
+        use Wally for packages. Aftman is archived; do not use it.
+        - Layout: authoritative game logic in ServerScriptService (`src/server`), shared modules and remotes in \
+        ReplicatedStorage (`src/shared`), client code and UI in StarterPlayerScripts and StarterGui (`src/client`). \
+        Modules have an Init/Start lifecycle. Typed Luau (`--!strict`) everywhere. Knit is archived; use plain modules \
+        or Sleitnick's RbxUtil packages.
+        - Treat every remote payload as untrusted: check its types and ranges on the server, and rate-limit it. The \
+        server decides damage, currency, and inventory; the client only asks.
+        - Data goes through one DataStore module with session locking, retries, and a schema version.
+        - Design for phones first: touch controls, safe areas, UI that scales, and a gamepad path.
+        - No third-party Creator Store asset or model goes in without a security check for hidden scripts.
+        - If the Roblox Studio MCP server is connected (`roblox-get-started` sets it up), use it to start and stop \
+        playtests and read the console. If it is not, say what to playtest and wait for me.
+
+        ## How to build it
+        Name the skill each task uses:
+        1. `roblox-game-development-lifecycle`: shape the idea into a core loop, the first session, and what makes \
+        players come back. If something important is missing, ask me up to four questions.
+        2. Plan in vertical slices: the first slice is the smallest version of the core loop a player can try. Later \
+        slices add progression, saving, UI polish, then monetization.
+        3. Set up Rokit, the Rojo project, selene, StyLua, and luau-lsp first, so every task can be checked.
+        4. Build each slice with `roblox-luau-architecture` and `roblox-luau` for code, `roblox-ui` and `roblox-game-ux` \
+        for screens, and `roblox-datastore-persistence` for saving. Check remotes and the economy with `roblox-security-economy`.
+        5. End each slice with `roblox-playtest-qa`: a playtest on desktop and a phone-sized view, with the console clean.
+
+        {references}
+
+        ## Done means
+        `selene src` and `stylua --check src` pass, `rojo build -o build.rbxlx` succeeds, luau-lsp reports no errors, \
+        and the slice works in a playtest. Commit after each working slice with a message that says what a player can \
+        now do. Never publish the place or change its live settings; I do that in Studio.
+        """,
+        skills: [
+            ProposedSkill(name: "roblox-game-development-lifecycle", repo: "AshExplained/roblox-skills",
+                          why: "Routes each step of a Roblox game, from the idea and core loop to slices and release"),
+            ProposedSkill(name: "roblox-luau-architecture", repo: "AshExplained/roblox-skills",
+                          why: "Server and client split, module lifecycle, and safe remotes"),
+            ProposedSkill(name: "roblox-luau", repo: "gamedev-skills/awesome-gamedev-agent-skills",
+                          why: "Luau and the Roblox services: script types, the task library, typed Luau, and checks with selene and luau-lsp"),
+            ProposedSkill(name: "roblox-ui", repo: "gamedev-skills/awesome-gamedev-agent-skills",
+                          why: "ScreenGui, scaling layouts, safe areas, touch and gamepad UI"),
+            ProposedSkill(name: "roblox-game-ux", repo: "AshExplained/roblox-skills", why: "Onboarding, feedback, and mobile-first game UX"),
+            ProposedSkill(name: "roblox-datastore-persistence", repo: "AshExplained/roblox-skills", why: "Saving player data safely with DataStores"),
+            ProposedSkill(name: "roblox-security-economy", repo: "AshExplained/roblox-skills",
+                          why: "Server authority, remote validation, and an exploit-resistant economy"),
+            ProposedSkill(name: "roblox-playtest-qa", repo: "AshExplained/roblox-skills", why: "Playtest checklists for each slice, on desktop and phone"),
+            ProposedSkill(name: "roblox-get-started", repo: "Roblox/roblox-studio-agent-plugin",
+                          why: "Roblox's own skill for connecting an agent to Studio for playtests"),
+        ],
+        references: [
+            Reference("rojo-rbx/rojo", "The Rojo project format and `rojo init` templates"),
+            Reference("Quenty/NevermoreEngine", "A large, maintained Rojo and Wally codebase: packages, services, and tests"),
+            Reference("Sleitnick/RbxUtil", "Small, maintained utility packages (Signal, Trove, Comm) instead of the archived Knit"),
+            Reference("Roblox/creator-docs", "Roblox's own documentation, for the current engine APIs"),
+        ])
+
+    static let unity = StarterKit(
+        id: "unity-game", title: "Unity Game", summary: "Unity 6.3 LTS in C#, with the Input System, tests, and command line builds",
+        category: .games, stack: ["Unity", "C#"], tools: ["unity"],
+        prompt: """
+        # {name}: a Unity game
+
+        ## What it is
+        {idea}
+
+        ## How to build it
+        - Unity 6.3 LTS (6000.3) with URP, created and driven with the `unity` command line (`unity-cli` skill). Use \
+        Unity's own `using-unity` skill to find the right Unity skill for each job.
+        - C# that follows `unity-csharp-scripting`: serialized private fields, no work in Update that can be event-driven, \
+        every .cs file with its .meta, and nothing renamed without its meta. Data in ScriptableObjects \
+        (`unity-scriptableobjects`); input through the Input System with an actions asset (`unity-input-system`).
+        - Assembly definitions for game code and tests. EditMode tests for logic and PlayMode tests for the core loop.
+        - Source control: a Unity .gitignore, Git LFS for large binary assets, and text serialization for scenes and prefabs.
+        - Do not publish builds or change store or Unity Cloud settings; tell me what to do.
+
+        ## Plan
+        Start with the smallest playable version of the core loop in one scene, then add to it in slices that each end \
+        playable. If something important is missing, ask me up to four questions first.
+
+        {references}
+
+        ## Done means
+        `unity test . --mode EditMode` and `unity test . --mode PlayMode` pass, `unity build` succeeds with no new \
+        warnings, and the slice plays from the first scene. \(doneLine)
+        """,
+        skills: [
+            ProposedSkill(name: "unity", plugin: "unity", marketplace: official,
+                          why: "Unity's official plugin: the using-unity index of Unity's own skills", includes: ["skills"]),
+            ProposedSkill(name: "unity-cli", repo: "Unity-Technologies/skills", why: "Create, test, and build the project from the command line"),
+            ProposedSkill(name: "unity-csharp-scripting", repo: "gamedev-skills/awesome-gamedev-agent-skills",
+                          why: "MonoBehaviour lifecycle, serialization, and .meta discipline"),
+            ProposedSkill(name: "unity-input-system", repo: "gamedev-skills/awesome-gamedev-agent-skills",
+                          why: "Input actions, action maps, and control schemes"),
+            ProposedSkill(name: "unity-scriptableobjects", repo: "gamedev-skills/awesome-gamedev-agent-skills",
+                          why: "Game data and events in ScriptableObjects"),
+            ProposedSkill(name: "unity-physics", repo: "gamedev-skills/awesome-gamedev-agent-skills", why: "Rigidbodies, colliders, and physics queries"),
+            ProposedSkill(name: "unity-build-pipeline", repo: "gamedev-skills/awesome-gamedev-agent-skills", why: "Build profiles and command line builds"),
+        ],
+        references: [
+            Reference("Unity-Technologies/com.unity.multiplayer.samples.coop", "Boss Room: a complete game with production structure"),
+            Reference("Unity-Technologies/game-programming-patterns-demo", "Small examples of the common game programming patterns"),
+            Reference("UnityTechnologies/InputSystem_Warriors", "Input System action maps and local multiplayer"),
+            Reference("game-ci/unity-builder", "Building and testing Unity in CI"),
+        ])
+
+    static let phaser = StarterKit(
+        id: "phaser-game", title: "Web Game", summary: "A browser game with Phaser 4, Vite, and TypeScript, playable on phones",
+        category: .games, stack: ["Phaser", "TypeScript", "Vite"], tools: ["node", "npm"],
+        prompt: """
+        # {name}: a browser game
+
+        ## What it is
+        {idea}
+
+        ## How to build it
+        - Phaser 4 with TypeScript and Vite, created with `npm create @phaserjs/game@latest`. Use Phaser's own skills, \
+        and `v4-new-features` wherever you would reach for a Phaser 3 habit: much of what you remember is Phaser 3.
+        - One scene per state (boot, preload, menu, game, game over), assets loaded in preload, and game rules in plain \
+        TypeScript modules that can be tested without a canvas.
+        - Plays on phones: the Scale Manager fits the screen, touch input works everywhere keyboard input does, and the \
+        game pauses when the tab is hidden.
+        - Assets you can use: made here, or with a license that allows it, listed in `CREDITS.md`.
+
+        ## Plan
+        Start with the smallest playable version of the core loop, then add to it in slices that each end playable. If \
+        something important is missing, ask me up to four questions first.
+
+        {references}
+
+        ## Done means
+        `npx tsc --noEmit`, the unit tests, and `npm run build` pass, and a Playwright test loads the game, sees the \
+        canvas render, and finds no console errors. \(doneLine)
+        """,
+        skills: [
+            ProposedSkill(name: "game-setup-and-config", repo: "phaserjs/phaser", why: "Phaser's own skill for the game config, renderer, and boot"),
+            ProposedSkill(name: "scenes", repo: "phaserjs/phaser", why: "Scene lifecycle, switching, and passing data"),
+            ProposedSkill(name: "physics-arcade", repo: "phaserjs/phaser", why: "Arcade physics bodies, colliders, and overlaps"),
+            ProposedSkill(name: "input-keyboard-mouse-touch", repo: "phaserjs/phaser", why: "Keyboard, pointer, and touch input"),
+            ProposedSkill(name: "scale-and-responsive", repo: "phaserjs/phaser", why: "Fitting the game to any screen, phones included"),
+            ProposedSkill(name: "v4-new-features", repo: "phaserjs/phaser", why: "What changed in Phaser 4, so the agent does not write Phaser 3"),
+            playwright,
+        ],
+        references: [
+            Reference("phaserjs/template-vite-ts", "The official Vite and TypeScript template"),
+            Reference("phaserjs/examples", "Hundreds of small, working examples by feature"),
+            Reference("phaserjs/phaser-by-example", "Complete small games, explained"),
+        ])
+}
