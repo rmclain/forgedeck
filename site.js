@@ -16,6 +16,20 @@
 
   document.querySelectorAll(".modes").forEach((list) => list.querySelector(".mode")?.classList.add("on"));
 
+  // The kit schedule shows every group without script; with it, the group buttons narrow it to one.
+  const filter = document.querySelector(".kit-filter");
+  if (filter) {
+    filter.hidden = false;
+    const groups = document.querySelectorAll(".schedule tbody[data-group]");
+    filter.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-group]");
+      if (!button) return;
+      const group = button.dataset.group;
+      filter.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+      groups.forEach((body) => { body.hidden = group !== "all" && body.dataset.group !== group; });
+    });
+  }
+
   // The newest release's zip and version. The links already work without this.
   fetch("https://api.github.com/repos/rmclain/forgedeck/releases/latest", { headers: { Accept: "application/vnd.github+json" } })
     .then((r) => (r.ok ? r.json() : null))

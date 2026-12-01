@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ForgeDeck — one Mac window for every product you build</title>
-<meta name="description" content="ForgeDeck is a free, native macOS app for developers who build and run several products. See what is live in production and how that is known, catch failing CI and broken endpoints, run any project with one click, hand work to Claude Code or Codex with the right context, and keep secrets in the Keychain. Local and private.">
+<meta name="description" content="ForgeDeck is a free, native macOS app for developers who build and run several products. Start new projects from ten starter kits with the right agent skills. See what is live in production and how that is known, catch failing CI and broken endpoints, run any project with one click, hand work to Claude Code or Codex with the right context, and keep secrets in the Keychain. Local and private.">
 <meta property="og:title" content="ForgeDeck">
 <meta property="og:description" content="One Mac window for every product you build: what's live, what's broken, and one click into a terminal, editor, or AI agent.">
 <meta property="og:image" content="img/overview-light.webp">
@@ -28,6 +28,7 @@
   </a>
   <nav aria-label="Sections">
     <a href="#jobs">What it's for</a>
+    <a href="#kits">Starter kits</a>
     <a href="#tour">Tour</a>
     <a href="#agents">AI agents</a>
     <a href="#notes">Privacy</a>
@@ -43,6 +44,7 @@
     <h1 id="title"><span class="t-name">ForgeDeck</span> <span class="t-desc">One Mac window for every product you build</span></h1>
     <p class="hook">You run a SaaS, a client site, a plugin, an app. Each has its own repo, host, dashboard, and terminal tab. ForgeDeck puts them side by side: what's live in production and how that's known, what's broken right now, and one click into a terminal, your editor, or an AI agent in the right folder.</p>
     <p class="note">Free · native macOS · no account, no server, no telemetry · secrets stay in your Keychain</p>
+    <a class="new-kits" href="#kits"><span class="nk-k">New in Rev 0.15</span><span class="nk-t">Ten starter kits: Mac, mobile, web, SaaS, WordPress, AI agents, MCP servers, Roblox, Unity, and Phaser games</span></a>
   </div>
 
   <figure class="specimen" id="specimen">
@@ -93,13 +95,13 @@
 
   <aside class="titleblock" aria-label="Release">
     <div class="tb-name"><span class="tb-k">Title</span><strong>ForgeDeck</strong></div>
-    <div><span class="tb-k">Rev</span><strong data-version>0.14.2</strong></div>
+    <div><span class="tb-k">Rev</span><strong data-version>0.15.0</strong></div>
     <div><span class="tb-k">Fits</span>macOS 26+</div>
     <div><span class="tb-k">Arch</span>Apple silicon · Intel</div>
     <div><span class="tb-k">Price</span>Free</div>
     <a class="stamp" data-download href="https://github.com/rmclain/forgedeck/releases/latest">
       <span class="seal" aria-hidden="true"><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17"/><circle cx="20" cy="20" r="13"/><path d="M13.5 20.5l4.5 4.5 8.5-9"/></svg></span>
-      <span class="stamp-text"><span class="stamp-k">Notarized · Rev <span data-version>0.14.2</span></span><span class="stamp-a">Download <span data-version-label>ForgeDeck</span></span></span>
+      <span class="stamp-text"><span class="stamp-k">Notarized · Rev <span data-version>0.15.0</span></span><span class="stamp-a">Download <span data-version-label>ForgeDeck</span></span></span>
     </a>
     <a class="tb-link" href="https://github.com/rmclain/forgedeck">Source on GitHub</a>
   </aside>
@@ -116,12 +118,77 @@
       <tr><td>How do I run this project again?</td><td>The Play button works out how it runs (dev server, simulator, Mac app, Docker, a local WordPress site) and starts it.</td><td><a href="#view-work">3</a></td></tr>
       <tr><td>Can an AI agent just fix this?</td><td>Keep a to-do list per product and send items to Claude Code, Codex, Gemini, or OpenCode, started in the right folder with a map of the code.</td><td><a href="#agents">4</a></td></tr>
       <tr><td>Can an AI agent build a whole feature?</td><td>Paste a brief and review the plan of small tasks it makes. Add, move, or remove steps, then let it run one task per fresh session.</td><td><a href="#view-plans">5</a></td></tr>
+      <tr><td>What should a new project start with?</td><td>Pick one of ten starter kits. Your agent gets a kickoff prompt for that kind of project, skills from the people who make its tools, and well-known projects to learn from.</td><td><a href="#kits">K</a></td></tr>
       <tr><td>How do I start something new?</td><td>Describe the idea. Your agent recommends a stack in a blueprint you approve, then builds it. The project arrives in ForgeDeck with Play, an agent, and its environments ready.</td><td><a href="#view-setup">6</a></td></tr>
       <tr><td>Which CI run failed, and why?</td><td>Every checkout's branch, uncommitted work, and CI status in one table. A failed run opens its log trimmed to the error, with a fix prompt.</td><td><a href="#view-git">7</a></td></tr>
       <tr><td>Did anyone sign up or pay today?</td><td>Leads, signups, and payments from each product, read from sources you connect, each labelled with where it came from.</td><td><a href="#view-leads">8</a></td></tr>
       <tr><td>Where's the staging API key?</td><td>A Keychain vault scoped by product and environment. Commands get only the variables you allow; production asks for Touch ID.</td><td><a href="#view-secrets">9</a></td></tr>
     </tbody>
   </table>
+</section>
+
+<section class="kits" id="kits" aria-labelledby="kits-title">
+  <header class="dh"><span class="dletter" aria-hidden="true">K</span><h2 id="kits-title">Starter kits</h2></header>
+  <p class="lede">Pick what you're making and describe the idea. ForgeDeck gives your agent a kickoff prompt written for that kind of project, the skills to build it with, and well-known open-source projects to learn from. You install the skills you want, then the agent plans. Nothing is built until you approve the plan.</p>
+
+  <div class="c-grid kit-view">
+    <figure class="section-view">
+      <a href="img/sheet-kit-light.webp" class="zoom" aria-label="Open the full-size screenshot"><img src="img/sheet-kit-light.webp" alt="New Project with Start from a kit chosen and the Web group showing Web App, SaaS, and WordPress Plugin. SaaS is selected, Hallmark is picked as the design skill, and an idea for a subscription app is filled in, with the kit's skills and reference projects listed below. Demo data." width="1800" height="1125" loading="lazy"></a>
+      <figcaption>Section K–K · New Project, starting from the SaaS kit · demo data</figcaption>
+    </figure>
+    <ul class="specs" role="list">
+      <li><strong>A kickoff prompt for the job</strong> The stack, the order to build in, the conventions that matter, and the commands that prove each task is done. Your idea goes into it. Edit any of it before you start.</li>
+      <li><strong>Skills, picked and checked</strong> Skills and Claude Code plugins from the people who make the tools: Expo, Phaser, WordPress, Unity, Roblox, Stripe, Anthropic. They wait on the Plans tab; nothing installs until you press Install.</li>
+      <li><strong>Projects to learn from</strong> Two to four well-known GitHub projects per kit. The agent reads them before it plans, for structure and conventions, not to copy.</li>
+      <li><strong>Then the usual plan</strong> Start Planning opens a fresh session with your skills loaded. The prompt becomes a plan of small tasks you review, edit, and run one at a time.</li>
+    </ul>
+  </div>
+
+  <div class="kit-filter" role="group" aria-label="Show kits by group" hidden>
+    <button type="button" aria-pressed="true" data-group="all">All <span>10</span></button>
+    <button type="button" aria-pressed="false" data-group="apps">Apps <span>2</span></button>
+    <button type="button" aria-pressed="false" data-group="web">Web <span>3</span></button>
+    <button type="button" aria-pressed="false" data-group="ai">AI <span>2</span></button>
+    <button type="button" aria-pressed="false" data-group="games">Games <span>3</span></button>
+  </div>
+
+  <table class="schedule">
+    <caption>Kit schedule · Rev 0.15</caption>
+    <thead><tr><th scope="col">No.</th><th scope="col">Kit</th><th scope="col">Skills it brings</th><th scope="col">Learns from</th></tr></thead>
+    <tbody data-group="apps">
+      <tr class="grp"><th colspan="4" scope="colgroup"><span>Apps</span></th></tr>
+      <tr><td>K-01</td><td><strong>Mac App</strong><span>SwiftUI app with a self-test, and updates from GitHub releases the way ForgeDeck updates itself</span></td><td><span class="sk">bama</span> · <span class="sk">swift-lsp</span></td><td><a href="https://github.com/mrkai77/Loop">mrkai77/<wbr>Loop</a> <a href="https://github.com/exelban/stats">exelban/<wbr>stats</a> <a href="https://github.com/CodeEditApp/CodeEdit">CodeEditApp/<wbr>CodeEdit</a></td></tr>
+      <tr><td>K-02</td><td><strong>Mobile App</strong><span>iOS and Android from one codebase with Expo SDK 58, Expo Router, and EAS builds</span></td><td><span class="sk">expo</span> · <span class="sk">building-react-native-apps</span> · <span class="sk">testing-react-native-apps</span> · <span class="sk">react-native-skills</span> · <span class="sk">app-store-screenshots</span></td><td><a href="https://github.com/bluesky-social/social-app">bluesky-social/<wbr>social-app</a> <a href="https://github.com/infinitered/ignite">infinitered/<wbr>ignite</a> <a href="https://github.com/obytes/react-native-template-obytes">obytes/<wbr>react-native-template-obytes</a> <a href="https://github.com/expo/examples">expo/<wbr>examples</a></td></tr>
+    </tbody>
+    <tbody data-group="web">
+      <tr class="grp"><th colspan="4" scope="colgroup"><span>Web</span></th></tr>
+      <tr><td>K-03</td><td><strong>Web App</strong><span>Next.js 16 and TypeScript, checked in a real browser, with your choice of design skill</span></td><td><em>Design skill</em> · <span class="sk">shadcn</span> · <span class="sk">react-best-practices</span> · <span class="sk">vercel</span> · <span class="sk">playwright</span></td><td><a href="https://github.com/vercel/next.js">vercel/<wbr>next.js</a> <a href="https://github.com/shadcn-ui/ui">shadcn-ui/<wbr>ui</a> <a href="https://github.com/vercel/chatbot">vercel/<wbr>chatbot</a></td></tr>
+      <tr><td>K-04</td><td><strong>SaaS</strong><span>Accounts, teams, and subscriptions with Supabase and Stripe. Every row-level security policy and the webhook have tests</span></td><td><em>Design skill</em> · <span class="sk">stripe</span> · <span class="sk">supabase</span> · <span class="sk">supabase-postgres-best-practices</span> · <span class="sk">shadcn</span> · <span class="sk">vercel</span> · <span class="sk">playwright</span></td><td><a href="https://github.com/mickasmt/next-saas-stripe-starter">mickasmt/<wbr>next-saas-stripe-starter</a> <a href="https://github.com/nextjs/saas-starter">nextjs/<wbr>saas-starter</a> <a href="https://github.com/vercel/next.js">vercel/<wbr>next.js</a></td></tr>
+      <tr><td>K-05</td><td><strong>WordPress Plugin</strong><span>Secure and tested, with WordPress's own agent skills, run locally and checked by Plugin Check</span></td><td><span class="sk">wp-plugin-development</span> · <span class="sk">wp-plugin-directory-guidelines</span> · <span class="sk">wp-env</span> · <span class="sk">wp-playground</span> · <span class="sk">wp-phpstan</span> · <span class="sk">wp-security-review</span> · <span class="sk">php-lsp</span></td><td><a href="https://github.com/WordPress/plugin-check">WordPress/<wbr>plugin-check</a> <a href="https://github.com/10up/wp-scaffold">10up/<wbr>wp-scaffold</a> <a href="https://github.com/WordPress/block-development-examples">WordPress/<wbr>block-development-examples</a> <a href="https://github.com/WordPress/blueprints">WordPress/<wbr>blueprints</a></td></tr>
+    </tbody>
+    <tbody data-group="ai">
+      <tr class="grp"><th colspan="4" scope="colgroup"><span>AI</span></th></tr>
+      <tr><td>K-06</td><td><strong>AI Agent</strong><span>An agent built on Claude with the Agent SDK, tools that ask before they act, and an eval script</span></td><td><span class="sk">claude-api</span> · <span class="sk">agent-sdk-dev</span> · <span class="sk">mcp-builder</span> · <span class="sk">typescript-lsp</span></td><td><a href="https://github.com/anthropics/claude-agent-sdk-demos">anthropics/<wbr>claude-agent-sdk-demos</a> <a href="https://github.com/anthropics/claude-quickstarts">anthropics/<wbr>claude-quickstarts</a> <a href="https://github.com/vercel/chatbot">vercel/<wbr>chatbot</a></td></tr>
+      <tr><td>K-07</td><td><strong>MCP Server</strong><span>Give agents a new tool: MCP TypeScript SDK v2, the 2026-07-28 spec, tested with the MCP Inspector</span></td><td><span class="sk">mcp-builder</span> · <span class="sk">mcp-server-dev</span> · <span class="sk">mcp-typescript-sdk-skills</span> · <span class="sk">typescript-lsp</span></td><td><a href="https://github.com/modelcontextprotocol/servers">modelcontextprotocol/<wbr>servers</a> <a href="https://github.com/modelcontextprotocol/typescript-sdk">modelcontextprotocol/<wbr>typescript-sdk</a> <a href="https://github.com/github/github-mcp-server">github/<wbr>github-mcp-server</a> <a href="https://github.com/cloudflare/mcp-server-cloudflare">cloudflare/<wbr>mcp-server-cloudflare</a></td></tr>
+    </tbody>
+    <tbody data-group="games">
+      <tr class="grp"><th colspan="4" scope="colgroup"><span>Games</span></th></tr>
+      <tr><td>K-08</td><td><strong>Roblox Game</strong><span>Luau in Git with Rojo and Rokit, built in slices a player can try, playtested in Studio</span></td><td><span class="sk">roblox-game-development-lifecycle</span> · <span class="sk">roblox-luau-architecture</span> · <span class="sk">roblox-luau</span> · <span class="sk">roblox-ui</span> · <span class="sk">roblox-game-ux</span> · <span class="sk">roblox-datastore-persistence</span> · <span class="sk">roblox-security-economy</span> · <span class="sk">roblox-playtest-qa</span> · <span class="sk">roblox-get-started</span></td><td><a href="https://github.com/rojo-rbx/rojo">rojo-rbx/<wbr>rojo</a> <a href="https://github.com/Quenty/NevermoreEngine">Quenty/<wbr>NevermoreEngine</a> <a href="https://github.com/Sleitnick/RbxUtil">Sleitnick/<wbr>RbxUtil</a> <a href="https://github.com/Roblox/creator-docs">Roblox/<wbr>creator-docs</a></td></tr>
+      <tr><td>K-09</td><td><strong>Unity Game</strong><span>Unity 6.3 LTS in C#, with the Input System, EditMode and PlayMode tests, and command-line builds</span></td><td><span class="sk">unity</span> · <span class="sk">unity-cli</span> · <span class="sk">unity-csharp-scripting</span> · <span class="sk">unity-input-system</span> · <span class="sk">unity-scriptableobjects</span> · <span class="sk">unity-physics</span> · <span class="sk">unity-build-pipeline</span></td><td><a href="https://github.com/Unity-Technologies/com.unity.multiplayer.samples.coop">Unity-Technologies/<wbr>com.<wbr>unity.multiplayer.<wbr>samples.coop</a> <a href="https://github.com/Unity-Technologies/game-programming-patterns-demo">Unity-Technologies/<wbr>game-programming-patterns-demo</a> <a href="https://github.com/UnityTechnologies/InputSystem_Warriors">UnityTechnologies/<wbr>InputSystem_Warriors</a> <a href="https://github.com/game-ci/unity-builder">game-ci/<wbr>unity-builder</a></td></tr>
+      <tr><td>K-10</td><td><strong>Web Game</strong><span>A browser game with Phaser 4, Vite, and TypeScript that plays on phones</span></td><td><span class="sk">game-setup-and-config</span> · <span class="sk">scenes</span> · <span class="sk">physics-arcade</span> · <span class="sk">input-keyboard-mouse-touch</span> · <span class="sk">scale-and-responsive</span> · <span class="sk">v4-new-features</span> · <span class="sk">playwright</span></td><td><a href="https://github.com/phaserjs/template-vite-ts">phaserjs/<wbr>template-vite-ts</a> <a href="https://github.com/phaserjs/examples">phaserjs/<wbr>examples</a> <a href="https://github.com/phaserjs/phaser-by-example">phaserjs/<wbr>phaser-by-example</a></td></tr>
+    </tbody>
+  </table>
+
+  <div class="alternates" aria-labelledby="alt-title">
+    <h3 id="alt-title">Design skill: three alternates</h3>
+    <p>The Web App and SaaS kits ask how the interface should be designed. The skill you pick joins the kit, and its way of working goes into the prompt.</p>
+    <ul class="modes three" role="list">
+      <li class="mode"><span class="m-k">Alt A · Impeccable</span><span class="m-t">A design vocabulary and a review loop: shape the direction, write DESIGN.md, then critique, audit, and polish each screen. Catches the generic patterns of AI-made pages.</span><a href="https://github.com/pbakaus/impeccable"><code>pbakaus/impeccable</code></a></li>
+      <li class="mode"><span class="m-k">Alt B · Taste Skill</span><span class="m-t">Art direction at the level of the best product companies: real imagery and real product UI, one idea per section, and a real-browser finish check.</span><a href="https://github.com/Leonxlnx/taste-skill"><code>Leonxlnx/taste-skill</code></a></li>
+      <li class="mode"><span class="m-k">Alt C · Hallmark</span><span class="m-t">Builds each page around what the visitor came to do, from material themes, then lints it in a real browser and hands it to a fresh reviewer.</span><a href="https://github.com/Nutlope/hallmark"><code>Nutlope/hallmark</code></a></li>
+    </ul>
+  </div>
+  <p class="aside-note">Every skill name and repository in a kit was checked against its source on GitHub for this release. Plugins that add hooks or an MCP server say so before they install. Kits name versions as of December 2026; the prompt tells the agent to confirm current versions before it starts.</p>
 </section>
 
 <div id="tour" class="tour-head">
@@ -247,7 +314,7 @@
   </figure>
   <div class="v-text">
     <header class="dh"><span class="dletter" aria-hidden="true">6</span><h2 id="v6-title">Start new, or let the agent set up</h2></header>
-    <p class="lede">New Project turns an idea into a working project. ForgeDeck makes the folder, the Git repository, and the product; your agent recommends a stack in a blueprint. You approve it, and the agent builds it. Already have a kickoff prompt? Paste it instead, and the agent suggests skills to install first, then turns the prompt into a plan of tasks. Pick the agent and model the project starts with. For an existing repository, ask once and the agent works out the setup. Either way it writes to a file, ForgeDeck checks it, and you approve before anything changes.</p>
+    <p class="lede">New Project turns an idea into a working project. ForgeDeck makes the folder, the Git repository, and the product; your agent recommends a stack in a blueprint. You approve it, and the agent builds it. Or start from one of the <a href="#kits">starter kits</a>. Already have a kickoff prompt? Paste it instead, and the agent suggests skills to install first, then turns the prompt into a plan of tasks. Pick the agent and model the project starts with. For an existing repository, ask once and the agent works out the setup. Either way it writes to a file, ForgeDeck checks it, and you approve before anything changes.</p>
     <ul class="modes compact" role="list">
       <li class="mode" tabindex="0"><span class="m-k">New project</span><span class="m-t">Stack, structure, build steps, production plan, variable names</span><code>.forgedeck/blueprint.json</code></li>
       <li class="mode" tabindex="0"><span class="m-k">Environments</span><span class="m-t">Where it's deployed and how to read the live version</span><code>.forgedeck/environments.json</code></li>
@@ -349,6 +416,7 @@
   <table>
     <thead><tr><th scope="col">Rev</th><th scope="col">Description</th></tr></thead>
     <tbody>
+      <tr><td>0.15.0</td><td>Starter kits. Start a new project from one of ten kits: Mac App, Mobile App, Web App, SaaS, WordPress Plugin, AI Agent, MCP Server, Roblox Game, Unity Game, and Web Game. Each fills a kickoff prompt from your idea, lines up skills from the people who make the tools, and names well-known GitHub projects for the agent to learn from. The Web App and SaaS kits let you pick the design skill: Impeccable, Taste Skill, or Hallmark.</td></tr>
       <tr><td>0.14.2</td><td>Review and edit a feature plan: add your own steps, move steps up or down, and remove steps that are not done, while reviewing the plan or while it runs. Steps you add are marked Added by you, and Revise keeps them.</td></tr>
       <tr><td>0.14.1</td><td>Start a new project from a kickoff prompt: the agent suggests skills first, so the planning session starts with them, then turns the prompt into tasks. Pick the agent and model for each new project. Tick Continue automatically on a plan and each finished task starts the next in a fresh session. Tasks are planned to fit one context window, keep short handoffs, and pick up again from their checkpoint when the agent runs out of room; Restart and Mark Done unstick a task, including one that needs your own manual check. Skill suggestions show as a count on the Development tab. Screen Recording permission granted once keeps working.</td></tr>
       <tr><td>0.14.0</td><td>A running feature plan lists its tasks with their status under the plan, and finished tasks count even when the agent writes its checks as objects. Long plans show in full instead of waiting forever. When a plan file or checkpoint can't be read, the plan says why and Send to Agent asks the agent to fix it. Start the next task from the open plan or its Next row, or send it to the agent terminal that's already open.</td></tr>
