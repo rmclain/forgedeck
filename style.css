@@ -363,3 +363,72 @@ main > section.view { display: grid; grid-template-columns: 7fr 5fr; gap: clamp(
 .shot .zoom:hover img { border-color: var(--ink); box-shadow: 0 10px 28px rgba(4, 16, 36, 0.45); }
 .shot img { transition: box-shadow 200ms var(--ease); }
 .st-name { justify-self: start; }
+
+/* New in this revision: a ruled note under the hook that leads to the kits. */
+.new-kits {
+  display: grid; gap: 8px; margin-top: 26px; max-width: 46ch; padding: 12px 14px 14px;
+  border: 1.5px solid var(--line); text-decoration: none; color: var(--ink);
+  transition: background 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+.new-kits:hover { background: var(--sheet-deep); box-shadow: inset 0 0 0 2px var(--ink); }
+.nk-k { justify-self: start; background: var(--ink); color: var(--sheet); padding: 4px 8px; font: 700 var(--note)/1 var(--cond); text-transform: uppercase; letter-spacing: 0.08em; }
+.nk-t { font-size: 1rem; line-height: 1.45; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+.new-kits:hover .nk-t { text-decoration-thickness: 2px; }
+
+/* Detail K: starter kits. A section view, the kit schedule, and the design alternates. */
+.kit-view { margin-top: 32px; }
+.kit-filter { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 48px; }
+.kit-filter[hidden] { display: none; }
+.kit-filter button {
+  font: 700 var(--note)/1 var(--cond); text-transform: uppercase; letter-spacing: 0.08em;
+  color: var(--ink-2); background: transparent; border: 1.5px solid currentColor; padding: 7px 12px; cursor: pointer;
+  transition: color 160ms var(--ease), background 160ms var(--ease);
+}
+.kit-filter button span { font-weight: 500; margin-left: 4px; }
+.kit-filter button:hover { color: var(--ink); }
+.kit-filter button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--sheet); }
+.schedule { margin-top: 16px; }
+.kit-filter[hidden] + .schedule { margin-top: 48px; }
+.schedule caption { caption-side: top; text-align: left; padding-bottom: 10px; font: 700 var(--note)/1 var(--cond); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-2); }
+.schedule tbody[hidden] { display: none; }
+.schedule .grp th { width: auto; padding: 16px 14px 8px; border-bottom: 1px solid var(--hair); }
+.schedule tbody:first-of-type .grp th { padding-top: 12px; }
+.schedule .grp span { background: var(--ink); color: var(--sheet); padding: 4px 8px; letter-spacing: 0.1em; }
+.schedule .grp + tr td { border-top: 0; }
+.schedule tbody + tbody .grp th { border-top: 1.5px solid var(--line); }
+.schedule td:first-child { font: 700 var(--note)/1.3 var(--cond); letter-spacing: 0.04em; white-space: nowrap; color: var(--ink-2); }
+.schedule td:nth-child(2) { width: 30%; }
+.schedule td:nth-child(2) strong { display: block; font: 700 var(--note)/1.2 var(--cond); text-transform: uppercase; letter-spacing: 0.04em; }
+.schedule td:nth-child(2) span { display: block; margin-top: 4px; font-size: 1rem; line-height: 1.45; color: var(--ink-2); }
+.schedule td:nth-child(3) { font: 500 0.875rem/1.6 var(--mono); color: var(--ink-2); }
+.schedule td:nth-child(3) em { font: 700 var(--note)/1 var(--cond); font-style: normal; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink); border: 1.5px solid currentColor; padding: 2px 6px; white-space: nowrap; }
+.schedule td:nth-child(4) { width: 26%; }
+.schedule .sk { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+.schedule td:nth-child(4) a { display: block; font: 500 0.875rem/1.6 var(--mono); overflow-wrap: break-word; }
+@media (max-width: 1099px) {
+  .schedule, .schedule tbody, .schedule caption { display: block; }
+  .schedule tr.grp { display: block; }
+  .schedule caption { padding: 12px 14px 4px; }
+  .schedule thead { display: none; }
+  .schedule tr:not(.grp) { display: grid; grid-template-columns: 56px minmax(0, 1fr); column-gap: 12px; padding: 14px; border-top: 1px solid var(--hair); }
+  .schedule .grp + tr { border-top: 0; }
+  .schedule tr:not(.grp) td { display: block; padding: 0; border: 0; width: auto; }
+  .schedule tr:not(.grp) td:nth-child(n+3) { grid-column: 2; margin-top: 10px; }
+  .schedule .grp th { display: block; }
+}
+
+.alternates { margin-top: 56px; }
+.alternates h3 { margin: 0; font: 700 clamp(1.25rem, 1.8vw, 1.5rem)/1.1 var(--cond); text-transform: uppercase; letter-spacing: 0.02em; }
+.alternates > p { margin-top: 10px; max-width: 62ch; color: var(--ink-2); font-size: 1rem; }
+.modes.three { grid-template-columns: repeat(3, 1fr); margin-top: 24px; }
+.modes.three a { color: inherit; align-self: start; margin-top: auto; }
+.modes.three .m-t { flex: 1; }
+.modes.three .mode:focus-within { color: var(--ink); background: var(--sheet-deep); box-shadow: inset 0 0 0 2px var(--ink); }
+.modes.three .mode:focus-within .m-k { background: var(--ink); color: var(--sheet-deep); border-color: var(--ink); }
+.modes.three:focus-within .mode.on:not(:focus-within) { color: var(--ink-3); background: transparent; box-shadow: none; }
+.modes.three:focus-within .mode.on:not(:focus-within) .m-k { background: transparent; color: inherit; border-color: currentColor; }
+@media (max-width: 860px) {
+  .modes.three { grid-template-columns: 1fr; }
+  .modes.three .mode { border-right: 0; border-bottom: 1.5px dashed var(--hair); }
+  .modes.three .mode:last-child { border-bottom: 0; }
+}
