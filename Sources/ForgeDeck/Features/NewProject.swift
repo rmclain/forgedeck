@@ -65,13 +65,13 @@ extension AppModel {
         save()
         UserDefaults.standard.set(request.parent, forKey: "genesis.parent")
         record("product.create", product: product,
-               detail: "kind=new-project starter=\(request.starter?.id ?? "agent") git=\(creation.gitInitialized) folder=\(creation.createdFolder ? "new" : "existing")")
+               detail: "kind=new-project starter=\(request.starter?.id ?? "agent")\(request.kickoffPrompt != nil && request.kit != nil ? " kit=\(request.kit!.id)" : "") git=\(creation.gitInitialized) folder=\(creation.createdFolder ? "new" : "existing")")
         sheet = nil
         open(product)
         for note in creation.notes { show(note, isError: true) }
         if let kickoff = request.kickoffPrompt {
             // The prompt becomes a feature plan: the agent writes tasks, the person reviews them under Plans.
-            if request.skillsFirst { planAfterSkills(kickoff, in: product) } else { planFeature(kickoff, in: product) }
+            if request.skillsFirst { planAfterSkills(kickoff, in: product, kit: request.kit) } else { planFeature(kickoff, in: product) }
         } else if let starter = request.starter {
             if starter.needsEmptyFolder {
                 runStarter(product)
@@ -285,19 +285,25 @@ extension AppModel {
 
 struct NewProjectSheet: View {
     enum Mode: Hashable { case agent, starter }
-    /// A short idea the agent turns into a blueprint, or a full kickoff prompt it turns into a plan of tasks.
-    enum Source: Hashable { case idea, kickoff }
+    /// A short idea the agent turns into a blueprint, a starter kit's kickoff prompt filled with the idea, or a full
+    /// kickoff prompt. The last two become a plan of tasks.
+    enum Source: Hashable { case idea, kit, kickoff }
 
     /// Snapshot mode opens the sheet filled in, in this mode.
     static var preset: Mode?
     /// Snapshot mode opens the sheet on a filled-in kickoff prompt.
     static var presetKickoff = false
+    /// Snapshot mode opens the sheet on this starter kit.
+    static var presetKit: String?
 
     @Environment(AppModel.self) private var model
     @State private var name = ""
     @State private var idea = ""
     @State private var source: Source = .idea
     @State private var kickoff = ""
+    @State private var kitID = StarterKit.all[0].id
+    /// The kit whose prompt was opened for editing. Its skills still come with the project.
+    @State private var editedKit: String?
     @State private var skillsFirst = true
     @State private var parent = ""
     @State private var folder = ""
@@ -318,16 +324,27 @@ struct NewProjectSheet: View {
     private var chosenProgram: String { program.isEmpty ? model.portfolio.settings.aiAgentProgram : program }
     private var agent: String { AgentCatalog.name(chosenProgram) }
     private var agentInstalled: Bool { installed?.contains(chosenProgram) ?? true }
-    private var isKickoff: Bool { source == .kickoff }
+    /// A kit or a pasted prompt: both become a plan of tasks.
+    private var isKickoff: Bool { source != .idea }
     private var starter: GenesisStarter? { mode == .starter && !isKickoff ? GenesisStarter.find(starterID) : nil }
+    /// The kit this project starts from: the one picked, or the one whose prompt is being edited.
+    private var kit: StarterKit? {
+        switch source {
+        case .kit: StarterKit.find(kitID)
+        case .kickoff: StarterKit.find(editedKit)
+        case .idea: nil
+        }
+    }
+    private var kickoffText: String { source == .kit ? kit?.kickoff(name: name, idea: idea) ?? "" : kickoff }
 
     private var request: GenesisRequest {
-        var request = GenesisRequest(name: name, idea: isKickoff ? "" : idea, parent: parent, folder: folder, preference: mode == .agent && !isKickoff ? preference : "",
+        var request = GenesisRequest(name: name, idea: source == .idea ? idea : "", parent: parent, folder: folder, preference: mode == .agent && !isKickoff ? preference : "",
                        starter: starter, useExistingFolder: useExisting, initializeGit: initializeGit,
                        // The Settings agent with no model of its own keeps following Settings.
                        agentProgram: chosenProgram == model.portfolio.settings.aiAgentProgram && agentModel.isEmpty ? nil : chosenProgram,
-                       agentModel: agentModel.isEmpty ? nil : agentModel, kickoff: isKickoff ? kickoff : nil)
+                       agentModel: agentModel.isEmpty ? nil : agentModel, kickoff: isKickoff ? kickoffText : nil)
         request.skillsFirst = isKickoff && skillsFirst
+        request.kit = kit
         return request
     }
 
@@ -335,6 +352,7 @@ struct NewProjectSheet: View {
 
     private var canCreate: Bool {
         guard destination.canCreate, !creating else { return false }
+        if source == .kit { return agentInstalled && kit != nil && !idea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         if isKickoff { return agentInstalled && !kickoff.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         switch mode {
         case .agent: return agentInstalled && !idea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -357,7 +375,7 @@ struct NewProjectSheet: View {
             .frame(maxHeight: 560)
             SheetFooter(note: error ?? footnote) {
                 Button("Cancel") { model.sheet = nil }.buttonStyle(.kit(.secondary)).keyboardShortcut(.cancelAction)
-                Button(creating ? "Creating…" : isKickoff && skillsFirst ? "Create and Suggest Skills" : mode == .agent || isKickoff ? "Create and Plan" : "Create Project") { create() }
+                Button(creating ? "Creating…" : isKickoff && skillsFirst ? (kit == nil ? "Create and Suggest Skills" : "Create and Pick Skills") : mode == .agent || isKickoff ? "Create and Plan" : "Create Project") { create() }
                     .buttonStyle(.kit(.primary)).keyboardShortcut(.defaultAction).disabled(!canCreate)
             }
         }
@@ -374,6 +392,13 @@ struct NewProjectSheet: View {
                     source = .kickoff
                     kickoff = "# Subscription Desk kickoff\n\nBuild a subscription dashboard for small SaaS teams.\nStack: Next.js, PostgreSQL, Stripe.\nPhase 1: accounts and plans. Phase 2: billing. Phase 3: reports.\nEvery phase ships with tests that pass."
                 }
+                if let presetKit = Self.presetKit {
+                    source = .kit
+                    kitID = presetKit
+                    name = "Island Tycoon"
+                    folder = "island-tycoon"
+                    idea = "A tycoon game where players build and upgrade a tropical island resort, hire staff, and welcome visitors. Short sessions on phones."
+                }
             }
             nameFocused = true
         }
@@ -384,6 +409,10 @@ struct NewProjectSheet: View {
     }
 
     private var footnote: String {
+        if let kit, source == .kit {
+            return skillsFirst ? "The \(kit.title) kit's skills wait for you to install them, then \(agent) turns the kit's prompt into a plan of tasks. Nothing is built until you approve it."
+                : "\(agent) turns the kit's prompt into a plan of tasks. Nothing is built until you approve it."
+        }
         if isKickoff {
             return skillsFirst ? "\(agent) suggests skills first, then turns your prompt into a plan of tasks. Nothing is built until you approve it."
                 : "\(agent) turns your prompt into a plan of tasks. Nothing is built until you approve it."
@@ -415,9 +444,12 @@ struct NewProjectSheet: View {
                 KitField(placeholder: "Subscription Desk", text: $name).focused($nameFocused)
                     .onChange(of: name) { if !folderEdited { folder = ProjectGenesis.folderName(for: name) } }
             }
-            SegmentedPill(options: [(Source.idea, "Describe the idea"), (.kickoff, "Paste a kickoff prompt")], selection: $source, stretch: true)
-                .help("A kickoff prompt is the full brief you'd give an agent: goals, stack, phases, checks. It becomes a plan of tasks you review.")
-            if isKickoff {
+            SegmentedPill(options: [(Source.idea, "Describe the idea"), (.kit, "Start from a kit"), (.kickoff, "Paste a kickoff prompt")], selection: $source, stretch: true)
+                .help("A kit is a kickoff prompt and skills for a kind of project. A kickoff prompt is the full brief you'd give an agent. Both become a plan of tasks you review.")
+            if source == .kit {
+                kitPicker
+            } else if isKickoff {
+                if let kit { editedKitRow(kit) }
                 LabeledField(label: "Kickoff prompt",
                              hint: "\(agent) turns it into a plan of tasks with acceptance checks. \(kickoff.count.formatted()) / 250,000 characters") {
                     textArea($kickoff, placeholder: "Paste the prompt you'd give an agent to build this: what it is, the stack, phases, constraints, and how to check each part.",
@@ -429,6 +461,68 @@ struct NewProjectSheet: View {
                              height: 84, label: "The idea")
                 }
             }
+        }
+    }
+
+    /// The kits, the idea that fills the kit's prompt, and a way to edit the whole prompt.
+    private var kitPicker: some View {
+        VStack(alignment: .leading, spacing: Space.md) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: Space.sm), GridItem(.flexible(), spacing: Space.sm)], spacing: Space.sm) {
+                ForEach(StarterKit.all) { kit in kitTile(kit) }
+            }
+            LabeledField(label: "The idea", hint: "What it is and who it's for. The kit adds the stack, the steps, the checks, and the skills.") {
+                textArea($idea, placeholder: kit?.id == "roblox-game" ? "An obby where players race through floating islands and unlock new worlds."
+                                                                       : "A menu bar app that keeps a running list of what I worked on today.",
+                         height: 84, label: "The idea")
+            }
+            if let kit {
+                HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                    Text("\(kit.stack.joined(separator: ", ")). The build wants \(kit.tools.joined(separator: " and ")). Skills: \(kit.skills.map(\.name).joined(separator: ", ")).")
+                        .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: Space.sm)
+                    Button("Edit Prompt") {
+                        kickoff = kit.kickoff(name: name, idea: idea)
+                        editedKit = kit.id
+                        source = .kickoff
+                    }
+                    .buttonStyle(.kit(.link)).fixedSize()
+                    .help("Opens the kit's whole kickoff prompt, with your idea in it, to change before you create the project. The kit's skills still come with it.")
+                }
+            }
+        }
+    }
+
+    private func kitTile(_ kit: StarterKit) -> some View {
+        let selected = kitID == kit.id
+        return Button { kitID = kit.id } label: {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                HStack(spacing: Space.xs) {
+                    Text(kit.title).kitType(.labelMedium, Ink.text)
+                    Spacer(minLength: 0)
+                    TagBadge(kit.skillCount, tone: .muted)
+                    if selected { Icon(.check, size: 11).foregroundStyle(Ink.accent) }
+                }
+                Text(kit.summary).kitType(.meta, Ink.text3).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+            }
+            .padding(Space.md).frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? Ink.accent.soft(0.08) : Ink.panel, in: RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous)
+                .strokeBorder(selected ? Ink.accent : Ink.line, lineWidth: selected ? 1.5 : Metric.hairline)) // grid: ok selection ring
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(kit.title) kit: \(kit.summary). \(kit.skillCount)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// Shown over a kit's prompt being edited: the kit's skills still come with the project unless it is removed.
+    private func editedKitRow(_ kit: StarterKit) -> some View {
+        HStack(spacing: Space.sm) {
+            TagBadge("\(kit.title) kit · \(kit.skillCount)", tone: .accent)
+            Text("Its skills come with the project.").kitType(.meta, Ink.text3)
+            Spacer(minLength: Space.sm)
+            Button("Leave Out the Kit") { editedKit = nil }.buttonStyle(.kit(.link)).fixedSize()
+                .help("Keeps your prompt and leaves out the kit's skills")
         }
     }
 
@@ -518,10 +612,12 @@ struct NewProjectSheet: View {
                 if !agentInstalled {
                     Text("\(agent) isn't installed. Choose another agent above.").kitType(.meta, Ink.warn)
                 }
-                Toggle("Suggest skills first", isOn: $skillsFirst).toggleStyle(.checkbox).kitType(.label, Ink.text2)
-                    .help("\(agent) suggests skills for this project from your prompt. Install the ones you want, then Start Planning opens a fresh session that has them.")
+                Toggle(kit == nil ? "Suggest skills first" : "Pick the kit's skills first", isOn: $skillsFirst).toggleStyle(.checkbox).kitType(.label, Ink.text2)
+                    .help(kit == nil ? "\(agent) suggests skills for this project from your prompt. Install the ones you want, then Start Planning opens a fresh session that has them."
+                                     : "The kit's skills wait on the Plans tab. Install the ones you want, then Start Planning opens a fresh session that has them.")
                 steps(["Makes the folder\(initializeGit ? " and a Git repository" : "") and adds \(name.isEmpty ? "the product" : name) to \(Brand.name)"]
-                      + (skillsFirst ? ["\(agent) suggests skills from your prompt. You install the ones you want, then press Start Planning"] : [])
+                      + (skillsFirst ? [kit.map { "The \($0.title) kit's \($0.skillCount) wait on the Plans tab. You install the ones you want, then press Start Planning" }
+                                        ?? "\(agent) suggests skills from your prompt. You install the ones you want, then press Start Planning"] : [])
                       + ["\(agent) reads your prompt, asks questions if something is unclear, and writes a plan: tasks with acceptance checks",
                        "You review the plan under Plans: untick tasks, add notes, then approve",
                        "Tasks run one at a time in fresh sessions. Tick Continue automatically to run them back to back"])

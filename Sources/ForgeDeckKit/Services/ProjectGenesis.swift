@@ -187,6 +187,8 @@ public struct GenesisRequest: Sendable, Equatable {
     public var kickoff: String?
     /// With a kickoff prompt: suggest skills first, and plan once the person has picked them.
     public var skillsFirst = false
+    /// The starter kit the kickoff prompt came from. Its skills are written to `.forgedeck/skills.json`.
+    public var kit: StarterKit?
 
     public init(name: String, idea: String, parent: String, folder: String, preference: String = "", starter: GenesisStarter? = nil,
                 useExistingFolder: Bool = false, initializeGit: Bool = true, group: String = "Products",
@@ -408,6 +410,10 @@ public enum ProjectGenesis {
         var ignore = [".DS_Store", ".env", ".env.*", "!.env.example"]
         ignore += request.starter?.gitignore ?? []
         files[".gitignore"] = ignore.joined(separator: "\n") + "\n"
+        // A kit's skills wait on the Plans tab as suggestions, the same file the agent would write.
+        if request.kickoffPrompt != nil, let data = request.kit?.skillsFile {
+            files[SkillSuggestions.relativePath] = String(decoding: data, as: UTF8.self) + "\n"
+        }
         for (path, contents) in request.starter?.files ?? [:] {
             func fill(_ text: String) -> String {
                 text.replacingOccurrences(of: "{name}", with: name).replacingOccurrences(of: "{slug}", with: request.slug)
@@ -432,7 +438,7 @@ public enum ProjectGenesis {
         let idea = request.idea.trimmingCharacters(in: .whitespacesAndNewlines)
         product.tagline = request.summaryLine
         product.lifecycle = .idea
-        product.stack = request.starter?.stack ?? []
+        product.stack = request.starter?.stack ?? (request.kickoffPrompt == nil ? nil : request.kit?.stack) ?? []
         product.environments = [ProductEnvironment(name: "Local", tier: .development)]
         var checkout = LocalCheckout()
         checkout.name = URL(fileURLWithPath: creation.path).lastPathComponent

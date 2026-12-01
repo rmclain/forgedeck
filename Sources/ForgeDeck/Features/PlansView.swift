@@ -140,10 +140,16 @@ extension AppModel {
 
     /// A new project's kickoff: the plan is recorded but held back, and the agent suggests skills first.
     /// Start Planning then opens a fresh session, which loads the skills the person installed.
-    func planAfterSkills(_ request: String, in product: Product) {
+    /// A starter kit already wrote its skills, so no agent is needed to suggest them.
+    func planAfterSkills(_ request: String, in product: Product, kit: StarterKit? = nil) {
         guard let plan = beginPlan(request, issue: nil, in: product) else { return }
         updatePlan(plan.id, in: product.id) { $0.waitingForSkills = true }
-        suggestSkills(product, brief: request)
+        if let kit, !kit.skills.isEmpty {
+            Task { await reloadAgentFiles(product) }
+            show("The \(kit.title) kit suggests \(kit.skillCount). Install the ones you want on the Plans tab, then press Start Planning.")
+        } else {
+            suggestSkills(product, brief: request)
+        }
         route = .product(product.id)
         productTab = .plans
     }
