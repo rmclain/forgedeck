@@ -561,6 +561,32 @@ struct ProductSettingsTab: View {
     @State private var updateOrigins = true
     @State private var changingRepository = false
 
+    /// The approved action the overseer runs to check a plan task an agent reports done.
+    private var checkCommandCard: some View {
+        let usable = product.recipes.filter { $0.isApproved && $0.executor == .local && !$0.opensInTerminal && $0.safety < .remoteWrite }
+        let current = TaskCheck.recipe(for: product)
+        return VStack(alignment: .leading, spacing: Space.sm) {
+            CardHeader(title: "Check Command", subtitle: "Run when a plan task reports done, before the plan moves on")
+            if usable.isEmpty {
+                Text("No approved local action yet. Use Set Up Run, or add one in Actions, then pick it here.").kitType(.label, Ink.text2)
+            } else {
+                HStack(spacing: Space.sm) {
+                    Picker("Check command", selection: Binding(get: { product.checkRecipeID }, set: { value in
+                        model.update(product.id) { $0.checkRecipeID = value }
+                        model.record("product.check", product: product, detail: value == nil ? "guess" : "chosen")
+                    })) {
+                        Text("Guess from the name" + (product.checkRecipeID == nil ? (current.map { ": \($0.label)" } ?? ": none found") : "")).tag(UUID?.none)
+                        ForEach(usable) { recipe in Text(recipe.label).tag(UUID?.some(recipe.id)) }
+                    }
+                    .labelsHidden().fixedSize().disabled(product.isDemo)
+                    if let current, let problem = TaskCheck.problem(current) { Text(problem).kitType(.meta, Ink.warn) }
+                    Spacer()
+                }
+            }
+        }
+        .padding(Space.lg).card()
+    }
+
     private func saveDetails() {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return model.show("A product needs a name.", isError: true) }
@@ -631,6 +657,8 @@ struct ProductSettingsTab: View {
                 }
             }
             .padding(Space.lg).card()
+
+            checkCommandCard
 
             if !product.repositories.isEmpty { repositoriesCard }
 

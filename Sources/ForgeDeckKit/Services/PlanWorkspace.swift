@@ -181,13 +181,22 @@ public enum PlanWorkspace {
         !id.isEmpty && id.count <= 20 && id != "." && id != ".." && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }
     }
 
-    struct Dispatch: Codable { var run: UUID; var revision: String; var started: Date }
+    struct Dispatch: Codable {
+        var run: UUID
+        var revision: String
+        var started: Date
+        /// HEAD when the task started, so a reviewer can read the task's whole change. Optional: older files lack it.
+        var base: String?
+        /// The agent the run started with.
+        var agent: String?
+    }
 
     /// Records the dispatch and writes the task's full prompt next to it, so a running agent can be pointed at it in one line.
-    public static func prepareTask(_ plan: FeaturePlan, step: FeaturePlan.Step, folder: String, note: String? = nil) throws -> UUID {
+    public static func prepareTask(_ plan: FeaturePlan, step: FeaturePlan.Step, folder: String, note: String? = nil,
+                                   base: String? = nil, agent: String? = nil) throws -> UUID {
         guard validID(step.id), !step.isDone, !step.isSkipped else { throw CocoaError(.fileWriteInvalidFileName) }
         let run = UUID()
-        try write(JSONEncoder().encode(Dispatch(run: run, revision: revision(plan), started: .now)), folder: folder,
+        try write(JSONEncoder().encode(Dispatch(run: run, revision: revision(plan), started: .now, base: base, agent: agent)), folder: folder,
                   relative: path(plan) + "/dispatch/task-" + step.id + ".json")
         try write(Data(taskPrompt(plan, step: step, run: run, note: note).utf8), folder: folder, relative: promptPath(plan, step: step))
         return run

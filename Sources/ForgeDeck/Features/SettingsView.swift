@@ -3,13 +3,14 @@ import ForgeDeckKit
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, launching, remote, data, cli, diagnostics
+    case general, launching, overseer, remote, data, cli, diagnostics
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .general: "General"
         case .launching: "Launching"
+        case .overseer: "Overseer"
         case .remote: "Forge Remote"
         case .data: "Privacy & Data"
         case .cli: "Command Line"
@@ -21,6 +22,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape"
         case .launching: "terminal"
+        case .overseer: "person.2.badge.gearshape"
         case .remote: "iphone.radiowaves.left.and.right"
         case .data: "lock.shield"
         case .cli: "chevron.left.forwardslash.chevron.right"
@@ -131,6 +133,8 @@ struct SettingsView: View {
                 } header: { Text("Code folders") } footer: {
                     Text("A list of the folders you keep projects in, for your own reference. Nothing is scanned until you choose folders in Add Product.")
                 }
+            case .overseer:
+                OverseerSettingsView()
             case .remote:
                 ForgeRemoteSettingsView()
             case .data:

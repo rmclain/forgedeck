@@ -101,7 +101,10 @@ enum SelfTest {
             await issueReportChecks(model: model)
             await memoryChecks(model: model)
             await agentChoiceChecks(model: model)
+            // Reviews start another agent; the self-test starts none (a test run skips them anyway).
+            model.overseerSettings.reviewTasks = false
             await planChecks(model: model)
+            await overseerChecks(model: model)
 
             print(failures == 0 ? "SELFTEST PASS \(count) checks" : "SELFTEST FAIL \(failures) of \(count) checks")
             finish(code: failures == 0 ? 0 : 1)
@@ -486,6 +489,152 @@ enum SelfTest {
             let marked = model.plan(running.id, in: product.id)
             check("the person can mark a blocked task done", marked?.phase == .done && marked?.steps.first?.summary?.hasPrefix("Marked done by you") == true)
         } catch { check("manual check round trip", false, error.localizedDescription) }
+    }
+
+    /// The overseer on a real project, without starting a real agent: a session stopped at its usage limit, the
+    /// check command before a task counts, a review's finding, ForgeMaster's answer (scripted), requests, and the queue.
+    private static func overseerChecks(model: AppModel) async {
+        struct Scripted: ProcessRunning {
+            let output: String
+            func run(_ request: ProcessRequest) async throws -> ProcessResult { ProcessResult(exitCode: 0, stdout: output) }
+        }
+        let root = FileManager.default.temporaryDirectory.appending(path: "forgedeck-overseer-\(UUID().uuidString.prefix(8))")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appending(path: "selftest-overseer")
+        let request = GenesisRequest(name: "Selftest Overseer", idea: "", parent: root.path, folder: "selftest-overseer", starter: GenesisStarter.find("empty"))
+        guard await model.createProject(request) == nil, let product = model.products.first(where: { $0.checkouts.first?.path == folder.path }) else {
+            return check("a product for the overseer checks", false)
+        }
+        model.overseerSettings = OverseerSettings()
+        model.overseerSettings.reviewTasks = false
+        model.importFeaturePlan(brief: "Saves", json: #"{"title":"Saves","steps":[{"id":"1","title":"Build"},{"id":"2","title":"Polish"}]}"#, product: product)
+        guard let imported = model.product(product.id)?.plans?.last,
+              let plan = model.recordExecution(imported.id, in: model.product(product.id) ?? product, skipped: [], notes: [:]) else {
+            return check("a running plan for the overseer checks", false)
+        }
+        func current() -> FeaturePlan? { model.plan(plan.id, in: product.id) }
+        func step(_ id: String) -> FeaturePlan.Step? { current()?.steps.first { $0.id == id } }
+        func write(_ checkpoint: PlanWorkspace.Checkpoint) {
+            try? JSONEncoder().encode(checkpoint).write(to: folder.appending(path: PlanWorkspace.path(plan) + "/checkpoints/task-\(checkpoint.task).json"))
+        }
+        do { try PlanWorkspace.save(plan, folder: folder.path) } catch { return check("plan files for the overseer checks", false, error.localizedDescription) }
+
+        // An agent that stopped at its usage limit, on a plan that does not continue on its own: a suggestion, nothing started.
+        let limit = "■ You've hit your usage limit. Upgrade to Pro or try again at 3:05 PM."
+        guard let first = try? PlanWorkspace.prepareTask(plan, step: plan.steps[0], folder: folder.path),
+              let launch = TerminalLaunch.command(["/bin/echo", limit], kind: .agent, title: "Task: Build · Selftest", in: folder.path) else {
+            return check("a task session for the overseer", false)
+        }
+        let stopped = model.terminals.open(launch, productID: product.id, checkoutID: product.primaryCheckout?.id)
+        model.taskRuns[stopped.id] = TaskRun(productID: product.id, planID: plan.id, stepID: "1", program: "codex", run: first, sessionID: stopped.id)
+        _ = await wait(5) { !stopped.isRunning }
+        await model.superviseTick()
+        check("a session that stopped at its usage limit reads as out of usage", model.agentStates[stopped.id]?.state.title == "Out of usage",
+              model.agentStates[stopped.id].map { "\($0.state)" } ?? "no state")
+        check("a plan that doesn't continue on its own gets a suggestion, and nothing starts",
+              model.agentBoard.contains { $0.sessionID == stopped.id && $0.suggestion != nil } && model.taskRuns.count == 1)
+        check("the overseer writes what the agents are doing for the CLI", OverseerStatus.read(model.store.location)?.rows.contains { $0.state == "Out of usage" } == true)
+
+        // Set to wait, continuing on its own: the task waits for the reset the agent printed.
+        model.terminals.close(stopped)
+        model.updatePlan(plan.id, in: product.id) { $0.autoContinue = true; $0.onLimit = "wait" }
+        let again = model.terminals.open(launch, productID: product.id, checkoutID: product.primaryCheckout?.id)
+        model.taskRuns[again.id] = TaskRun(productID: product.id, planID: plan.id, stepID: "1", program: "codex", run: UUID(), sessionID: again.id)
+        _ = await wait(5) { !again.isRunning }
+        await model.superviseTick()
+        let until = step("1")?.waitUntil
+        check("a task set to wait waits for the reset time the agent printed",
+              until.map { Calendar.current.component(.hour, from: $0) == 15 && Calendar.current.component(.minute, from: $0) == 5 } == true)
+        model.terminals.close(again)
+        await model.superviseTick()
+        check("a waiting task stays on the board after its terminal closes", model.agentBoard.contains { $0.id == "wait-\(plan.id)" })
+        model.updatePlan(plan.id, in: product.id) { plan in
+            plan.autoContinue = nil
+            plan.onLimit = nil
+            plan.steps[0].waitUntil = nil
+        }
+
+        // The check command runs before a reported task counts.
+        var recipe = ActionRecipe()
+        recipe.label = "Run Tests"
+        recipe.executable = "true"
+        recipe.isApproved = true
+        model.update(product.id) { $0.recipes.append(recipe); $0.checkRecipeID = recipe.id }
+        model.overseerSettings.reviewTasks = false
+        if let run = try? PlanWorkspace.prepareTask(current()!, step: step("1")!, folder: folder.path) {
+            write(.init(plan: plan.id, revision: PlanWorkspace.revision(plan), task: "1", run: run, status: .completed, summary: "Built", checks: ["swift test: passed"]))
+            await model.reloadAgentFiles(model.product(product.id) ?? product)
+            check("a reported task waits for the check command", step("1")?.isDone == false)
+            let counted = await wait(15) { step("1")?.isDone == true }
+            check("it counts once the check command passes", counted && step("1")?.gate?.verifySummary == "Run Tests passed", step("1")?.gate?.line ?? "no gate")
+        }
+        model.update(product.id) { $0.recipes = $0.recipes.map { var r = $0; if r.id == recipe.id { r.executable = "false" }; return r } }
+        guard let second = try? PlanWorkspace.prepareTask(current()!, step: step("2")!, folder: folder.path) else { return check("task 2 starts", false) }
+        write(.init(plan: plan.id, revision: PlanWorkspace.revision(plan), task: "2", run: second, status: .completed, summary: "Polished", checks: ["swift test: passed"]))
+        await model.reloadAgentFiles(model.product(product.id) ?? product)
+        let failed = await wait(15) { step("2")?.gate?.verify == .failed }
+        check("a failed check keeps the task open, even though the agent said done", failed && step("2")?.isDone == false, step("2")?.gate?.line ?? "")
+
+        // A review with an important finding adds a step right after the task.
+        model.setGate(product.id, planID: plan.id, stepID: "2", run: second) { gate in
+            gate.verify = .passed
+            gate.review = .running
+            gate.reviewer = "codex"
+            gate.reviewStarted = Date.now.addingTimeInterval(-2)
+        }
+        let review = #"{"plan":"\#(plan.id.uuidString)","task":"2","run":"\#(second.uuidString)","verdict":"changes","findings":[{"severity":"important","file":"Sources/Save.swift","summary":"Saves are lost when the app quits mid-write"}]}"#
+        let reviewURL = folder.appending(path: TaskReview.path(plan, step: step("2")!))
+        try? FileManager.default.createDirectory(at: reviewURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(review.utf8).write(to: reviewURL)
+        await model.superviseTick()
+        let fixed = await wait(5) { step("2")?.isDone == true }
+        check("a review's important finding adds a fix step after the task, and the task counts",
+              fixed && current()?.steps.map(\.id) == ["1", "2", "2r"] && step("2r")?.reviewOf == "2", current()?.steps.map(\.id).joined(separator: ",") ?? "")
+
+        // ForgeMaster (scripted) answers a stopped task from the product's memory, typed into its terminal.
+        model.forgeMasterRunner = Scripted(output: #"Here it is: {"answer": "Use the shared SaveService.", "source": "product memory"}"#)
+        model.update(product.id) { $0.memory = [MemoryNote(text: "All saves go through SaveService.", kind: .rule)] }
+        if let fixStep = step("2r"), let run = try? PlanWorkspace.prepareTask(current()!, step: fixStep, folder: folder.path),
+           let cat = TerminalLaunch.command(["/bin/cat"], kind: .agent, title: "Task: Fix · Selftest", in: folder.path) {
+            write(.init(plan: plan.id, revision: PlanWorkspace.revision(plan), task: "2r", run: run, status: .blocked, summary: "Two save paths",
+                        nextAction: "Should saves go through SaveService or a new module?"))
+            let session = model.terminals.open(cat, productID: product.id, checkoutID: product.primaryCheckout?.id)
+            model.taskRuns[session.id] = TaskRun(productID: product.id, planID: plan.id, stepID: "2r", program: "codex", run: run, sessionID: session.id)
+            await model.reloadAgentFiles(model.product(product.id) ?? product)
+            await model.superviseTick()
+            check("ForgeMaster answers a stopped task from earlier decisions, in its terminal",
+                  await wait(5) { session.text.contains("answers from product memory: Use the shared SaveService.") }, session.text)
+            check("the answer is noted on the task", step("2r")?.overseerNotes?.last?.hasPrefix("Answered") == true)
+            model.terminals.close(session)
+        }
+        model.forgeMasterRunner = Scripted(output: "I don't know.")
+        check("an answer that names no source is no answer", ForgeMaster.parseAnswer("I don't know.", sources: []) == nil)
+        model.forgeMasterRunner = nil
+
+        // A request from the command line or a remote session.
+        model.sheet = nil
+        try? OverseerInbox.add(.init(kind: .groups, groups: [product.slug: "Selftest Group"], source: "remote"), location: model.store.location)
+        await model.importOverseerInbox()
+        var waiting = false
+        if case .groupProposals = model.sheet { waiting = true }
+        check("suggested groups wait for you before anything moves", waiting && model.groupProposals.count == 1 && model.product(product.id)?.group != "Selftest Group")
+        model.applyGroupProposals([product.id])
+        check("accepting them moves the product", model.product(product.id)?.group == "Selftest Group" && model.sheet == nil)
+        check("the request file is used up", OverseerInbox.pending(model.store.location).items.isEmpty)
+
+        // The queue, set for later, starts nothing now.
+        if let queued = current() {
+            model.queuePlan(queued, in: model.product(product.id) ?? product)
+            check("a running plan can be queued", model.isQueued(plan.id))
+            model.startQueue(at: Date.now.addingTimeInterval(3_600))
+            await model.superviseTick()
+            check("a queue set for later starts nothing now", !model.taskRuns.values.contains { $0.planID == plan.id } && model.overseerSettings.queueActive)
+            model.stopQueue()
+            model.unqueue(plan.id)
+            check("a plan leaves the queue", !model.isQueued(plan.id) && !model.overseerSettings.queueActive)
+        }
+        model.overseerSettings = OverseerSettings()
     }
 
     /// The agent's done report moves an item it was started on to Done, and a reopened item stays open.

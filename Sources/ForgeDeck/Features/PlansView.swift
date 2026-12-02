@@ -20,7 +20,9 @@ extension AppModel {
     }
 
     /// Starts the first unfinished task: in a fresh agent session, or typed into the agent terminal already open.
-    func startNextPlanTask(_ plan: FeaturePlan, in product: Product, note: String? = nil, inOpenTerminal: Bool = false) {
+    /// - program: the agent to start the task with, when the overseer picked one; else the agent the task last ran
+    ///   with, else the product's.
+    func startNextPlanTask(_ plan: FeaturePlan, in product: Product, note: String? = nil, inOpenTerminal: Bool = false, program chosen: String? = nil) {
         guard !product.isDemo, let current = self.plan(plan.id, in: product.id),
               let step = current.chosenSteps.first(where: { !$0.isDone }),
               let checkout = checkout(for: product) else { return }
@@ -42,9 +44,15 @@ extension AppModel {
             return show("No agent terminal is open for \(product.name). Use Start Next Task to open one.", isError: true)
         }
         guard savePlanWorkspace(current, checkout: checkout) else { return }
+        let program = chosen ?? step.agent.flatMap { ExecutableLocator.find($0) == nil ? nil : $0 } ?? portfolio.agentProgram(for: product)
         let run: UUID
-        do { run = try PlanWorkspace.prepareTask(current, step: step, folder: checkout.path, note: note) }
+        do { run = try PlanWorkspace.prepareTask(current, step: step, folder: checkout.path, note: note, base: GitHead.read(checkout.path), agent: program) }
         catch { return show("Could not start task: \(error.localizedDescription)", isError: true) }
+        updatePlan(current.id, in: product.id) { plan in
+            guard let index = plan.steps.firstIndex(where: { $0.id == step.id }) else { return }
+            plan.steps[index].agent = program == portfolio.agentProgram(for: product) && plan.steps[index].agent == nil ? nil : program
+            plan.steps[index].waitUntil = nil
+        }
         if inOpenTerminal, let open {
             open.view.pasteText(PlanWorkspace.taskLine(current, step: step))
             // The paste lands asynchronously; Return goes after it.
@@ -54,12 +62,17 @@ extension AppModel {
             }
             watchAgentFiles(product) { [weak open] in open?.isRunning == true }
             terminals.select(open)
+            let running = taskRuns[open.id]?.program ?? portfolio.agentProgram(for: product)
+            taskRuns[open.id] = TaskRun(productID: product.id, planID: current.id, stepID: step.id, program: running, run: run, sessionID: open.id)
             record("plan.task.start", product: product, detail: "task=\(step.id) into=running")
             return show("Sent task \(step.id) to the open \(AgentCatalog.name(portfolio.agentProgram(for: product))) terminal.")
         }
-        startSetupAgent(product, checkout: checkout,
-                        prompt: PlanWorkspace.taskPrompt(current, step: step, run: run, note: note),
-                        title: "Task: " + shortTitle(step.title), audit: "plan.task.start")
+        let session = startSetupAgent(product, checkout: checkout,
+                                      prompt: PlanWorkspace.taskPrompt(current, step: step, run: run, note: note),
+                                      title: "Task: " + shortTitle(step.title), audit: "plan.task.start", program: program)
+        if let session {
+            taskRuns[session.id] = TaskRun(productID: product.id, planID: current.id, stepID: step.id, program: program, run: run, sessionID: session.id)
+        }
     }
 
     /// True when an agent terminal for the product is open, so a task can be typed into it.
@@ -271,6 +284,18 @@ extension AppModel {
         record("plan.task.markdone", product: product, detail: "task=\(step.id)")
         applyPlanProgress([IssueReports.Report(entries: [], steps: [.init(plan: plan.id.uuidString, step: step.id, summary: summary)], written: .now)],
                           to: product.id)
+    }
+
+    func setPlanOnLimit(_ plan: FeaturePlan, _ value: String?, in product: Product) {
+        guard !product.isDemo else { return }
+        updatePlan(plan.id, in: product.id) { $0.onLimit = value }
+        record("plan.onlimit", product: product, detail: value ?? "default")
+    }
+
+    func setPlanReview(_ plan: FeaturePlan, _ on: Bool, in product: Product) {
+        guard !product.isDemo else { return }
+        updatePlan(plan.id, in: product.id) { $0.review = on == overseerSettings.reviewTasks ? nil : on }
+        record("plan.review", product: product, detail: on ? "on" : "off")
     }
 
     func setAutoContinue(_ plan: FeaturePlan, _ on: Bool, in product: Product) {
@@ -546,6 +571,22 @@ struct PlanRows: View {
                     Button("Send Next Task to Open Terminal") { model.startNextPlanTask(plan, in: product, inOpenTerminal: true) }
                         .disabled(!model.hasOpenAgentTerminal(product))
                 }
+                if OverseerQueue.isQueueable(plan) {
+                    if model.isQueued(plan.id) {
+                        Button("Remove from Queue") { model.unqueue(plan.id) }
+                    } else {
+                        Button("Add to Queue") { model.queuePlan(plan, in: product) }
+                    }
+                }
+                if plan.phase == .ready || plan.phase == .executing {
+                    Picker("When the Agent Runs Out", selection: Binding(get: { plan.onLimit ?? "" },
+                                                                        set: { model.setPlanOnLimit(plan, $0.isEmpty ? nil : $0, in: product) })) {
+                        Text("Default: \(model.overseerSettings.limitAction.title)").tag("")
+                        ForEach(OverseerSettings.OnLimit.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                    }
+                    Toggle("Review Each Task with Another Agent", isOn: Binding(get: { plan.review ?? model.overseerSettings.reviewTasks },
+                                                                                 set: { model.setPlanReview(plan, $0, in: product) }))
+                }
                 Button(plan.phase == .done ? "Mark Open" : "Mark Done") { model.setPlanDone(plan, plan.phase != .done, in: product) }
                 Divider()
                 Button("Delete", role: .destructive) { model.deletePlan(plan, from: product) }
@@ -621,7 +662,15 @@ struct PlanRows: View {
                         Text(step.title).kitType(.label, step.isSkipped || step.isDone ? Ink.text3 : Ink.text)
                             .strikethrough(step.isSkipped, color: Ink.text3).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: Space.sm)
+                        if step.id == next, !step.isDone, let agent = step.agent {
+                            Text(AgentCatalog.name(agent)).kitType(.meta, Ink.text3).lineLimit(1).fixedSize()
+                        }
                         Text(status.words).kitType(.meta, Ink.tone(status.tone)).lineLimit(1).fixedSize()
+                        if step.id == next, step.gate?.verify == .failed, !step.isDone {
+                            Button("Send Back") { model.sendBackFailedCheck(plan, step: step, in: product) }
+                                .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                                .help("Start task \(step.id) again with the failed check's output, so its agent fixes the cause")
+                        }
                         if step.id == next, status.words == "Next" {
                             Button("Start") { model.startNextPlanTask(plan, in: product) }
                                 .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
@@ -637,10 +686,23 @@ struct PlanRows: View {
                     }
                     .accessibilityElement(children: .combine)
                     .help(status.help ?? step.title)
+                    if let line = overseerLine(step) {
+                        Text(line).kitType(.meta, Ink.text3).lineLimit(2).padding(.leading, Space.xl)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }
         .padding(.top, Space.xs)
+    }
+
+    /// The task's check and review, else the overseer's latest note on it.
+    private func overseerLine(_ step: FeaturePlan.Step) -> String? {
+        if let gate = step.gate?.line { return gate }
+        if step.reviewOf != nil, !step.isDone { return "Added by the review of task \(step.reviewOf ?? "")" }
+        guard !step.isDone, let last = step.overseerNotes?.last else { return nil }
+        if let until = step.waitUntil { return "Waiting for the usage reset, \(RelativeTime.short(until, now: model.now))" }
+        return last
     }
 
     private func taskStatus(_ step: FeaturePlan.Step, in plan: FeaturePlan, next: String?) -> (words: String, tone: Tone, help: String?) {
@@ -660,6 +722,11 @@ struct PlanRows: View {
             case .paused: return ("Paused", .muted, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
             case .completed:
                 if let why = PlanWorkspace.notCounted(checkpoint) { return ("Reported done, not counted", .warn, "Not counted because \(why).") }
+                if let gate = step.gate, gate.run == checkpoint.run {
+                    if gate.verify == .running { return ("Checking", .accent, gate.verifySummary) }
+                    if gate.verify == .failed { return ("Check failed", .err, gate.verifySummary) }
+                    if gate.review == .running { return ("In review", .accent, gate.reviewSummary) }
+                }
                 return ("Done", .ok, nil)
             }
         }

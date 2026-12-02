@@ -14,11 +14,48 @@ enum Snapshot {
         var prepare: @MainActor (AppModel) -> Void
     }
 
+    /// Agents board rows for the screenshot: one waiting on you, one out of usage with a switch suggested, one working.
+    static func sampleBoard(_ model: AppModel) -> [AgentBoardRow] {
+        let products = Array(model.products.prefix(3))
+        guard products.count == 3 else { return [] }
+        return [
+            AgentBoardRow(id: "a", productID: products[0].id, productName: products[0].name, planName: "Dark mode", stepID: "2", stepTitle: "Theme tokens",
+                          program: "codex", state: .outOfUsage(resetsAt: .now.addingTimeInterval(9_000)), since: .now.addingTimeInterval(-240), left: 0,
+                          suggestion: .switchTo(.init(program: "agy", left: 64, reason: "agy has 64% left")), isDemo: true),
+            AgentBoardRow(id: "b", productID: products[1].id, productName: products[1].name, planName: "Saved searches", stepID: "1", stepTitle: "Search index",
+                          program: "claude", state: .waitingOnYou("Keep the old index while the new one builds?"), since: .now.addingTimeInterval(-120), left: 41, isDemo: true),
+            AgentBoardRow(id: "c", productID: products[2].id, productName: products[2].name, planName: "Billing", stepID: "3", stepTitle: "Invoice emails",
+                          program: "agy", state: .working, since: .now.addingTimeInterval(-1_500), left: 72, isDemo: true),
+        ]
+    }
+
     static func shots(_ model: AppModel) -> [Shot] {
         let lumen = model.products.first { $0.slug == "lumen" } ?? model.products.first
         var shots: [Shot] = [
             Shot(name: "overview") { $0.route = .overview },
             Shot(name: "projects") { $0.route = .projects },
+            Shot(name: "overview-agents") { model in
+                model.route = .overview
+                model.sheet = nil
+                model.groupProposals = []
+                model.boardSample = sampleBoard(model)
+                model.overseerLog = [OverseerEvent(at: .now.addingTimeInterval(-600), text: "Lumen: Codex ran out of usage; continued with agy from a WIP commit")]
+                var settings = model.overseerSettings
+                if let plan = model.products.lazy.compactMap({ product in product.plans?.first.map { (product, $0) } }).first {
+                    settings.queue = [.init(productID: plan.0.id, planID: plan.1.id)]
+                    settings.queueStartsAt = Calendar.current.date(bySettingHour: 23, minute: 0, second: 0, of: .now)
+                    settings.queueActive = true
+                }
+                model.overseerSettings = settings
+            },
+            Shot(name: "sheet-group-proposals") { model in
+                model.boardSample = nil
+                model.overseerSettings = OverseerSettings()
+                model.groupProposals = model.products.prefix(3).enumerated().map { index, product in
+                    ForgeMaster.GroupProposal(productID: product.id, from: product.group, to: index == 0 ? "Client Work" : "Games")
+                }
+                model.sheet = .groupProposals
+            },
         ]
         if let product = lumen {
             for tab in ProductTab.allCases {

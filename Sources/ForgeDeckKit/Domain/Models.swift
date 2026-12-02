@@ -332,6 +332,9 @@ public struct Product: Codable, Identifiable, Hashable, Sendable {
     public var agentProgram: String?
     /// The model each agent starts with in this product, by program name. Missing uses the model in Settings.
     public var agentModels: [String: String]?
+    /// The approved local action the overseer runs to check a plan task an agent reports done. nil: one whose
+    /// name says test or check, if there is one. Optional so older files load.
+    public var checkRecipeID: UUID?
 
     public init() {}
 
@@ -553,6 +556,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var appearance = "system"
     /// Forge Remote: a Claude Code Remote Control server for every product. nil means never set up.
     public var remote: ForgeRemoteSettings?
+    /// The overseer: agent failover, task checks and reviews, ForgeMaster, and the queue. nil means defaults.
+    public var overseer: OverseerSettings?
     public init() {}
 }
 

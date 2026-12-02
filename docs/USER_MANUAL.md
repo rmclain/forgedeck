@@ -219,6 +219,8 @@ Install the command once (Settings > Command Line, or `./build.sh --link-cli`). 
 | `forgedeck actions list <product> [--json]` | Recipes with their safety class and approval state |
 | `forgedeck exec --product <product> --environment <name> --profile <name> -- <program> [args...]` | Starts a program with the variables its profile grants |
 | `forgedeck context <product>` | Prints a short project description without secrets, for an AI agent |
+| `forgedeck agents [--json]` | The plan tasks the app's agents are on, why any stopped, usage left per agent, and the queue |
+| `forgedeck request switch\|queue\|start-queue\|groups\|answer …` | Asks the open app to act, as if you pressed the button (see [The overseer](#the-overseer-agents-on-overview)) |
 | `forgedeck help`, `forgedeck version` | Help text, version |
 
 `--environment` accepts the environment's name, its tier (`development`, `staging`, `production`, `preview`, `custom`), or `local`.
@@ -269,6 +271,21 @@ Before `exec` can run anything you need a terminal profile: product > Actions > 
 ### JSON output
 
 `--json` output uses stable keys; keys are only added. Secret values never appear in any output.
+
+## The overseer: agents on Overview
+
+The **Agents** card on Overview lists every plan task an agent is working on, in every product, with its state in words: Working, Waiting on you, Out of usage, Blocked, Checking, In review. The sidebar has two live views, **Waiting on you** and **Agents working**. Settings › Overseer sets how it behaves.
+
+- **Out of usage.** When an agent stops at its usage limit, ForgeDeck commits the work so far as a WIP commit on the plan's own branch (`forgedeck/<plan>-<id>`, never the default branch, never pushed, never files that look private) and continues the task with the next agent in your order that has at least the minimum usage left. Plans set to Continue automatically and queued plans do this on their own. For other plans the card suggests it: press **Continue with …** or **Wait for Reset**. You can choose per plan (Plan › More › When the Agent Runs Out) to switch, wait for the reset, or ask.
+- **Check before done.** When a task reports done, ForgeDeck runs the product's check command (Product › Settings › Check Command, or an approved action named test or check). A failed check keeps the task open; **Send Back** gives the agent the output.
+- **Review.** Another agent reviews each finished task and writes its findings. Important findings become a fix step right after the task. Turn it off per plan or in Settings.
+- **Answers from what you decided.** When a task stops with a question, ForgeMaster (a cheap model, Haiku by default, run without tools) checks your earlier answers in the plan and the product's memory. If they settle it, it types the answer, with its source, into the task. Otherwise the task waits for you. It runs at most the daily limit you set.
+- **Overnight queue.** Add plans with Plan › More › Add to Queue, then **Start Tonight** or **Start Now** (⌥⌘Q). Queued plans run one after another (or more at once if you allow it), each with the agent that has the most usage left.
+- **Sidebar groups.** Settings › Overseer › Suggest Groups asks ForgeMaster for groups. Nothing moves until you accept the suggestions.
+
+The overseer never deploys, pushes, changes production, reads a secret, or skips a press-and-hold confirmation. It supervises agents in ForgeDeck's built-in terminals only: a task opened in an outside terminal app is not watched.
+
+From a terminal or a Forge Remote session, `forgedeck agents` shows the same board, and `forgedeck request` asks the open app to switch an agent, queue a plan, start the queue, answer a task, or suggest groups. Every request is checked and written to the audit log.
 
 ## Settings
 

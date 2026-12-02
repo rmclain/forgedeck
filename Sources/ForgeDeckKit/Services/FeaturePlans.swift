@@ -54,6 +54,18 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         public var added: Bool?
         /// Decisions this step will make on its own, each with the agent's prediction and the person's answer.
         public var questions: [Question]?
+        /// The agent the task's current run started with, by program name. nil: the product's agent.
+        public var agent: String?
+        /// How many times the overseer moved this task to another agent.
+        public var switches: Int?
+        /// The overseer's notes on this task: handoffs, answers, waits. Newest last.
+        public var overseerNotes: [String]?
+        /// When the task starts again with the same agent, after its usage resets.
+        public var waitUntil: Date?
+        /// The check command and the review for the task's last completed run.
+        public var gate: TaskGate?
+        /// Set on a step the reviewer added: the task whose review found what it fixes.
+        public var reviewOf: String?
 
         public init(id: String, title: String, detail: String? = nil, files: [String]? = nil, optional: Bool? = nil) {
             self.id = id
@@ -98,6 +110,10 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
     public var autoContinue: Bool?
     /// A new project's plan held back while the person picks skills, so the planning session starts with them.
     public var waitingForSkills: Bool?
+    /// What happens when a task's agent runs out of usage. nil: the overseer's setting.
+    public var onLimit: String?
+    /// Have another agent review each task. nil: the overseer's setting.
+    public var review: Bool?
 
     public init(id: UUID = UUID(), request: String, issueID: UUID? = nil, createdAt: Date = .now) {
         self.id = id

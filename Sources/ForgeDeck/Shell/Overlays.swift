@@ -195,6 +195,37 @@ extension AppModel {
         } else if ExecutableLocator.find(ForgeRemote.program) != nil {
             commands.append(PaletteCommand(id: "remote-start", label: "Start Forge Remote", group: "Forge Remote", icon: .remote) { self.paletteOpen = false; self.setRemote(enabled: true) })
         }
+        let queue = overseerSettings
+        if queue.queueActive {
+            commands.append(PaletteCommand(id: "queue-stop", label: "Stop the Queue", group: "Overseer", icon: .queue, kbd: "⌘⌥Q") { self.paletteOpen = false; self.stopQueue() })
+        } else if !queue.queue.isEmpty {
+            commands.append(PaletteCommand(id: "queue-start", label: "Start the Queue Now", group: "Overseer", icon: .queue, kbd: "⌘⌥Q") { self.paletteOpen = false; self.startQueue() })
+            commands.append(PaletteCommand(id: "queue-tonight", label: "Start the Queue Tonight at 11", group: "Overseer", icon: .clock) {
+                self.paletteOpen = false
+                self.startQueue(at: OverseerQueue.next(hour: 23, after: .now))
+            })
+        }
+        if let product = current, !product.isDemo {
+            for plan in product.plans ?? [] where OverseerQueue.isQueueable(plan) && !isQueued(plan.id) {
+                commands.append(PaletteCommand(id: "queue-add-\(plan.id)", label: "Add \u{201C}\(plan.name)\u{201D} to the Queue", group: "Overseer", icon: .queue) {
+                    self.paletteOpen = false
+                    self.queuePlan(plan, in: product)
+                })
+            }
+        }
+        for row in agentBoard {
+            if case .switchTo(let choice)? = row.suggestion {
+                commands.append(PaletteCommand(id: "handoff-\(row.id)", label: "Continue \(row.productName) Task \(row.stepID) with \(AgentCatalog.name(choice.program))",
+                                               group: "Overseer", icon: .handoff) { self.paletteOpen = false; self.acceptSuggestion(row) })
+            }
+        }
+        commands.append(PaletteCommand(id: "groups-suggest", label: "Suggest Sidebar Groups", group: "Overseer", icon: .sparkle) { self.paletteOpen = false; self.suggestGroups() })
+        if !groupProposals.isEmpty {
+            commands.append(PaletteCommand(id: "groups-review", label: "Review Suggested Sidebar Groups", group: "Overseer", icon: .projects) {
+                self.paletteOpen = false
+                self.sheet = .groupProposals
+            })
+        }
         commands.append(PaletteCommand(id: "settings", label: "Settings", group: Brand.name, icon: .settings, kbd: "⌘,") { openSettings() })
         return commands
     }
@@ -388,6 +419,7 @@ struct SheetHost: View {
                     case .newProject: NewProjectSheet().id(String(describing: NewProjectSheet.preset))
                     case .blueprint(let product): BlueprintSheet(productID: product)
                     case .plan(let product, let plan): PlanSheet(productID: product, planID: plan)
+                    case .groupProposals: GroupProposalsSheet()
                     }
                 }
                 .id(sheet.id)
