@@ -154,7 +154,18 @@ enum Snapshot {
                 model.sheet = nil
                 DispatchQueue.main.async { model.sheet = .newProject }
             },
+            Shot(name: "sheet-new-project-kit-mismatch") { model in
+                // A Roblox idea with the Unity kit picked: the sheet offers to switch.
+                NewProjectSheet.presetKickoff = false
+                NewProjectSheet.preset = .agent
+                NewProjectSheet.presetKit = "unity-game"
+                NewProjectSheet.presetIdea = "Read through and create Wild Islands for Roblox: collect creatures and build your island."
+                NewProjectSheet.presetCategory = .games
+                model.sheet = nil
+                DispatchQueue.main.async { model.sheet = .newProject }
+            },
             Shot(name: "sheet-new-project-kit-web") { model in
+                NewProjectSheet.presetIdea = nil
                 // A website kit, with a design skill chosen.
                 NewProjectSheet.preset = .agent
                 NewProjectSheet.presetKit = "saas"

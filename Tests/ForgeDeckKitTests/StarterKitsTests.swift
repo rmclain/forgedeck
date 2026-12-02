@@ -61,6 +61,32 @@ import Testing
         #expect(Set(roblox?.skills.filter { $0.repo == "gamedev-skills/awesome-gamedev-agent-skills" }.map(\.name) ?? []) == ["roblox-luau", "roblox-ui"])
     }
 
+    @Test func anIdeaForAnotherPlatformIsCaught() throws {
+        let unity = try #require(StarterKit.find("unity-game")), roblox = try #require(StarterKit.find("roblox-game"))
+        #expect(unity.platformMismatch(in: "Read through and create Wild Islands for Roblox.")?.id == "roblox-game")
+        #expect(roblox.platformMismatch(in: "A tower defense game made in Unity with C#")?.id == "unity-game")
+        #expect(roblox.platformMismatch(in: "An obby on Roblox, inspired by a Unity tutorial") == nil, "its own platform named too")
+        #expect(roblox.platformMismatch(in: "A game about community and teamwork") == nil, "unity inside a word is not Unity")
+        #expect(unity.platformMismatch(in: "A farming game with creatures to collect") == nil)
+    }
+
+    @Test func everyKickoffAsksBeforeMixingPlatforms() throws {
+        for kit in StarterKit.all {
+            let text = kit.kickoff(name: "X", idea: "Y")
+            #expect(text.hasSuffix(kit.platformCheck) && text.contains("stop and ask me which one I mean"), "\(kit.id)")
+            #expect(Set(kit.skills.map(\.name)).count == kit.skills.count, "\(kit.id) names one skill twice")
+        }
+    }
+
+    @Test func theRobloxKitIsLuauOnly() throws {
+        let kit = try #require(StarterKit.find("roblox-game"))
+        let text = kit.kickoff(name: "Islands", idea: "Islands")
+        #expect(kit.skills.allSatisfy { $0.name.hasPrefix("roblox-") } && kit.skills.allSatisfy { !$0.isPlugin })
+        #expect(text.contains("Not Unity") && text.contains("Rojo 7.7.1") && text.contains("--scope local"))
+        #expect(Set(kit.skills.filter { $0.repo == "EL4CTEO/roblox-skills" }.map(\.name)) == ["roblox-tooling", "roblox-testing", "roblox-studio-mcp"])
+        #expect(kit.skills.count <= 12, "the skills file holds at most 12")
+    }
+
     @Test func theKickoffFillsTheNameAndTheIdea() {
         let kit = StarterKit.find("roblox-game")!
         let text = kit.kickoff(name: " Island Tycoon ", idea: " Build a resort. ")

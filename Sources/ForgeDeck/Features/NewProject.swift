@@ -299,6 +299,8 @@ struct NewProjectSheet: View {
     static var presetCategory: StarterKit.Category?
     /// Snapshot mode shows these as attached files. They need not exist.
     static var presetAttachments: [ProjectAttachments.Item] = []
+    /// Snapshot mode fills the idea with this instead of the kit's sample.
+    static var presetIdea: String?
 
     @Environment(AppModel.self) private var model
     @State private var name = ""
@@ -417,6 +419,7 @@ struct NewProjectSheet: View {
                     } else {
                         idea = "Subscription management for small SaaS teams: plans, billing, invoices, and a dashboard of who pays what."
                     }
+                    if let presetIdea = Self.presetIdea { idea = presetIdea }
                 }
             }
             nameFocused = true
@@ -574,8 +577,29 @@ struct NewProjectSheet: View {
                                                                      : "A menu bar app that keeps a running list of what I worked on today.",
                          height: 84, label: "The idea")
             }
+            if let kit, let other = kit.platformMismatch(in: idea) { platformWarning(kit, other: other) }
             if let kit { kitDetails(kit) }
         }
+    }
+
+    /// The idea names another kit's platform: building a Roblox idea with the Unity kit gives a Unity brief.
+    private func platformWarning(_ kit: StarterKit, other: StarterKit) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+            Icon(.alert, size: 12).foregroundStyle(Ink.warn)
+            Text("Your idea mentions \(other.stack.first ?? other.title), but the \(kit.title) kit builds with \(kit.stack.joined(separator: " and ")).")
+                .kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Space.sm)
+            Button("Use \(other.title)") {
+                kitID = other.id
+                designID = nil
+                if let category = kitCategory, category != other.category { kitCategory = other.category }
+            }
+            .buttonStyle(.kit(.secondary, compact: true)).fixedSize()
+            .help("Switch to the \(other.title) kit: \(other.summary)")
+        }
+        .padding(Space.sm)
+        .background(Ink.warn.soft(0.08), in: RoundedRectangle(cornerRadius: Metric.controlRadius, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 
     /// The design skill the kit's interface is built with.

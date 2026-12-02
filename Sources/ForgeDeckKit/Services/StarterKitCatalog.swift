@@ -2,7 +2,8 @@ import Foundation
 
 // The starter kits. Every skill name, plugin name, and repository here was read from its repository or marketplace,
 // not guessed; StarterKitsTests checks each entry the way the Skills card does. Versions and conventions as of
-// December 2026. Reviewed against: bama, AshExplained/roblox-skills, gamedev-skills/awesome-gamedev-agent-skills,
+// December 2026. Reviewed against: bama, AshExplained/roblox-skills, EL4CTEO/roblox-skills, Roblox/roblox-studio-agent-plugin,
+// gamedev-skills/awesome-gamedev-agent-skills,
 // WordPress/agent-skills, expo/skills, callstackincubator/agent-skills, anthropics/skills, phaserjs/phaser,
 // Unity-Technologies/skills, pbakaus/impeccable, Leonxlnx/taste-skill, Nutlope/hallmark.
 
@@ -406,25 +407,34 @@ extension StarterKit {
         prompt: """
         # {name}: a Roblox game
 
+        This is a Roblox experience: Luau scripts running in Roblox Studio and on Roblox servers. Not Unity, Godot, \
+        Unreal, or C#; don't plan or install anything for another engine.
+
         ## What it is
         {idea}
 
         ## How the project works
-        - Code lives in this Git repository, not only in the cloud place. A Rojo 7 project (`default.project.json`) maps \
-        `src/` into the place and is the source of truth: a Studio edit to a script Rojo maps is overwritten on the next \
-        sync, so change code here. Pin the tools with Rokit (Rojo, selene, StyLua, luau-lsp, Wally) in `rokit.toml`, and \
-        use Wally for packages. Aftman is archived; do not use it.
-        - Layout: authoritative game logic in ServerScriptService (`src/server`), shared modules and remotes in \
-        ReplicatedStorage (`src/shared`), client code and UI in StarterPlayerScripts and StarterGui (`src/client`). \
-        Modules have an Init/Start lifecycle. Typed Luau (`--!strict`) everywhere. Knit is archived; use plain modules \
-        or Sleitnick's RbxUtil packages.
+        - Code lives in this Git repository, not only in the cloud place. A Rojo project (`default.project.json`) maps \
+        `src/` into the place and is the source of truth for code: a Studio edit to a script Rojo maps is overwritten on \
+        the next sync, so change code here. Maps, terrain, and art stay in Studio (or `.rbxm` files). Use Rojo 7.7.1 or \
+        later: Studio has saved asset references as Content since November 2026, and older Rojo breaks them.
+        - Pin the toolchain with Rokit in `rokit.toml` (Rojo, Wally, Lune, selene, StyLua, luau-lsp) and run \
+        `rokit install`. Aftman and Foreman are older; do not use them. Packages come from Wally: commit `wally.lock`, \
+        not `Packages/`. Generate `sourcemap.json` with `rojo sourcemap` so luau-lsp checks requires and instance paths. \
+        `roblox-tooling` covers all of this.
+        - Layout: authoritative game logic in ServerScriptService (`src/server`, `*.server.luau`), shared modules and \
+        remotes in ReplicatedStorage (`src/shared`), client code and UI in StarterPlayerScripts and StarterGui \
+        (`src/client`, `*.client.luau`). Never put `.client.luau` under ReplicatedStorage. Modules have an Init/Start \
+        lifecycle. Typed Luau (`--!strict`) everywhere. Knit is archived; use plain modules or Sleitnick's RbxUtil packages.
         - Treat every remote payload as untrusted: check its types and ranges on the server, and rate-limit it. The \
         server decides damage, currency, and inventory; the client only asks.
         - Data goes through one DataStore module with session locking, retries, and a schema version.
+        - Game rules live in pure modules with their dependencies passed in, so they can be tested outside a running game.
         - Design for phones first: touch controls, safe areas, UI that scales, and a gamepad path.
         - No third-party Creator Store asset or model goes in without a security check for hidden scripts.
-        - If the Roblox Studio MCP server is connected (`roblox-get-started` sets it up), use it to start and stop \
-        playtests and read the console. If it is not, say what to playtest and wait for me.
+        - Studio has a built-in MCP server. `roblox-get-started` connects it (for this project only: \
+        `claude mcp add --scope local`); `roblox-studio-mcp` says how to use it to playtest, read the Output, and take \
+        screenshots. If it is not connected, say what to playtest and wait for me.
 
         ## How to build it
         Name the skill each task uses:
@@ -432,34 +442,41 @@ extension StarterKit {
         players come back. If something important is missing, ask me up to four questions.
         2. Plan in vertical slices: the first slice is the smallest version of the core loop a player can try. Later \
         slices add progression, saving, UI polish, then monetization.
-        3. Set up Rokit, the Rojo project, selene, StyLua, and luau-lsp first, so every task can be checked.
+        3. First task: Rokit, the Rojo project, Wally, selene, StyLua, luau-lsp, and a test runner (`roblox-tooling`, \
+        `roblox-testing`), so every later task can be checked.
         4. Build each slice with `roblox-luau-architecture` and `roblox-luau` for code, `roblox-ui` and `roblox-game-ux` \
         for screens, and `roblox-datastore-persistence` for saving. Check remotes and the economy with `roblox-security-economy`.
-        5. End each slice with `roblox-playtest-qa`: a playtest on desktop and a phone-sized view, with the console clean.
+        5. End each slice with `roblox-testing` for the rules and a playtest through Studio (`roblox-studio-mcp`) on \
+        desktop and a phone-sized view, with the Output clean.
 
         {references}
 
         ## Done means
-        `selene src` and `stylua --check src` pass, `rojo build -o build.rbxlx` succeeds, luau-lsp reports no errors, \
-        and the slice works in a playtest. Commit after each working slice with a message that says what a player can \
-        now do. Never publish the place or change its live settings; I do that in Studio.
+        `selene src`, `stylua --check src`, and luau-lsp report nothing, the tests pass, `rojo build -o build.rbxl` \
+        succeeds, and the slice works in a playtest. Commit after each working slice with a message that says what a \
+        player can now do. Never publish the place or change its live settings; I do that in Studio.
         """,
         skills: [
             ProposedSkill(name: "roblox-game-development-lifecycle", repo: "AshExplained/roblox-skills",
                           why: "Routes each step of a Roblox game, from the idea and core loop to slices and release"),
+            ProposedSkill(name: "roblox-tooling", repo: "EL4CTEO/roblox-skills",
+                          why: "Rojo 7.7, Rokit, Wally, luau-lsp with sourcemaps, selene, StyLua, and CI, checked against current Studio"),
+            ProposedSkill(name: "roblox-luau", repo: "gamedev-skills/awesome-gamedev-agent-skills",
+                          why: "Luau and the Roblox services: script types, the task library, typed Luau, and server-checked remotes"),
             ProposedSkill(name: "roblox-luau-architecture", repo: "AshExplained/roblox-skills",
                           why: "Server and client split, module lifecycle, and safe remotes"),
-            ProposedSkill(name: "roblox-luau", repo: "gamedev-skills/awesome-gamedev-agent-skills",
-                          why: "Luau and the Roblox services: script types, the task library, typed Luau, and checks with selene and luau-lsp"),
             ProposedSkill(name: "roblox-ui", repo: "gamedev-skills/awesome-gamedev-agent-skills",
                           why: "ScreenGui, scaling layouts, safe areas, touch and gamepad UI"),
             ProposedSkill(name: "roblox-game-ux", repo: "AshExplained/roblox-skills", why: "Onboarding, feedback, and mobile-first game UX"),
             ProposedSkill(name: "roblox-datastore-persistence", repo: "AshExplained/roblox-skills", why: "Saving player data safely with DataStores"),
             ProposedSkill(name: "roblox-security-economy", repo: "AshExplained/roblox-skills",
                           why: "Server authority, remote validation, and an exploit-resistant economy"),
-            ProposedSkill(name: "roblox-playtest-qa", repo: "AshExplained/roblox-skills", why: "Playtest checklists for each slice, on desktop and phone"),
+            ProposedSkill(name: "roblox-testing", repo: "EL4CTEO/roblox-skills",
+                          why: "Testable pure modules, Jest Lua specs, and running tests in Studio or CI"),
+            ProposedSkill(name: "roblox-studio-mcp", repo: "EL4CTEO/roblox-skills",
+                          why: "Drives Studio's built-in MCP server: playtests, the Output, screenshots, and simulated input"),
             ProposedSkill(name: "roblox-get-started", repo: "Roblox/roblox-studio-agent-plugin",
-                          why: "Roblox's own skill for connecting an agent to Studio for playtests"),
+                          why: "Roblox's own skill for installing Studio and connecting its MCP server"),
         ],
         references: [
             Reference("rojo-rbx/rojo", "The Rojo project format and `rojo init` templates"),

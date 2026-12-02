@@ -63,7 +63,9 @@ Choose **File › New Project…** (⌘⇧N), or **Create a project from an idea
      - **Apps:** **Mac App** (the bama plugin and swift-lsp; the app updates itself from GitHub releases the way ForgeDeck does) and **Mobile App** (Expo, with Expo's and Callstack's React Native skills).
      - **Web:** **Web App** (Next.js 16), **SaaS** (Next.js, Supabase, and Stripe, with tests for every row level security policy and the Stripe webhook), and **WordPress Plugin** (WordPress's own agent skills and Plugin Check).
      - **AI:** **AI Agent** (the Claude Agent SDK, with the `claude-api` skill and evals) and **MCP Server** (MCP TypeScript SDK v2, tested with the MCP Inspector).
-     - **Games:** **Roblox Game** (Rojo and Rokit in Git, Studio playtests), **Unity Game** (Unity 6.3 LTS with Unity's own plugin), and **Web Game** (Phaser 4 with Phaser's own skills).
+     - **Games:** **Roblox Game** (Luau with Rojo 7.7 and Rokit in Git, tests, and playtests through Studio's built-in MCP server), **Unity Game** (Unity 6.3 LTS with Unity's own plugin), and **Web Game** (Phaser 4 with Phaser's own skills).
+
+     If your idea names another kit's platform (Roblox with the Unity kit, say), the sheet says so and offers **Use Roblox Game**. Every kit's prompt also tells the agent to stop and ask when the idea names a different engine or language.
 
      Web App and SaaS let you pick the design skill: **Impeccable** (pbakaus/impeccable), **Taste Skill** (Leonxlnx/taste-skill), or **Hallmark** (Nutlope/hallmark). The choice's skill joins the kit's skills, and its approach goes into the prompt.
 

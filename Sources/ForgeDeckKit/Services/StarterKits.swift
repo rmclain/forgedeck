@@ -66,6 +66,30 @@ public struct StarterKit: Identifiable, Hashable, Sendable {
 
     public static func find(_ id: String?) -> StarterKit? { all.first { $0.id == id } }
 
+    /// Words that name a kit's engine or platform. Only distinctive names: a match is a strong hint, never a guess.
+    static let platformWords: [String: [String]] = [
+        "roblox-game": ["roblox", "luau", "rojo", "obby"],
+        "unity-game": ["unity", "c#"],
+        "phaser-game": ["phaser"],
+        "wordpress-plugin": ["wordpress"],
+        "mobile-app": ["react native"],
+        "mac-app": ["macos", "mac app", "menu bar app", "swiftui"],
+    ]
+
+    /// The kit the text names when it is not this one: an idea that says "for Roblox" with the Unity kit picked.
+    /// nil when the text names this kit's platform too, or no other kit's.
+    public func platformMismatch(in text: String) -> StarterKit? {
+        let lower = text.lowercased()
+        func names(_ id: String) -> Bool {
+            (Self.platformWords[id] ?? []).contains { word in
+                let escaped = NSRegularExpression.escapedPattern(for: word)
+                return lower.range(of: "(^|[^a-z0-9])\(escaped)($|[^a-z0-9#])", options: .regularExpression) != nil
+            }
+        }
+        guard !names(id) else { return nil }
+        return Self.all.first { $0.id != id && names($0.id) }
+    }
+
     public func design(_ id: String?) -> Design? { designs.first { $0.id == id } ?? designs.first }
 
     /// The kit with a design chosen: its skill joins the kit's skills, and its guidance goes into the prompt.
@@ -89,6 +113,13 @@ public struct StarterKit: Identifiable, Hashable, Sendable {
             .replacingOccurrences(of: "{idea}", with: idea.isEmpty ? "(Not described yet. Ask me what it is before you plan.)" : idea)
             .replacingOccurrences(of: "{references}", with: referencesSection)
             .replacingOccurrences(of: "{design}", with: "")
+            + "\n\n" + platformCheck
+    }
+
+    /// The last line of every kit's prompt: the kit decides the platform, so a different one named in the idea is a question, not a choice.
+    var platformCheck: String {
+        "Before you plan: this prompt is for a \(title) (\(stack.joined(separator: ", "))). If my idea or attached files name a different engine, "
+            + "platform, or language, stop and ask me which one I mean. Don't mix the two, and don't install skills or tools for the other one."
     }
 
     var referencesSection: String {

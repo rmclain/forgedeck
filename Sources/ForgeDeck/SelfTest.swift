@@ -715,6 +715,8 @@ enum SelfTest {
             check("the planning prompt names the attached files", GenesisPrompt.plan(made, folder: attachedFolder.path, tools: [], cli: "forgedeck").contains(".forgedeck/attachments/picked.md"))
         }
 
+        check("a Roblox idea with the Unity kit picked is caught", StarterKit.find("unity-game")?.platformMismatch(in: "Wild Islands for Roblox")?.id == "roblox-game")
+
         let again = await model.createProject(request)
         check("creating into the same folder again is refused", again != nil && model.products.count == before + 2, again ?? "nil")
         request.folder = "a/b"
