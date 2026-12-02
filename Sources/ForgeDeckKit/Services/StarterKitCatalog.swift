@@ -2,8 +2,7 @@ import Foundation
 
 // The starter kits. Every skill name, plugin name, and repository here was read from its repository or marketplace,
 // not guessed; StarterKitsTests checks each entry the way the Skills card does. Versions and conventions as of
-// December 2026. Reviewed against: bama, AshExplained/roblox-skills, EL4CTEO/roblox-skills, Roblox/roblox-studio-agent-plugin,
-// gamedev-skills/awesome-gamedev-agent-skills,
+// December 2026. Reviewed against: bama, TabooHarmony/roblox-brain (v3.0.1), AshExplained/roblox-skills, Roblox/roblox-studio-agent-plugin,
 // WordPress/agent-skills, expo/skills, callstackincubator/agent-skills, anthropics/skills, phaserjs/phaser,
 // Unity-Technologies/skills, pbakaus/impeccable, Leonxlnx/taste-skill, Nutlope/hallmark.
 
@@ -401,8 +400,11 @@ extension StarterKit {
 
     // MARK: Games
 
+    /// roblox-brain v3: the Roblox facts agents get wrong, checked against the live creator docs.
+    static let brain = "TabooHarmony/roblox-brain"
+
     static let roblox = StarterKit(
-        id: "roblox-game", title: "Roblox Game", summary: "Luau game in Git with Rojo, built in vertical slices and playtested in Studio",
+        id: "roblox-game", title: "Roblox Game", summary: "Luau game in Git with Rojo and roblox-brain's skills, built in vertical slices and playtested in Studio",
         category: .games, stack: ["Roblox", "Luau", "Rojo"], tools: ["rokit", "rojo"],
         prompt: """
         # {name}: a Roblox game
@@ -436,18 +438,40 @@ extension StarterKit {
         `claude mcp add --scope local`); `roblox-studio-mcp` says how to use it to playtest, read the Output, and take \
         screenshots. If it is not connected, say what to playtest and wait for me.
 
+        ## Roblox skills
+        The `roblox-*` skills come from roblox-brain v3 (TabooHarmony/roblox-brain): short files holding only the Roblox \
+        facts agents get wrong from memory, checked against the live creator docs. Prefer them over memory for Roblox APIs, \
+        limits, and defaults. Agents skip installed skills on quick edits, so the first task adds this to both `CLAUDE.md` \
+        and `AGENTS.md`, word for word:
+
+        ```markdown
+        ## Roblox skills
+        Before changing, fixing, reviewing or planning anything in this Roblox project:
+        1. Load every `roblox-*` skill that matches the task (for example `roblox-ui` for menus, `roblox-data` for saves, `roblox-networking` for remotes).
+        2. Read the whole `SKILL.md`.
+        Prefer the skills over memory for Roblox APIs; say which skills you loaded.
+        ```
+
+        roblox-brain has more skills for when a slice needs them: `roblox-physics`, `roblox-npc-ai`, `roblox-camera`, \
+        `roblox-animation-vfx`, `roblox-audio`, `roblox-text`, `roblox-building`, `roblox-performance`, `roblox-growth`, \
+        `roblox-analytics`, `roblox-monetization`, `roblox-cloud`, and `roblox-publish-checklist`. Add one with \
+        `npx skills add TabooHarmony/roblox-brain --skill <name>` and say so in your checkpoint. Don't install roblox-brain \
+        v2 names (`roblox-luau-core`, `roblox-gui`, `roblox-testing`, `roblox-server-data` and the like) or another \
+        library's skill with the same name: two versions of the same advice disagree.
+
         ## How to build it
         Name the skill each task uses:
         1. `roblox-game-development-lifecycle`: shape the idea into a core loop, the first session, and what makes \
         players come back. If something important is missing, ask me up to four questions.
         2. Plan in vertical slices: the first slice is the smallest version of the core loop a player can try. Later \
         slices add progression, saving, UI polish, then monetization.
-        3. First task: Rokit, the Rojo project, Wally, selene, StyLua, luau-lsp, and a test runner (`roblox-tooling`, \
-        `roblox-testing`), so every later task can be checked.
-        4. Build each slice with `roblox-luau-architecture` and `roblox-luau` for code, `roblox-ui` and `roblox-game-ux` \
-        for screens, and `roblox-datastore-persistence` for saving. Check remotes and the economy with `roblox-security-economy`.
-        5. End each slice with `roblox-testing` for the rules and a playtest through Studio (`roblox-studio-mcp`) on \
-        desktop and a phone-sized view, with the Output clean.
+        3. First task: Rokit, the Rojo project, Wally, selene, StyLua, luau-lsp, a test runner, and the Roblox skills note \
+        in `CLAUDE.md` and `AGENTS.md` (`roblox-tooling`, `roblox-debugging`), so every later task can be checked.
+        4. Build each slice with `roblox-architecture` and `roblox-luau` for code, `roblox-networking` for remotes, \
+        `roblox-ui` and `roblox-input` for screens and controls, and `roblox-data` for saving. Check remotes, purchases, \
+        and the economy with `roblox-security`.
+        5. End each slice with tests for the rules (`roblox-debugging` covers TestService, Jest, and CI runs) and a \
+        playtest through Studio (`roblox-studio-mcp`) on desktop and a phone-sized view, with the Output clean.
 
         {references}
 
@@ -459,22 +483,26 @@ extension StarterKit {
         skills: [
             ProposedSkill(name: "roblox-game-development-lifecycle", repo: "AshExplained/roblox-skills",
                           why: "Routes each step of a Roblox game, from the idea and core loop to slices and release"),
-            ProposedSkill(name: "roblox-tooling", repo: "EL4CTEO/roblox-skills",
-                          why: "Rojo 7.7, Rokit, Wally, luau-lsp with sourcemaps, selene, StyLua, and CI, checked against current Studio"),
-            ProposedSkill(name: "roblox-luau", repo: "gamedev-skills/awesome-gamedev-agent-skills",
-                          why: "Luau and the Roblox services: script types, the task library, typed Luau, and server-checked remotes"),
-            ProposedSkill(name: "roblox-luau-architecture", repo: "AshExplained/roblox-skills",
-                          why: "Server and client split, module lifecycle, and safe remotes"),
-            ProposedSkill(name: "roblox-ui", repo: "gamedev-skills/awesome-gamedev-agent-skills",
-                          why: "ScreenGui, scaling layouts, safe areas, touch and gamepad UI"),
-            ProposedSkill(name: "roblox-game-ux", repo: "AshExplained/roblox-skills", why: "Onboarding, feedback, and mobile-first game UX"),
-            ProposedSkill(name: "roblox-datastore-persistence", repo: "AshExplained/roblox-skills", why: "Saving player data safely with DataStores"),
-            ProposedSkill(name: "roblox-security-economy", repo: "AshExplained/roblox-skills",
-                          why: "Server authority, remote validation, and an exploit-resistant economy"),
-            ProposedSkill(name: "roblox-testing", repo: "EL4CTEO/roblox-skills",
-                          why: "Testable pure modules, Jest Lua specs, and running tests in Studio or CI"),
-            ProposedSkill(name: "roblox-studio-mcp", repo: "EL4CTEO/roblox-skills",
-                          why: "Drives Studio's built-in MCP server: playtests, the Output, screenshots, and simulated input"),
+            ProposedSkill(name: "roblox-tooling", repo: brain,
+                          why: "Rojo, Rokit, Wally, selene, StyLua, Lune, luau-lsp, and CI, with the traps that break syncs and uploads"),
+            ProposedSkill(name: "roblox-luau", repo: brain,
+                          why: "Task scheduling, connection leaks, metatables, buffers, and strict mode"),
+            ProposedSkill(name: "roblox-architecture", repo: brain,
+                          why: "Where code runs and loads, startup order, Actors, and reserved servers"),
+            ProposedSkill(name: "roblox-networking", repo: brain,
+                          why: "Remote limits, ordering, drops, and checking every argument on the server"),
+            ProposedSkill(name: "roblox-security", repo: brain,
+                          why: "Duplication, purchases, admin, place access, exploit detection, and bans"),
+            ProposedSkill(name: "roblox-data", repo: brain,
+                          why: "DataStore, MemoryStore, and MessagingService traps and quotas"),
+            ProposedSkill(name: "roblox-ui", repo: brain,
+                          why: "Safe areas, scaling, clipping, gamepad focus, console, and backpack limits"),
+            ProposedSkill(name: "roblox-input", repo: brain,
+                          why: "Reserved keys, touch buttons, TV remotes, and the Input Action System"),
+            ProposedSkill(name: "roblox-debugging", repo: brain,
+                          why: "Live-only bugs, logs, the debugger, TestService, Jest, and test runs in CI"),
+            ProposedSkill(name: "roblox-studio-mcp", repo: brain,
+                          why: "Studio's built-in MCP server: setup, every tool, playtests, the Output, and screenshots"),
             ProposedSkill(name: "roblox-get-started", repo: "Roblox/roblox-studio-agent-plugin",
                           why: "Roblox's own skill for installing Studio and connecting its MCP server"),
         ],

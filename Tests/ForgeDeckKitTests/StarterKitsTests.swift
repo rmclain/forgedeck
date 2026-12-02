@@ -57,8 +57,8 @@ import Testing
         // The Mac kit asks for updates the way ForgeDeck does them.
         #expect(mac?.prompt.contains("releases/latest") == true && mac?.prompt.contains("TeamIdentifier") == true)
         let roblox = StarterKit.find("roblox-game")
-        #expect(roblox?.skills.filter { $0.repo == "AshExplained/roblox-skills" }.isEmpty == false)
-        #expect(Set(roblox?.skills.filter { $0.repo == "gamedev-skills/awesome-gamedev-agent-skills" }.map(\.name) ?? []) == ["roblox-luau", "roblox-ui"])
+        #expect(roblox?.skills.filter { $0.repo == "AshExplained/roblox-skills" }.map(\.name) == ["roblox-game-development-lifecycle"])
+        #expect(roblox?.skills.filter { $0.repo == "TabooHarmony/roblox-brain" }.count == 10)
     }
 
     @Test func anIdeaForAnotherPlatformIsCaught() throws {
@@ -83,7 +83,15 @@ import Testing
         let text = kit.kickoff(name: "Islands", idea: "Islands")
         #expect(kit.skills.allSatisfy { $0.name.hasPrefix("roblox-") } && kit.skills.allSatisfy { !$0.isPlugin })
         #expect(text.contains("Not Unity") && text.contains("Rojo 7.7.1") && text.contains("--scope local"))
-        #expect(Set(kit.skills.filter { $0.repo == "EL4CTEO/roblox-skills" }.map(\.name)) == ["roblox-tooling", "roblox-testing", "roblox-studio-mcp"])
+        // roblox-brain is the core library. A skill of the same name from another library would give conflicting advice.
+        let brain = Set(kit.skills.filter { $0.repo == "TabooHarmony/roblox-brain" }.map(\.name))
+        #expect(brain.isSuperset(of: ["roblox-tooling", "roblox-luau", "roblox-ui", "roblox-studio-mcp", "roblox-debugging", "roblox-data"]))
+        #expect(!kit.skills.contains { ["EL4CTEO/roblox-skills", "gamedev-skills/awesome-gamedev-agent-skills"].contains($0.repo ?? "") })
+        // The note that makes agents load the skills goes into both agent files; v2 names are ruled out.
+        #expect(text.contains("Load every `roblox-*` skill that matches the task") && text.contains("`CLAUDE.md` and `AGENTS.md`"))
+        #expect(text.contains("roblox-luau-core") && text.contains("--skill <name>"))
+        // Every skill the prompt names is in the kit or offered as an add-on.
+        for name in ["roblox-architecture", "roblox-networking", "roblox-security", "roblox-input"] { #expect(text.contains("`\(name)`")) }
         #expect(kit.skills.count <= 12, "the skills file holds at most 12")
     }
 
