@@ -603,6 +603,20 @@ enum DropImport {
         return true
     }
 
+    /// The file URLs in a drop, delivered on the main actor once every provider has answered.
+    static func collect(_ providers: [NSItemProvider], then deliver: @escaping @MainActor ([URL]) -> Void) {
+        let group = DispatchGroup()
+        let box = URLBox()
+        for provider in providers {
+            group.enter()
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                if let url { box.add(url) }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) { MainActor.assumeIsolated { deliver(box.urls) } }
+    }
+
     private final class URLBox: @unchecked Sendable {
         private let lock = NSLock()
         nonisolated(unsafe) private var stored: [URL] = []

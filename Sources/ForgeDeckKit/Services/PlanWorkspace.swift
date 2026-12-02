@@ -167,6 +167,9 @@ public enum PlanWorkspace {
 
             ## Review notes
             \(step.note ?? "None.")
+
+            ## Decisions
+            \(step.decisionLines ?? "None asked. Make reasonable choices and record them in your checkpoint summary.")
             """
             try write(Data(text.utf8), folder: folder, relative: base + "/tasks/" + taskName(step))
         }
@@ -352,6 +355,7 @@ public enum PlanWorkspace {
         Read `\(base)/tasks/\(taskName(step))`, `\(base)/decisions.md`, and this task's existing checkpoint if present.
         Read earlier task checkpoints only when needed for dependencies. The full brief is `\(base)/brief.md`; it is long, so search it for the sections you need instead of reading it whole.
         Review notes: \(note ?? "None.")
+        Follow the task file's Decisions: each is what the person decided, or the prediction they reviewed and left. Don't reopen them; if the code makes one impossible, use status blocked and say why.
         Work only on this task. If its checkpoint exists, an earlier session started it: continue from its nextAction and don't redo what it lists as done. Inspect the actual code before resuming; a previous session may have stopped before reporting.
         Your context window is limited, so keep this session lean: search files and logs for what you need rather than reading them whole, and send long build or test output to a log file, then read only its summary and errors.
         Update the checkpoint (status working) after each milestone, so a fresh session can pick up from it. If the task won't fit in this session (your context was compacted, or most of it is used), stop at a clean point: write status paused with what is done and an exact nextAction, and stop. ForgeDeck resumes the task in a fresh session.

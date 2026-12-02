@@ -317,8 +317,10 @@ extension AppModel {
     /// Saves the person's choices, turns the left-out steps into issues, and marks the plan executing.
     /// Separate from sending so the self-test can use it.
     @discardableResult
-    func recordExecution(_ planID: UUID, in product: Product, skipped: Set<String>, notes: [String: String]) -> FeaturePlan? {
+    func recordExecution(_ planID: UUID, in product: Product, skipped: Set<String>, notes: [String: String],
+                         answers: [String: String] = [:]) -> FeaturePlan? {
         guard !product.isDemo, var plan = plan(planID, in: product.id), plan.phase == .ready else { return nil }
+        plan = FeaturePlans.applyAnswers(answers, to: plan)
         for index in plan.steps.indices {
             let id = plan.steps[index].id
             plan.steps[index].skipped = skipped.contains(id) ? true : nil
@@ -334,12 +336,14 @@ extension AppModel {
             if let index = product.plans?.firstIndex(where: { $0.id == planID }) { product.plans![index] = saved }
             if !leftOut.isEmpty { product.issues = leftOut + (product.issues ?? []) }
         }
-        record("plan.execute", product: product, detail: "steps=\(plan.chosenSteps.count) skipped=\(skipped.count)")
+        let asked = FeaturePlans.questionCount(plan)
+        record("plan.execute", product: product, detail: "steps=\(plan.chosenSteps.count) skipped=\(skipped.count) questions=\(asked.asked) answered=\(asked.answered)")
         return plan
     }
 
     /// Approves the selected tasks and starts a fresh session for the first unfinished task.
-    func executePlan(_ planID: UUID, in product: Product, skipped: Set<String>, notes: [String: String], note: String) {
+    func executePlan(_ planID: UUID, in product: Product, skipped: Set<String>, notes: [String: String], note: String,
+                     answers: [String: String] = [:]) {
         guard let checkout = checkout(for: product), let existing = self.plan(planID, in: product.id),
               savePlanWorkspace(existing, checkout: checkout) else { return }
         var durableNotes = notes
@@ -349,27 +353,37 @@ extension AppModel {
                 durableNotes[step.id] = [notes[step.id], "Overall: " + overall].compactMap { $0 }.joined(separator: "\n")
             }
         }
-        guard let plan = recordExecution(planID, in: product, skipped: skipped, notes: durableNotes) else {
+        guard let plan = recordExecution(planID, in: product, skipped: skipped, notes: durableNotes, answers: answers) else {
             return show("Tick at least one step to execute.", isError: true)
         }
+        // The task files carry the decisions, so they are written again with the answers in them.
+        guard savePlanWorkspace(plan, checkout: checkout) else { return }
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         startNextPlanTask(plan, in: product, note: trimmed)
         sheet = nil
     }
 
     /// Revise: sends the notes back and waits for a new version of the plan.
-    func revisePlan(_ planID: UUID, in product: Product, skipped: Set<String>, notes: [String: String], note: String) {
+    func revisePlan(_ planID: UUID, in product: Product, skipped: Set<String>, notes: [String: String], note: String,
+                    answers: [String: String] = [:]) {
         guard !product.isDemo, var plan = plan(planID, in: product.id), plan.phase == .ready else { return }
+        plan = FeaturePlans.applyAnswers(answers, to: plan)
         for index in plan.steps.indices {
             plan.steps[index].skipped = skipped.contains(plan.steps[index].id) ? true : nil
             plan.steps[index].note = notes[plan.steps[index].id].flatMap { $0.isEmpty ? nil : $0 }
         }
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let line = FeaturePlans.reviseMessage(plan, note: trimmed)
-        updatePlan(planID, in: product.id) {
-            $0.phase = .planning
-            $0.requestedAt = .now
-            $0.revisions = ($0.revisions ?? 0) + 1
+        let answeredSteps = plan.steps
+        updatePlan(planID, in: product.id) { plan in
+            plan.phase = .planning
+            plan.requestedAt = .now
+            plan.revisions = (plan.revisions ?? 0) + 1
+            // Kept so the person's answers show again if the new version asks the same questions.
+            for index in plan.steps.indices {
+                let id = plan.steps[index].id
+                plan.steps[index].questions = answeredSteps.first { $0.id == id }?.questions
+            }
         }
         if let revised = self.plan(planID, in: product.id), let checkout = checkout(for: product) {
             guard savePlanWorkspace(revised, checkout: checkout) else { return }
@@ -686,6 +700,10 @@ struct PlanSheet: View {
     @State private var skipped: Set<String> = []
     @State private var notes: [String: String] = [:]
     @State private var noting: Set<String> = []
+    /// Answers to the steps' questions, by `FeaturePlans.answerKey`. A missing or empty one keeps the prediction.
+    @State private var answers: [String: String] = [:]
+    /// Questions where the person is typing an answer of their own.
+    @State private var writing: Set<String> = []
     @State private var note = ""
     @State private var loaded = false
     @State private var adding = false
@@ -716,15 +734,15 @@ struct PlanSheet: View {
                         .buttonStyle(.kit(.ghost)).disabled(product.isDemo)
                         .help("Delete this plan. Nothing in the code changes.")
                     Spacer(minLength: Space.sm)
-                    Button("Revise") { model.revisePlan(plan.id, in: product, skipped: skipped, notes: notes, note: note) }
+                    Button("Revise") { model.revisePlan(plan.id, in: product, skipped: skipped, notes: notes, note: note, answers: answers) }
                         .buttonStyle(.kit(.secondary)).disabled(product.isDemo)
                         .help("Send your notes and unticked steps back to \(agent) for a new version")
                     Button("Approve & Start Next Task") {
-                        model.executePlan(plan.id, in: product, skipped: skipped, notes: notes, note: note)
+                        model.executePlan(plan.id, in: product, skipped: skipped, notes: notes, note: note, answers: answers)
                     }
                     .buttonStyle(.kit(.primary)).keyboardShortcut(.defaultAction)
                     .disabled(product.isDemo || chosen == 0)
-                    .help("Send the ticked steps and your notes to \(agent)")
+                    .help("Send the ticked steps, your notes, and your answers to \(agent). Questions you left keep \(agent)'s prediction.")
                 } else if plan?.phase == .executing, let plan, let product {
                     Button("Close") { model.sheet = nil }.buttonStyle(.kit(.ghost))
                     Toggle("Continue automatically", isOn: Binding(get: { plan.autoContinue == true },
@@ -755,13 +773,23 @@ struct PlanSheet: View {
             skipped = Set(plan.steps.filter(\.isSkipped).map(\.id))
             notes = Dictionary(uniqueKeysWithValues: plan.steps.compactMap { step in step.note.map { (step.id, $0) } })
             noting = Set(notes.keys)
+            for step in plan.steps {
+                for (index, question) in (step.questions ?? []).enumerated() {
+                    guard let answer = question.answer else { continue }
+                    let key = FeaturePlans.answerKey(step: step.id, index: index)
+                    answers[key] = answer
+                    if !question.options.contains(answer) { writing.insert(key) }
+                }
+            }
         }
     }
 
     private func message(_ plan: FeaturePlan, agent: String) -> String {
         switch plan.phase {
         case .planning: "Waiting for \(agent) to write the plan."
-        case .ready: "\(agent)'s plan. Nothing changes until you execute it. Untick steps you don't want; add a note to any step."
+        case .ready: FeaturePlans.questionCount(plan).asked > 0
+            ? "\(agent)'s plan, with its predictions for the decisions each step makes on its own. Answer the ones you care about; the rest go ahead as predicted. Nothing changes until you approve."
+            : "\(agent)'s plan. Nothing changes until you execute it. Untick steps you don't want; add a note to any step."
         case .executing: "\(agent) is working through it: \(plan.progress.done) of \(plan.progress.total) steps done."
         case .done: "Done \((plan.doneAt ?? plan.createdAt).formatted(.relative(presentation: .named)))."
         }
@@ -781,7 +809,7 @@ struct PlanSheet: View {
                 }
             }
             if let summary = plan.summary { Text(summary).kitType(.body, Ink.text).fixedSize(horizontal: false, vertical: true) }
-            group(reviewing ? "Steps · \(plan.steps.count - skipped.count) of \(plan.steps.count) ticked" : "Steps") {
+            group(reviewing ? "Steps · \(plan.steps.count - skipped.count) of \(plan.steps.count) ticked" + questionsLabel(plan) : "Steps") {
                 VStack(spacing: 0) {
                     ForEach(plan.steps) { step in
                         stepRow(step, reviewing: reviewing, disabled: product.isDemo, plan: plan, product: product)
@@ -799,6 +827,57 @@ struct PlanSheet: View {
                 }
             }
         }
+    }
+
+    /// " · 2 of 5 predictions changed", or nothing when the plan asks no questions.
+    private func questionsLabel(_ plan: FeaturePlan) -> String {
+        let keys = plan.steps.flatMap { step in (step.questions ?? []).indices.map { (FeaturePlans.answerKey(step: step.id, index: $0), step.questions![$0]) } }
+        guard !keys.isEmpty else { return "" }
+        let changed = keys.filter { key, question in
+            let answer = (answers[key] ?? "").trimmingCharacters(in: .whitespaces)
+            return !answer.isEmpty && answer.caseInsensitiveCompare(question.prediction) != .orderedSame
+        }.count
+        return " · \(changed) of \(AppModel.count(keys.count, "prediction")) changed"
+    }
+
+    /// One decision the step makes on its own: the question, the agent's prediction (picked unless changed), other
+    /// choices, and an answer of the person's own. Read-only once the plan runs.
+    private func questionRow(_ question: FeaturePlan.Question, key: String, reviewing: Bool, disabled: Bool) -> some View {
+        let answer = (answers[key] ?? "").trimmingCharacters(in: .whitespaces)
+        let picked = answer.isEmpty ? question.prediction : answer
+        return VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                Icon(.question, size: 11).foregroundStyle(Ink.accent)
+                Text(question.question).kitType(.label, Ink.text).fixedSize(horizontal: false, vertical: true)
+            }
+            if reviewing {
+                FlowLayout(spacing: Space.xs) {
+                    ForEach(question.options, id: \.self) { option in
+                        let short = option.count > 60 ? String(option.prefix(59)) + "…" : option
+                        FilterChip(label: option == question.prediction ? "\(short) · predicted" : short,
+                                   selected: !writing.contains(key) && picked.caseInsensitiveCompare(option) == .orderedSame) {
+                            writing.remove(key)
+                            answers[key] = option == question.prediction ? nil : option
+                        }
+                        .disabled(disabled)
+                        .help((option == question.prediction ? "What the agent does if you leave it: " : "Choose instead of the prediction: ") + option)
+                    }
+                    FilterChip(label: "Other…", selected: writing.contains(key)) { writing.insert(key) }
+                        .disabled(disabled).help("Write your own answer")
+                }
+                if writing.contains(key) {
+                    KitField(placeholder: "Your answer. Empty keeps the prediction.", text: Binding(get: { answers[key] ?? "" }, set: { answers[key] = $0 }))
+                        .disabled(disabled)
+                }
+            } else {
+                Text(question.isAnswered ? "You decided: \(question.outcome)" : "Predicted: \(question.outcome)")
+                    .kitType(.meta, question.isAnswered ? Ink.text2 : Ink.text3).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(Space.sm).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ink.accent.soft(0.05), in: RoundedRectangle(cornerRadius: Metric.controlRadius, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Question: \(question.question). Predicted: \(question.prediction)")
     }
 
     private func phaseLabel(_ plan: FeaturePlan) -> String {
@@ -883,6 +962,11 @@ struct PlanSheet: View {
                 else if let detail = step.detail { Text(detail).kitType(.meta, Ink.text2).fixedSize(horizontal: false, vertical: true) }
                 if let files = step.files, !files.isEmpty {
                     Text(files.joined(separator: "  ")).kitType(.monoSmall, Ink.text3).lineLimit(2)
+                }
+                if !isSkipped || !reviewing, let questions = step.questions, !questions.isEmpty {
+                    ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
+                        questionRow(question, key: FeaturePlans.answerKey(step: step.id, index: index), reviewing: reviewing, disabled: disabled)
+                    }
                 }
                 if reviewing, noting.contains(step.id) {
                     KitField(placeholder: "Note for this step", text: Binding(get: { notes[step.id] ?? "" }, set: { notes[step.id] = $0 }))

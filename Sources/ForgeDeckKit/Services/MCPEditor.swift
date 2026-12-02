@@ -94,9 +94,11 @@ public enum MCPEditor {
     /// Agents whose servers the tab can show and change.
     public static func supports(_ program: String) -> Bool { ["claude", "codex"].contains(program) }
 
-    /// Scopes the agent offers, narrowest first. Codex has one config for every project.
+    /// Scopes ForgeDeck adds a server in, narrowest first. Only per-project ones: a server one product needs is never
+    /// set up for every project. Codex keeps one config for every project, so nothing is added for it here; a server
+    /// already in that config is still shown and can be removed.
     public static func scopes(_ program: String) -> [MCPScope] {
-        program == "codex" ? [.everyProject] : [.folder, .repository, .everyProject]
+        program == "codex" ? [] : [.folder, .repository]
     }
 
     /// The servers a session of `program` started in `checkout` loads: the agent's own config for every project and for this
@@ -183,6 +185,7 @@ public enum MCPEditor {
     /// The arguments that remove a server from the scope it is in.
     public static func removeArguments(program: String, server: MCPSessionServer) throws -> [String] {
         guard supports(program) else { throw Problem.unsupportedAgent(program) }
+        // Removing works in every scope, including the every-project one ForgeDeck no longer adds to.
         guard let scope = server.scope else { throw Problem.scope }
         return program == "codex" ? ["mcp", "remove", server.entry.name]
                                   : ["mcp", "remove", "-s", scope.claudeScope, server.entry.name]

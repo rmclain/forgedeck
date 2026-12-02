@@ -27,8 +27,17 @@ import Testing
                 == ["mcp", "add", "-s", "local", "memory", "--", "npx", "-y", "@scope/server memory"])
         #expect(try MCPEditor.addArguments(program: "claude", name: "docs", kind: .url, target: "https://example.com/mcp", scope: .repository)
                 == ["mcp", "add", "-s", "project", "-t", "http", "docs", "https://example.com/mcp"])
-        #expect(try MCPEditor.addArguments(program: "codex", name: "docs", kind: .url, target: "https://example.com/mcp", scope: .everyProject)
-                == ["mcp", "add", "docs", "--url", "https://example.com/mcp"])
+    }
+
+    @Test func addOnlyEverSetsUpAServerForOneProject() {
+        #expect(MCPEditor.scopes("claude") == [.folder, .repository])
+        #expect(MCPEditor.scopes("codex").isEmpty)
+        #expect(throws: MCPEditor.Problem.scope) {
+            try MCPEditor.addArguments(program: "claude", name: "docs", kind: .url, target: "https://example.com/mcp", scope: .everyProject)
+        }
+        #expect(throws: MCPEditor.Problem.scope) {
+            try MCPEditor.addArguments(program: "codex", name: "docs", kind: .url, target: "https://example.com/mcp", scope: .everyProject)
+        }
     }
 
     @Test func addRefusesBadNamesAddressesAndSecrets() {

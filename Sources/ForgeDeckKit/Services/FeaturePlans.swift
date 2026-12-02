@@ -8,6 +8,34 @@ import Foundation
 public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
     public enum Phase: String, Codable, Sendable { case planning, ready, executing, done }
 
+    /// A decision a step will make while it runs on its own, with what the agent predicts it will do. The person
+    /// answers before approving, or leaves the prediction to stand. The task gets the outcome either way.
+    public struct Question: Codable, Hashable, Sendable {
+        public var question: String
+        /// The answer the agent goes with unless the person changes it.
+        public var prediction: String
+        /// Other answers the agent sees, for one-click picks. May be empty.
+        public var choices: [String]?
+        /// The person's answer. nil: the prediction stands.
+        public var answer: String?
+
+        public init(question: String, prediction: String, choices: [String]? = nil, answer: String? = nil) {
+            self.question = question
+            self.prediction = prediction
+            self.choices = choices
+            self.answer = answer
+        }
+
+        /// What the task follows: the person's answer, or the prediction.
+        public var outcome: String { answer ?? prediction }
+        public var isAnswered: Bool { answer != nil }
+        /// The prediction first, then the other choices, without repeats.
+        public var options: [String] {
+            var seen = Set<String>()
+            return ([prediction] + (choices ?? [])).filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+        }
+    }
+
     public struct Step: Codable, Identifiable, Hashable, Sendable {
         public var id: String
         public var title: String
@@ -24,6 +52,8 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         public var resumes: Int?
         /// Added by the person while reviewing or running the plan, not proposed by the agent.
         public var added: Bool?
+        /// Decisions this step will make on its own, each with the agent's prediction and the person's answer.
+        public var questions: [Question]?
 
         public init(id: String, title: String, detail: String? = nil, files: [String]? = nil, optional: Bool? = nil) {
             self.id = id
@@ -35,6 +65,14 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
 
         public var isSkipped: Bool { skipped == true }
         public var isDone: Bool { doneAt != nil }
+
+        /// The decisions as lines for a task file or a prompt, or nil when the step has none.
+        public var decisionLines: String? {
+            guard let questions, !questions.isEmpty else { return nil }
+            return questions.map { q in
+                q.isAnswered ? "- \(q.question) — The person decided: \(q.outcome)" : "- \(q.question) — Go with the prediction (the person saw it and left it): \(q.outcome)"
+            }.joined(separator: "\n")
+        }
     }
 
     public var id = UUID()
@@ -116,6 +154,10 @@ public enum FeaturePlans {
     static let maxSummary = 2_000
     static let maxFiles = 20
     static let maxNotes = 10
+    public static let maxStepQuestions = 3
+    static let maxChoices = 4
+    static let maxQuestion = 300
+    static let maxAnswer = 300
 
     // MARK: Reading
 
@@ -142,7 +184,8 @@ public enum FeaturePlans {
 
     public static func parse(_ data: Data, written: Date) -> PlanFile {
         struct File: Decodable {
-            struct Step: Decodable { var id: String?; var title: String?; var detail: String?; var files: [String]?; var optional: Bool? }
+            struct Question: Decodable { var question: String?; var prediction: String?; var choices: [String]? }
+            struct Step: Decodable { var id: String?; var title: String?; var detail: String?; var files: [String]?; var optional: Bool?; var questions: [Question]? }
             var plan: String?
             var title: String?
             var summary: String?
@@ -179,8 +222,24 @@ public enum FeaturePlans {
                 problems.append("\(label) holds text that looks like a secret.")
             }
             let detail = step.detail?.trimmingCharacters(in: .whitespacesAndNewlines)
-            steps.append(FeaturePlan.Step(id: id, title: String(title.prefix(maxTitle)), detail: detail?.isEmpty == false ? detail : nil,
-                                          files: files.isEmpty ? nil : Array(files.prefix(maxFiles)), optional: step.optional == true ? true : nil))
+            var made = FeaturePlan.Step(id: id, title: String(title.prefix(maxTitle)), detail: detail?.isEmpty == false ? detail : nil,
+                                        files: files.isEmpty ? nil : Array(files.prefix(maxFiles)), optional: step.optional == true ? true : nil)
+            let questions = (step.questions ?? []).compactMap { raw -> FeaturePlan.Question? in
+                let question = (raw.question ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !question.isEmpty else { return nil }
+                let prediction = (raw.prediction ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let choices = (raw.choices ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                    .prefix(maxChoices).map { String($0.prefix(maxAnswer)) }
+                return FeaturePlan.Question(question: String(question.prefix(maxQuestion)), prediction: String(prediction.prefix(maxAnswer)),
+                                            choices: choices.isEmpty ? nil : Array(choices))
+            }
+            if questions.count > maxStepQuestions { problems.append("\(label) asks more than \(maxStepQuestions) questions.") }
+            if questions.contains(where: { $0.prediction.isEmpty }) { problems.append("\(label) has a question without a prediction: say what you'd do if no one answers.") }
+            if questions.contains(where: { q in ([q.question, q.prediction] + (q.choices ?? [])).contains(where: Redactor.looksLikeSecret) }) {
+                problems.append("\(label) has a question that holds text that looks like a secret.")
+            }
+            if !questions.isEmpty { made.questions = Array(questions.prefix(maxStepQuestions)) }
+            steps.append(made)
         }
         let clean = { (list: [String]?, name: String) -> [String] in
             let items = (list ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -216,13 +275,31 @@ public enum FeaturePlans {
                   file.written >= plans[index].requestedAt else { continue }
             plans[index].title = file.title
             plans[index].summary = file.summary
-            plans[index].steps = file.steps
+            plans[index].steps = carryAnswers(from: plans[index].steps, to: file.steps)
             plans[index].questions = file.questions.isEmpty ? nil : file.questions
             plans[index].risks = file.risks.isEmpty ? nil : file.risks
             plans[index].phase = .ready
             ready.append(plans[index])
         }
         return (plans, ready)
+    }
+
+    /// A revised plan that asks a question the person already answered keeps their answer.
+    static func carryAnswers(from old: [FeaturePlan.Step], to new: [FeaturePlan.Step]) -> [FeaturePlan.Step] {
+        var answers: [String: String] = [:]
+        for question in old.flatMap({ $0.questions ?? [] }) {
+            if let answer = question.answer { answers[question.question.lowercased()] = answer }
+        }
+        guard !answers.isEmpty else { return new }
+        return new.map { step in
+            var step = step
+            step.questions = step.questions?.map { question in
+                var question = question
+                if let answer = answers[question.question.lowercased()], answer.caseInsensitiveCompare(question.prediction) != .orderedSame { question.answer = answer }
+                return question
+            }
+            return step
+        }
     }
 
     /// The problems with a file meant for a plan that is still waiting, so the row can say why nothing showed up.
@@ -275,6 +352,31 @@ public enum FeaturePlans {
     }
 
     // MARK: The person's edits
+
+    /// The key the review sheet keeps an answer under: step id and question number.
+    public static func answerKey(step: String, index: Int) -> String { "\(step)#\(index)" }
+
+    /// Stores the person's answers on the steps' questions. An empty answer, or one that repeats the prediction,
+    /// leaves the prediction to stand.
+    public static func applyAnswers(_ answers: [String: String], to plan: FeaturePlan) -> FeaturePlan {
+        var plan = plan
+        for s in plan.steps.indices {
+            guard var questions = plan.steps[s].questions else { continue }
+            for q in questions.indices {
+                let text = (answers[answerKey(step: plan.steps[s].id, index: q)] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let same = text.caseInsensitiveCompare(questions[q].prediction) == .orderedSame
+                questions[q].answer = text.isEmpty || same || Redactor.looksLikeSecret(text) ? nil : String(text.prefix(maxAnswer))
+            }
+            plan.steps[s].questions = questions
+        }
+        return plan
+    }
+
+    /// How many questions the plan asks, and how many the person answered differently from the prediction.
+    public static func questionCount(_ plan: FeaturePlan) -> (asked: Int, answered: Int) {
+        let all = plan.steps.flatMap { $0.questions ?? [] }
+        return (all.count, all.filter(\.isAnswered).count)
+    }
 
     /// Adds a step the person wrote, after `after` or at the end, or says why it can't be added.
     public static func addStep(to plan: FeaturePlan, title: String, detail: String = "", after: String? = nil)
@@ -369,17 +471,23 @@ public enum FeaturePlans {
         lines += ["Plan ID: \(plan.id.uuidString)",
                   "",
                   "1. Read the code this touches, and recent commits if they help.",
-                  "2. If something important is unclear, ask up to four short numbered questions in one message and wait for the answers. "
-                      + "Skip what the code already answers.",
+                  "2. If something important is unclear about the whole feature, ask up to four short numbered questions in one message and wait for the answers. "
+                      + "Skip what the code already answers. Questions about a single step go in that step instead (see questions below).",
                   "3. Write `\(relativePath)` in this folder:",
                   "   {\"plan\": \"\(plan.id.uuidString)\", \"title\": \"Short name for the feature\", \"summary\": \"Two or three sentences: the approach.\",",
                   "    \"steps\": [{\"id\": \"1\", \"title\": \"What this step does\", \"detail\": \"What changes and how you'll check it\", "
-                      + "\"files\": [\"src/example.ts\"], \"optional\": false}],",
+                      + "\"files\": [\"src/example.ts\"], \"optional\": false, "
+                      + "\"questions\": [{\"question\": \"A decision this step makes\", \"prediction\": \"What you will do if no one answers\", \"choices\": [\"Another reasonable answer\"]}]}],",
                   "    \"questions\": [\"Anything still open\"], \"risks\": [\"What could break\"]}",
                   "   Steps go in the order you would do them, usually 3 to 12. Each step is one agent session: one context window, so keep it to one area of the code "
                       + "and a handful of files, finished and tested on its own. Split anything bigger into more steps. Include explicit acceptance criteria and dependencies in each detail. Put essential cross-task constraints in summary. "
                       + "Ids are \"1\", \"2\", and so on. Files are paths relative to this folder. Mark a step optional when the feature works without it.",
-                  "   The person reviews it in \(Brand.name), unticks steps they don't want, and adds notes.",
+                  "   Each step runs later in its own session with no one watching, so predict for each step the decisions it will have to make on its own: "
+                      + "choices the person would likely want a say in (what the user sees, naming, data shape, a library or service, scope, a trade-off). "
+                      + "Give each step 0 to \(maxStepQuestions) questions, each with your prediction: the answer you'd go with, picked from the brief and the code. "
+                      + "Keep the prediction and choices to a few words each. Add up to \(maxChoices) other choices when there are real alternatives. Ask only what changes what gets built and what the code and brief don't settle; "
+                      + "most steps need one or none.",
+                  "   The person reviews it in \(Brand.name): unticks steps they don't want, adds notes, and answers or accepts each prediction. Each task gets the outcome.",
                   "4. Then say the plan is ready in \(Brand.name) and stop. Until \(Brand.name) or the person gives the go-ahead, change no code and no file other than `\(relativePath)`.",
                   "5. Stop after writing the plan. ForgeDeck will save approved task files and dispatch one task at a time with a checkpoint reporting contract. Do not start implementation from this planning session.",
                   "Do not push, deploy, or open, close, or comment on GitHub issues."]
@@ -402,6 +510,8 @@ public enum FeaturePlans {
         if !skipped.isEmpty { text += " Skip step\(skipped.count == 1 ? "" : "s") \(skipped.joined(separator: ", ")); don't do them." }
         let notes = plan.chosenSteps.compactMap { step in step.note.flatMap { $0.isEmpty ? nil : "step \(step.id): \(flat($0))" } }
         if !notes.isEmpty { text += " My notes: " + notes.joined(separator: "; ") + "." }
+        let decisions = plan.chosenSteps.flatMap { step in (step.questions ?? []).map { "step \(step.id): \(flat($0.question)) → \(flat($0.outcome))" } }
+        if !decisions.isEmpty { text += " Decisions (mine, or your predictions I left): " + decisions.joined(separator: "; ") + "." }
         if let note, !note.isEmpty { text += " Overall: \(flat(note))" + (note.hasSuffix(".") ? "" : ".") }
         return text + " " + progressInstruction(plan) + " Do not push, deploy, or touch GitHub issues."
     }
@@ -415,6 +525,7 @@ public enum FeaturePlans {
             lines.append("\(step.id). \(step.title)" + (step.detail.map { " — \($0)" } ?? ""))
             if let files = step.files, !files.isEmpty { lines.append("   Files: " + files.joined(separator: ", ")) }
             if let note = step.note, !note.isEmpty { lines.append("   The person's note: " + note) }
+            if let decisions = step.decisionLines { lines.append("   Decisions:\n" + decisions.split(separator: "\n").map { "   " + $0 }.joined(separator: "\n")) }
         }
         let skipped = plan.steps.filter(\.isSkipped)
         if !skipped.isEmpty { lines += ["", "Left out, don't do: " + skipped.map { "\($0.id). \($0.title)" }.joined(separator: "; ")] }
@@ -442,6 +553,9 @@ public enum FeaturePlans {
         if !steps.isEmpty { text += " Notes on steps: " + steps.joined(separator: "; ") + "." }
         let skipped = plan.steps.filter(\.isSkipped).map(\.id)
         if !skipped.isEmpty { text += " I unticked step\(skipped.count == 1 ? "" : "s") \(skipped.joined(separator: ", "))." }
+        let answered = plan.steps.flatMap { step in (step.questions ?? []).filter(\.isAnswered).map { "step \(step.id): \($0.question) → \($0.outcome)" } }
+            .map { $0.replacingOccurrences(of: "\n", with: " ") }
+        if !answered.isEmpty { text += " My answers to your questions: " + answered.joined(separator: "; ") + "; build them into the steps." }
         let added = plan.steps.filter { $0.added == true }.map { "\($0.id) (\($0.title))" }
         if !added.isEmpty {
             text += " I added step\(added.count == 1 ? "" : "s") \(added.joined(separator: ", ")); keep \(added.count == 1 ? "it" : "them") in the new version"

@@ -65,11 +65,13 @@ extension AppModel {
         save()
         UserDefaults.standard.set(request.parent, forKey: "genesis.parent")
         record("product.create", product: product,
-               detail: "kind=new-project starter=\(request.starter?.id ?? "agent")\(request.kickoffPrompt != nil && request.kit != nil ? " kit=\(request.kit!.id)" : "") git=\(creation.gitInitialized) folder=\(creation.createdFolder ? "new" : "existing")")
+               detail: "kind=new-project attachments=\(request.attachmentsToCopy.count) starter=\(request.starter?.id ?? "agent")\(request.kickoffPrompt != nil && request.kit != nil ? " kit=\(request.kit!.id)" : "") git=\(creation.gitInitialized) folder=\(creation.createdFolder ? "new" : "existing")")
         sheet = nil
         open(product)
         for note in creation.notes { show(note, isError: true) }
-        if let kickoff = request.kickoffPrompt {
+        if var kickoff = request.kickoffPrompt {
+            // Attached files go in the brief, so planning, the skills suggestion, and every task can find them.
+            if let attached = ProjectAttachments.promptSection(ProjectAttachments.list(in: creation.path)) { kickoff += "\n\n" + attached }
             // The prompt becomes a feature plan: the agent writes tasks, the person reviews them under Plans.
             if request.skillsFirst { planAfterSkills(kickoff, in: product, kit: request.kit) } else { planFeature(kickoff, in: product) }
         } else if let starter = request.starter {
@@ -91,11 +93,9 @@ extension AppModel {
         guard let checkout = checkout(for: product) else { return }
         Task {
             let tools = await Task.detached { ProjectGenesis.installedTools() }.value
-            if installedPlugins == nil { await loadInstalledPlugins() }
-            let home = agentHomeURL
-            let skills = await Task.detached { Array(SkillSuggestions.installedSkills(home: home)) }.value
+            if pluginRows == nil { await loadInstalledPlugins() }
             let prompt = GenesisPrompt.plan(product, folder: checkout.path, tools: tools, cli: cliCommand,
-                                            installedSkills: skills, installedPlugins: installedPlugins ?? [])
+                                            installedSkills: Array(installedSkills(for: product)), installedPlugins: installedPlugins(for: product))
             startSetupAgent(product, checkout: checkout, prompt: prompt, title: "Plan", audit: "genesis.plan")
         }
     }
@@ -297,6 +297,8 @@ struct NewProjectSheet: View {
     static var presetKit: String?
     static var presetDesign: String?
     static var presetCategory: StarterKit.Category?
+    /// Snapshot mode shows these as attached files. They need not exist.
+    static var presetAttachments: [ProjectAttachments.Item] = []
 
     @Environment(AppModel.self) private var model
     @State private var name = ""
@@ -324,6 +326,10 @@ struct NewProjectSheet: View {
     /// The agent and model the product starts with. "" until the sheet appears, then the one in Settings.
     @State private var program = ""
     @State private var agentModel = ""
+    /// Files and folders to copy into the project for the agent to read.
+    @State private var attachments: [ProjectAttachments.Item] = []
+    @State private var attachmentProblem: String?
+    @State private var dropTargeted = false
     @FocusState private var nameFocused: Bool
 
     private var chosenProgram: String { program.isEmpty ? model.portfolio.settings.aiAgentProgram : program }
@@ -350,6 +356,7 @@ struct NewProjectSheet: View {
                        agentModel: agentModel.isEmpty ? nil : agentModel, kickoff: isKickoff ? kickoffText : nil)
         request.skillsFirst = isKickoff && skillsFirst
         request.kit = kit
+        request.attachments = attachments.map(\.path)
         return request
     }
 
@@ -389,6 +396,7 @@ struct NewProjectSheet: View {
             if program.isEmpty { program = model.portfolio.settings.aiAgentProgram }
             if let preset = Self.preset {
                 mode = preset
+                attachments = Self.presetAttachments
                 parent = "/tmp"
                 name = "Subscription Desk"
                 folder = "subscription-desk"
@@ -472,6 +480,77 @@ struct NewProjectSheet: View {
                              height: 84, label: "The idea")
                 }
             }
+            attachmentsField
+        }
+    }
+
+    /// Specs, mockups, notes, or examples for the agent. Copied into the project when it is made; the originals stay put.
+    private var attachmentsField: some View {
+        let generatorOnly = starter?.needsEmptyFolder == true
+        let total = attachments.reduce(Int64(0)) { $0 + $1.bytes }
+        return LabeledField(label: "Files",
+                            hint: attachmentProblem ?? (generatorOnly
+                                ? "The \(starter?.title ?? "starter") generator needs an empty folder, so files aren't copied. Pick \(agent) recommends to use them."
+                                : "Specs, designs, screenshots, or notes \(agent) reads before planning. Copied into \(ProjectAttachments.relativeFolder) and kept out of Git.")) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(attachments) { item in
+                    HStack(spacing: Space.sm) {
+                        Icon(item.isFolder ? .projects : .document, size: 12).foregroundStyle(Ink.text2)
+                        Text(item.name).kitType(.label).lineLimit(1).truncationMode(.middle)
+                        Text(ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file)).kitType(.meta, Ink.text3)
+                        Spacer(minLength: Space.sm)
+                        IconButton(.xmark, label: "Remove \(item.name)") {
+                            attachments.removeAll { $0.id == item.id }
+                            attachmentProblem = nil
+                        }
+                        .help("Leave \(item.name) out. The original isn't touched.")
+                    }
+                    .padding(.horizontal, Space.sm).frame(minHeight: Metric.controlHeight)
+                    .hairlineBelow()
+                    .help(abbreviate(item.path))
+                }
+                HStack(spacing: Space.sm) {
+                    Icon(.attach, size: 12).foregroundStyle(dropTargeted ? Ink.accent : Ink.text3)
+                    Text(attachments.isEmpty ? "Drop files or folders here" : "\(AppModel.count(attachments.count, "item")) · \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))")
+                        .kitType(.label, dropTargeted ? Ink.accent : Ink.text3)
+                    Spacer(minLength: Space.sm)
+                    Button("Add Files…") { chooseAttachments() }.buttonStyle(.kit(.secondary, compact: true))
+                        .help("Choose files or folders to copy into the project")
+                }
+                .padding(.leading, Space.sm).padding(.trailing, Space.xs).frame(height: Metric.controlHeight)
+            }
+            .background(dropTargeted ? Ink.accent.soft(0.08) : Ink.field, in: RoundedRectangle(cornerRadius: Metric.controlRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Metric.controlRadius, style: .continuous)
+                .strokeBorder(dropTargeted ? Ink.accent : .clear, lineWidth: Metric.hairline))
+            .opacity(generatorOnly ? 0.6 : 1)
+            .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+                DropImport.collect(providers) { urls in addAttachments(urls) }
+                return true
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Files for the agent")
+        }
+    }
+
+    private func chooseAttachments() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        panel.message = "Choose files or folders for \(agent) to read. They are copied into the project; the originals stay where they are."
+        if panel.runModal() == .OK { addAttachments(panel.urls) }
+    }
+
+    private func addAttachments(_ urls: [URL]) {
+        do {
+            let items = try urls.map { try ProjectAttachments.item(at: $0.path) }
+            switch ProjectAttachments.adding(items, to: attachments) {
+            case .success(let list): attachments = list; attachmentProblem = nil
+            case .failure(let problem): attachmentProblem = problem.description
+            }
+        } catch {
+            attachmentProblem = (error as? ProjectAttachments.Problem)?.description ?? error.localizedDescription
         }
     }
 

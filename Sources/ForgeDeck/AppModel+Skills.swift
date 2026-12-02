@@ -16,6 +16,17 @@ struct SkillPlan: Identifiable {
     var preselect: [String]? = nil
     /// Agents an npx command named. nil: Claude Code, plus the shared folder when it exists.
     var targets: Set<SkillTarget>? = nil
+    /// The product folder the skills go into, so only sessions in that project load them. nil: the Toolbox, which
+    /// installs for every project.
+    var projectFolder: URL? = nil
+    var projectName: String? = nil
+
+    /// Where the agent folders are: the project, or the home folder.
+    func root(home: URL) -> URL { projectFolder ?? home }
+
+    func folderLabel(_ target: SkillTarget) -> String {
+        projectName.map { "\($0)/\(target.projectFolder)" } ?? target.detail
+    }
 }
 
 extension AppModel {
@@ -24,7 +35,8 @@ extension AppModel {
 
     /// Downloads a repository with a shallow clone, finds its skills, and opens the sheet to pick them.
     /// Takes owner/repo, a GitHub link, or a pasted `npx skills add …` command. The command is read, never run.
-    func lookUpSkills(_ input: String) {
+    /// With `project`, the skills go into that product's folder instead of the home folder.
+    func lookUpSkills(_ input: String, project: (folder: URL, name: String)? = nil) {
         guard let source = AgentSkills.parseSource(input) else {
             let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
             return show(text.contains(" ") ? "ForgeDeck reads npx skills add and npx skills use commands for GitHub repositories. This one could not be read."
@@ -47,7 +59,8 @@ extension AppModel {
                 let missing = (source.skills ?? []).filter { name in !skills.contains { $0.answers(to: name) } }
                 record("skill.fetch", detail: "repo=\(repository) ref=\(source.ref ?? "default") commit=\(commit.prefix(12)) found=\(skills.count) command=\(source.fromCommand)")
                 sheet = .skills(SkillPlan(repository: repository, commit: commit, folder: root, skills: skills, ref: source.ref,
-                                          preselect: source.skills, targets: source.targets))
+                                          preselect: source.skills, targets: source.targets,
+                                          projectFolder: project?.folder, projectName: project?.name))
                 if !missing.isEmpty { show("\(repository) has no skill named \(missing.joined(separator: ", ")).", isError: true) }
             } catch {
                 try? FileManager.default.removeItem(at: folder)
@@ -62,7 +75,7 @@ extension AppModel {
         for skill in plan.skills where names.contains(skill.name) {
             for target in SkillTarget.allCases where targets.contains(target) {
                 do {
-                    switch try AgentSkills.install(skill, from: plan.folder, repository: plan.repository, commit: plan.commit, target: target, home: agentHomeURL) {
+                    switch try AgentSkills.install(skill, from: plan.folder, repository: plan.repository, commit: plan.commit, target: target, home: plan.root(home: agentHomeURL)) {
                     case .installed: added.append(skill.name)
                     case .updated: updated.append(skill.name)
                     case .keptExisting: kept.append(skill.name)
@@ -74,9 +87,9 @@ extension AppModel {
         }
         discardSkillClone(plan)
         skillsVersion += 1
-        if !added.isEmpty || !updated.isEmpty { skillsChanged() }
-        let where_ = SkillTarget.allCases.filter(targets.contains).map(\.title).joined(separator: " and ")
-        record("skill.install", detail: "repo=\(plan.repository) commit=\(plan.commit.prefix(12)) targets=\(targets.map(\.rawValue).sorted().joined(separator: ",")) added=\(Set(added).count) updated=\(Set(updated).count) kept=\(Set(kept).count) failed=\(failed.count)",
+        if !added.isEmpty || !updated.isEmpty { skillsChanged(in: plan.projectFolder) }
+        let where_ = SkillTarget.allCases.filter(targets.contains).map(plan.folderLabel).joined(separator: " and ")
+        record("skill.install", detail: "repo=\(plan.repository) commit=\(plan.commit.prefix(12)) scope=\(plan.projectFolder == nil ? "user" : "project") targets=\(targets.map(\.rawValue).sorted().joined(separator: ",")) added=\(Set(added).count) updated=\(Set(updated).count) kept=\(Set(kept).count) failed=\(failed.count)",
                outcome: failed.isEmpty ? "ok" : "failed")
         var parts: [String] = []
         if !added.isEmpty { parts.append("Added \(Self.count(Set(added).count, "skill")) to \(where_).") }
@@ -130,15 +143,15 @@ struct SkillsSheet: View {
 
     var body: some View {
         SheetPanel(width: 600) {
-            SheetHeader(icon: .sparkle, tone: .accent, title: "Add skills from \(plan.repository)",
-                        message: "Found \(AppModel.count(plan.skills.count, "skill")) at \(plan.ref.map { "\($0), " } ?? "")commit \(String(plan.commit.prefix(7))). Skills are instructions your agents follow, and some include scripts the agent may run. Add only repositories you trust.")
+            SheetHeader(icon: .sparkle, tone: .accent, title: plan.projectName.map { "Add skills to \($0)" } ?? "Add skills from \(plan.repository)",
+                        message: "\(plan.projectName.map { "Only sessions in \($0) load them. " } ?? "")Found \(AppModel.count(plan.skills.count, "skill")) in \(plan.repository) at \(plan.ref.map { "\($0), " } ?? "")commit \(String(plan.commit.prefix(7))). Skills are instructions your agents follow, and some include scripts the agent may run. Add only repositories you trust.")
             VStack(alignment: .leading, spacing: Space.sm) {
                 Text("Add to").kitType(.labelMedium, Ink.text2)
                 ForEach(SkillTarget.allCases) { target in
                     Toggle(isOn: Binding(get: { targets.contains(target) }, set: { if $0 { targets.insert(target) } else { targets.remove(target) } })) {
                         HStack(spacing: Space.xs) {
                             Text(target.title).kitType(.label)
-                            Text(target.detail).kitType(.meta, Ink.text3).lineLimit(1)
+                            Text(plan.folderLabel(target)).kitType(.meta, Ink.text3).lineLimit(1)
                         }
                     }
                     .toggleStyle(.checkbox)
@@ -182,7 +195,7 @@ struct SkillsSheet: View {
             }
             if let wanted = plan.targets {
                 targets = wanted
-            } else if FileManager.default.fileExists(atPath: SkillTarget.agents.directory(home: model.agentHomeURL).path) {
+            } else if FileManager.default.fileExists(atPath: SkillTarget.agents.directory(home: plan.root(home: model.agentHomeURL)).path) {
                 targets.insert(.agents)
             }
         }
@@ -196,7 +209,7 @@ struct SkillsSheet: View {
 
     private func row(_ skill: FoundSkill) -> some View {
         let notes = SkillTarget.allCases.filter(targets.contains).compactMap { target -> (String, Tone)? in
-            switch AgentSkills.state(of: skill.name, target: target, home: model.agentHomeURL) {
+            switch AgentSkills.state(of: skill.name, target: target, home: plan.root(home: model.agentHomeURL)) {
             case .new: nil
             case .installed(let receipt): (receipt.repository == plan.repository ? "Update in \(target.title)" : "Replaces the copy from \(receipt.repository)", .accent)
             case .foreign: ("Yours in \(target.title), kept", .muted)

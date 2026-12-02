@@ -198,6 +198,10 @@ enum SelfTest {
             return check("a skill repository can be laid out", false, error.localizedDescription)
         }
         model.agentHome = home
+        // A second copy of the clone, for the per-project install (installing deletes the clone it used).
+        let projectClone = fm.temporaryDirectory.appending(path: "ForgeDeck-skills-selftest-\(UUID().uuidString)/repo")
+        try? fm.createDirectory(at: projectClone.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? fm.copyItem(at: clone, to: projectClone)
         let found = AgentSkills.discover(in: clone)
         check("skills are found in a repository, one entry per skill", found.map(\.name) == ["demo-skill", "other"], found.map(\.name).joined(separator: ","))
         model.installSkills(SkillPlan(repository: "example/skills", commit: "0123456789abcdef", folder: clone, skills: found), names: ["demo-skill", "other"], targets: [.claude])
@@ -207,6 +211,15 @@ enum SelfTest {
         check("the toast says what happened", model.toast?.text.contains("Kept your own other") == true, model.toast?.text ?? "")
         check("the clone is deleted after adding", !fm.fileExists(atPath: clone.path))
         check("the Toolbox lists the added skill", AgentSkills.installed(home: home).map(\.name) == ["demo-skill"])
+        // A product's skill goes into the product's folder, so only sessions in that project load it.
+        let project = base.appending(path: "project")
+        model.installSkills(SkillPlan(repository: "example/skills", commit: "0123456789abcdef", folder: projectClone, skills: AgentSkills.discover(in: projectClone),
+                                      projectFolder: project, projectName: "Selftest"), names: ["other"], targets: [.claude])
+        check("a skill added for a product goes into its own .claude/skills", fm.fileExists(atPath: project.appending(path: ".claude/skills/other/SKILL.md").path))
+        check("a skill added for a product is not added for every project", AgentSkills.installed(home: home).map(\.name) == ["demo-skill"])
+        check("the toast names the product's folder", model.toast?.text.contains("Selftest/.claude/skills") == true, model.toast?.text ?? "")
+        check("plugins are installed for the product only", SkillSuggestions.installArguments(plugin: "p", marketplace: "m").suffix(2) == ["--scope", "project"])
+        check("MCP servers are only added for one project", !MCPEditor.scopes("claude").contains(.everyProject) && MCPEditor.scopes("codex").isEmpty)
         model.agentHome = nil
         try? fm.removeItem(at: base)
     }
@@ -391,7 +404,9 @@ enum SelfTest {
               && FeaturePlans.problems(model.planFiles[product.id] ?? [], for: waiting!) == ["It has no steps."])
         let json = """
         {"plan": "\(plan.id.uuidString)", "title": "Dark mode", "summary": "Variables first.",
-         "steps": [{"id": "1", "title": "Variables"}, {"id": "2", "title": "Palette"}, {"id": "3", "title": "Switcher", "optional": true}]}
+         "steps": [{"id": "1", "title": "Variables"},
+                   {"id": "2", "title": "Palette", "questions": [{"question": "Contrast target?", "prediction": "WCAG AA", "choices": ["WCAG AAA"]}]},
+                   {"id": "3", "title": "Switcher", "optional": true}]}
         """
         try? Data(json.utf8).write(to: planFile)
         await model.reloadAgentFiles(model.product(product.id) ?? product)
@@ -399,8 +414,16 @@ enum SelfTest {
               && model.plan(plan.id, in: product.id)?.steps.count == 3 && model.toast?.text.contains("is ready: 3 steps") == true, model.toast?.text ?? "")
 
         let current = model.product(product.id) ?? product
-        let executed = model.recordExecution(plan.id, in: current, skipped: ["3"], notes: ["1": "keep aliases"])
+        check("a step's question arrives with the agent's prediction", current.plans?.first { $0.id == plan.id }?.steps[1].questions?.first?.prediction == "WCAG AA")
+        let executed = model.recordExecution(plan.id, in: current, skipped: ["3"], notes: ["1": "keep aliases"],
+                                             answers: [FeaturePlans.answerKey(step: "2", index: 0): "WCAG AAA"])
         let after = model.product(product.id)
+        check("the person's answer replaces the prediction", executed?.steps[1].questions?.first?.outcome == "WCAG AAA")
+        if let executed {
+            try? PlanWorkspace.save(executed, folder: folder.path)
+            let task = try? String(contentsOf: folder.appending(path: PlanWorkspace.path(executed) + "/tasks/task-2.md"), encoding: .utf8)
+            check("the task the agent runs on its own gets the decision", task?.contains("The person decided: WCAG AAA") == true)
+        }
         check("executing keeps the choices and turns the left-out step into an issue", executed?.phase == .executing
               && executed?.steps.first?.note == "keep aliases" && after?.issues?.contains { $0.title == "Switcher" && !$0.isDone } == true)
         check("nothing is executed with every step left out",
@@ -677,15 +700,30 @@ enum SelfTest {
               && ["README.md", ".gitignore", ".git"].allSatisfy { FileManager.default.fileExists(atPath: folder.appending(path: $0).path) }, error ?? "")
         check("the new project is a product with its brief", product?.genesis?.idea.hasPrefix("A note app") == true && product?.tagline == "A note app for the self-test."
               && product?.primaryCheckout?.isGitRepository == true && product?.environment(tier: .development) != nil)
+        // Files added in the sheet are copied into the project for the agent, and kept out of Git.
+        let picked = root.appending(path: "picked.md")
+        try? Data("# Spec".utf8).write(to: picked)
+        var attached = GenesisRequest(name: "Selftest Attached", idea: "With a spec.", parent: root.path, folder: "selftest-attached", starter: GenesisStarter.find("empty"))
+        attached.attachments = [picked.path]
+        let attachedError = await model.createProject(attached)
+        let attachedFolder = root.appending(path: "selftest-attached")
+        check("files added to a new project are copied into it", attachedError == nil
+              && FileManager.default.fileExists(atPath: attachedFolder.appending(path: ProjectAttachments.relativeFolder + "/picked.md").path), attachedError ?? "")
+        check("attached files are kept out of Git", (try? String(contentsOf: attachedFolder.appending(path: ".gitignore"), encoding: .utf8))?.contains(ProjectAttachments.gitignoreLine) == true)
+        check("the original attached file stays where it was", FileManager.default.fileExists(atPath: picked.path))
+        if let made = model.products.first(where: { $0.checkouts.first?.path == attachedFolder.path }) {
+            check("the planning prompt names the attached files", GenesisPrompt.plan(made, folder: attachedFolder.path, tools: [], cli: "forgedeck").contains(".forgedeck/attachments/picked.md"))
+        }
+
         let again = await model.createProject(request)
-        check("creating into the same folder again is refused", again != nil && model.products.count == before + 1, again ?? "nil")
+        check("creating into the same folder again is refused", again != nil && model.products.count == before + 2, again ?? "nil")
         request.folder = "a/b"
         check("a folder name with a slash is refused", await model.createProject(request) != nil)
         let busy = root.appending(path: "busy")
         try? FileManager.default.createDirectory(at: busy, withIntermediateDirectories: true)
         try? Data("keep".utf8).write(to: busy.appending(path: "notes.txt"))
         request.folder = "busy"
-        check("a folder with files is refused unless chosen", await model.createProject(request) != nil && model.products.count == before + 1)
+        check("a folder with files is refused unless chosen", await model.createProject(request) != nil && model.products.count == before + 2)
         request.useExistingFolder = true
         request.name = "Selftest Busy"
         check("setting up in an existing folder keeps its files", await model.createProject(request) == nil

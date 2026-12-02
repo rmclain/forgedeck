@@ -11,18 +11,28 @@ extension AppModel {
         return SkillSuggestions.suggestions(for: product, entries: entries)
     }
 
-    /// Reads `claude plugin list --json`. Without Claude Code the set stays empty.
+    /// Reads `claude plugin list --json`. Without Claude Code the list stays empty.
     func loadInstalledPlugins() async {
-        guard let claude = ExecutableLocator.find("claude") else { installedPlugins = []; return }
+        guard let claude = ExecutableLocator.find("claude") else { pluginRows = []; return }
         let result = try? await SystemProcessRunner().run(ProcessRequest(executable: claude, arguments: SkillSuggestions.listArguments,
                                                                          workingDirectory: agentHomeURL, timeout: 30))
-        installedPlugins = result.map { SkillSuggestions.installedPlugins(fromListJSON: Data($0.stdout.utf8)) } ?? []
+        pluginRows = result.map { SkillSuggestions.pluginRows(fromListJSON: Data($0.stdout.utf8)) } ?? []
     }
 
-    /// Installed: a skill folder in an agent's skills folder, or an enabled Claude Code plugin.
-    func isInstalled(_ name: String, plugin: Bool) -> Bool {
+    /// Plugins a session in the product's folders loads: installed for this project, or by the person for every project.
+    func installedPlugins(for product: Product) -> Set<String> {
+        SkillSuggestions.installedPlugins(pluginRows ?? [], folders: product.checkouts.map(\.path))
+    }
+
+    /// Skills a session in the product's primary folder loads: its own, and the person's user skills.
+    func installedSkills(for product: Product) -> Set<String> {
+        SkillSuggestions.installedSkills(home: agentHomeURL, project: product.primaryCheckout.map { URL(fileURLWithPath: $0.path) })
+    }
+
+    /// Installed where this product's sessions load it: in the project, or for every project.
+    func isInstalled(_ name: String, plugin: Bool, in product: Product) -> Bool {
         _ = skillsVersion
-        return plugin ? installedPlugins?.contains(name) == true : SkillSuggestions.installedSkills(home: agentHomeURL).contains(name)
+        return plugin ? installedPlugins(for: product).contains(name) : installedSkills(for: product).contains(name)
     }
 
     /// Starts the agent with the suggestion prompt. What it writes shows up in the Skills card within a second.
@@ -30,10 +40,10 @@ extension AppModel {
         guard !product.isDemo else { return show("\(product.name) is a demo product. Its suggestions are a fixture.", isError: true) }
         guard let checkout = checkout(for: product) else { return }
         Task {
-            if installedPlugins == nil { await loadInstalledPlugins() }
+            if pluginRows == nil { await loadInstalledPlugins() }
             let prompt = SkillSuggestions.prompt(for: product, checkout: checkout, cli: cliCommand,
-                                                 installedSkills: Array(SkillSuggestions.installedSkills(home: agentHomeURL)),
-                                                 installedPlugins: installedPlugins ?? [], brief: brief)
+                                                 installedSkills: Array(installedSkills(for: product)),
+                                                 installedPlugins: installedPlugins(for: product), brief: brief)
             startSetupAgent(product, checkout: checkout, prompt: prompt, title: "Suggest Skills", audit: "skills.suggest")
         }
     }
@@ -43,46 +53,52 @@ extension AppModel {
     func installSuggested(_ entry: ProposedSkill, for product: Product) {
         guard !product.isDemo else { return show("\(product.name) is a demo product. Nothing installs.", isError: true) }
         if !entry.isPlugin, let repo = entry.repo {
+            guard let checkout = checkout(for: product) else { return }
             choose(entry, for: product)
-            return lookUpSkills("npx skills add \(repo) --skill \(entry.name)")
+            // Into the product's folder, so only sessions in this project load it.
+            return lookUpSkills("npx skills add \(repo) --skill \(entry.name)", project: (URL(fileURLWithPath: checkout.path), product.name))
         }
         guard ExecutableLocator.find("claude") != nil else { return show("Claude Code is not installed, so its plugins cannot be.", isError: true) }
+        guard let checkout = checkout(for: product) else { return }
         let suggestion = SkillSuggestions.check(entry)
-        var checks = [ConfirmRequest.Check(label: "From", meta: entry.marketplace ?? "", ok: true)]
+        var checks = [ConfirmRequest.Check(label: "From", meta: entry.marketplace ?? "", ok: true),
+                      .init(label: "For", meta: "\(product.name) only · \(abbreviate(checkout.path))/.claude/settings.json", ok: true)]
         if let includes = entry.includes, !includes.isEmpty {
             checks.append(.init(label: "Adds", meta: includes.joined(separator: ", "), ok: !suggestion.runsCode))
         }
         sheet = .confirm(ConfirmRequest(
             title: "Install \(entry.plugin ?? entry.name)?",
-            message: "Claude Code installs this plugin for every session on this Mac."
-                + (suggestion.runsCode ? " It includes hooks or an MCP server, which run as you in every session." : ""),
+            message: "Claude Code installs this plugin for \(product.name) only, with project scope. Sessions in other projects don't load it."
+                + (suggestion.runsCode ? " It includes hooks or an MCP server, which run as you in this project's sessions." : ""),
             checks: checks,
             footnote: entry.link.map { "Read it first: \($0)" } ?? "",
             confirmLabel: "Install", icon: .sparkle,
-            action: { [weak self] in await self?.installPlugin(entry, for: product) }))
+            action: { [weak self] in await self?.installPlugin(entry, for: product, in: checkout) }))
     }
 
-    private func installPlugin(_ entry: ProposedSkill, for product: Product) async {
+    private func installPlugin(_ entry: ProposedSkill, for product: Product, in checkout: LocalCheckout) async {
         guard let claude = ExecutableLocator.find("claude"), let marketplace = entry.marketplace else { return }
         let plugin = entry.plugin ?? entry.name
         installingSkills.insert(entry.name)
         defer { installingSkills.remove(entry.name) }
         let arguments = SkillSuggestions.installArguments(plugin: plugin, marketplace: marketplace)
         // stdin is empty, so a plugin that needs a confirmation fails here instead of waiting.
-        let result = try? await SystemProcessRunner().run(ProcessRequest(executable: claude, arguments: arguments, workingDirectory: agentHomeURL,
+        // Run in the product's folder: project scope writes that folder's .claude/settings.json.
+        let folder = URL(fileURLWithPath: checkout.path)
+        let result = try? await SystemProcessRunner().run(ProcessRequest(executable: claude, arguments: arguments, workingDirectory: folder,
                                                                          timeout: 300, stdin: Data()))
         guard let result, result.ok else {
             let text = Toolbox.stripANSI((result?.stderr ?? "") + "\n" + (result?.stdout ?? "")).trimmingCharacters(in: .whitespacesAndNewlines)
             let reason = text.split(separator: "\n").first.map(String.init) ?? "it did not finish"
             record("skill.install", product: product, detail: "plugin=\(plugin) marketplace=\(marketplace)", outcome: "failed")
-            copy(ShellQuote.join(["claude"] + arguments), message: "")
+            copy(ShellQuote.join(["cd", checkout.path]) + " && " + ShellQuote.join(["claude"] + arguments), message: "")
             return show("Could not install \(plugin): \(reason). The install command is on the clipboard, to run in a terminal.", isError: true)
         }
-        record("skill.install", product: product, detail: "plugin=\(plugin) marketplace=\(marketplace)")
+        record("skill.install", product: product, detail: "plugin=\(plugin) marketplace=\(marketplace) scope=project")
         choose(entry, for: product)
-        skillsChanged()
+        skillsChanged(in: folder)
         await loadInstalledPlugins()
-        show(staleAgentSessions(product).isEmpty ? "Installed \(plugin). Claude Code sessions started from now on have it."
+        show(staleAgentSessions(product).isEmpty ? "Installed \(plugin) for \(product.name). Its Claude Code sessions started from now on have it."
                                                  : "Installed \(plugin). Restart the agent so it loads it: Restart Agent on the Skills card.")
     }
 
@@ -97,10 +113,15 @@ extension AppModel {
         record("skill.choose", product: product, detail: "skill=\(entry.name)")
     }
 
-    /// Skills installed on this Mac reach every agent session, so every product with one running is marked.
-    func skillsChanged() {
+    /// Marks the products whose running agent sessions should restart to load the change: the one product whose
+    /// folder it was installed in, or, for a Toolbox install for every project, every product with an agent running.
+    func skillsChanged(in folder: URL? = nil) {
         let now = Date.now
-        for id in Set(terminals.running.filter { $0.launch.kind == .agent }.compactMap(\.productID)) { skillsChangedAt[id] = now }
+        let path = folder?.standardizedFileURL.path
+        for id in Set(terminals.running.filter { $0.launch.kind == .agent }.compactMap(\.productID)) {
+            guard let path else { skillsChangedAt[id] = now; continue }
+            if product(id)?.checkouts.contains(where: { URL(fileURLWithPath: $0.path).standardizedFileURL.path == path }) == true { skillsChangedAt[id] = now }
+        }
     }
 
     /// The product's agent sessions in the dock that started before its skills last changed.
@@ -168,7 +189,7 @@ struct SkillsCard: View {
                 }
                 .menuStyle(.button).buttonStyle(.kit(.secondary, compact: true)).fixedSize()
                 .disabled(installed.isEmpty || product.isDemo)
-                .help("Choose a skill or plugin that is already installed on this Mac")
+                .help("Choose a skill or plugin this project already loads: installed in it, or for every project")
                 Button("Suggest with \(agent)…") { model.suggestSkills(product) }
                     .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo || !product.hasLocal)
                     .help("\(agent) looks at this product and suggests skills. Nothing installs until you press Install.")
@@ -191,7 +212,7 @@ struct SkillsCard: View {
         .card()
         .task(id: product.id) {
             await model.reloadAgentFiles(product)
-            if model.installedPlugins == nil { await model.loadInstalledPlugins() }
+            if model.pluginRows == nil { await model.loadInstalledPlugins() }
         }
     }
 
@@ -215,15 +236,15 @@ struct SkillsCard: View {
 
     private func installedChoices(excluding chosen: Set<String>) -> [ProposedSkill] {
         _ = model.skillsVersion
-        let skills = SkillSuggestions.installedSkills(home: model.agentHomeURL).subtracting(chosen).sorted()
+        let skills = model.installedSkills(for: product).subtracting(chosen).sorted()
             .map { ProposedSkill(name: $0, repo: nil) }
-        let plugins = (model.installedPlugins ?? []).subtracting(chosen).sorted()
+        let plugins = model.installedPlugins(for: product).subtracting(chosen).sorted()
             .map { ProposedSkill(name: $0, plugin: $0, marketplace: "installed") }
         return skills + plugins
     }
 
     private func chosenRow(_ skill: AgentSkill) -> some View {
-        let missing = (product.isDemo || model.installedPlugins != nil) && !model.isInstalled(skill.id, plugin: skill.isPlugin)
+        let missing = (product.isDemo || model.pluginRows != nil) && !model.isInstalled(skill.id, plugin: skill.isPlugin, in: product)
         let entry = ProposedSkill(name: skill.id, repo: skill.repo, plugin: skill.isPlugin ? skill.id : nil, marketplace: skill.marketplace, why: skill.why)
         return HStack(spacing: Space.md) {
             label(skill.id, why: skill.why) {
@@ -244,7 +265,7 @@ struct SkillsCard: View {
 
     private func suggestionRow(_ suggestion: SkillSuggestion) -> some View {
         let entry = suggestion.entry
-        let installed = model.isInstalled(entry.plugin ?? entry.name, plugin: entry.isPlugin)
+        let installed = model.isInstalled(entry.plugin ?? entry.name, plugin: entry.isPlugin, in: product)
         return HStack(spacing: Space.md) {
             label(entry.name, why: suggestion.isValid ? [entry.why ?? "", entry.origin].filter { !$0.isEmpty }.joined(separator: " · ")
                                                        : suggestion.problems.joined(separator: " "), problem: !suggestion.isValid) {
@@ -270,7 +291,7 @@ struct SkillsCard: View {
         let busy = model.installingSkills.contains(entry.name) || (entry.repo != nil && model.fetchingSkills == entry.repo)
         return Button(busy ? "Installing…" : "Install…") { model.installSuggested(entry, for: product) }
             .buttonStyle(.kit(.secondary, compact: true)).disabled(busy)
-            .help(entry.isPlugin ? "Installs the plugin with Claude Code, after you confirm" : "Downloads \(entry.repo ?? "the repository") and lets you pick where to add it")
+            .help(entry.isPlugin ? "Installs the plugin for \(product.name) only, after you confirm" : "Downloads \(entry.repo ?? "the repository") and adds the skill to \(product.name)'s folder")
     }
 
     private func label(_ name: String, why: String, problem: Bool = false, @ViewBuilder badges: () -> some View) -> some View {

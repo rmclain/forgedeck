@@ -91,6 +91,13 @@ enum Snapshot {
                     FoundSkill(name: "template", summary: "A starting point for a new skill.", sources: ["template"], recommended: false),
                 ]))
             },
+            Shot(name: "sheet-skills-project") { model in
+                // A suggested skill installed for one product: into its folder, not the home folder.
+                model.agentHome = model.store.location.directory.appending(path: "snapshot-home")
+                model.sheet = .skills(SkillPlan(repository: "anthropics/skills", commit: "9f2c41e0b7d3", folder: model.store.location.directory.appending(path: "none"), skills: [
+                    FoundSkill(name: "frontend-design", summary: "Create distinctive, production-grade frontend interfaces that avoid generic AI aesthetics.", sources: ["skills/frontend-design"], recommended: true),
+                ], preselect: ["frontend-design"], projectFolder: model.store.location.directory.appending(path: "snapshot-project"), projectName: "Lumen"))
+            },
             Shot(name: "sheet-release-channel") { model in
                 if let lumen = model.products.first(where: { $0.slug == "lumen" }) { model.sheet = .releaseChannel(lumen.id) }
             },
@@ -129,8 +136,15 @@ enum Snapshot {
                 DispatchQueue.main.async { model.sheet = .addProduct }
             },
             Shot(name: "sheet-new-project") { $0.paletteOpen = false; NewProjectSheet.preset = nil; $0.sheet = .newProject },
-            Shot(name: "sheet-new-project-filled") { NewProjectSheet.preset = .agent; $0.sheet = .newProject },
-            Shot(name: "sheet-new-project-starter") { NewProjectSheet.preset = .starter; $0.sheet = .newProject },
+            Shot(name: "sheet-new-project-filled") { model in
+                NewProjectSheet.preset = .agent
+                NewProjectSheet.presetAttachments = [
+                    .init(path: "/tmp/Subscription Desk spec.pdf", bytes: 1_840_000, isFolder: false),
+                    .init(path: "/tmp/mockups", bytes: 6_200_000, isFolder: true),
+                ]
+                model.sheet = .newProject
+            },
+            Shot(name: "sheet-new-project-starter") { NewProjectSheet.preset = .starter; NewProjectSheet.presetAttachments = []; $0.sheet = .newProject },
             Shot(name: "sheet-new-project-kickoff") { NewProjectSheet.preset = .agent; NewProjectSheet.presetKickoff = true; $0.sheet = .newProject },
             Shot(name: "sheet-new-project-kit") { model in
                 NewProjectSheet.presetKickoff = false

@@ -64,11 +64,12 @@ import Testing
         #expect(SkillSuggestions.activeNames(product) == ["design-review"])
     }
 
-    @Test func pluginInstallIsUserScopeWithoutAutoConfirm() {
+    @Test func pluginInstallIsProjectScopeWithoutAutoConfirm() {
         let byName = SkillSuggestions.installArguments(plugin: "tester", marketplace: "claude-plugins-official")
-        #expect(byName == ["plugin", "install", "tester@claude-plugins-official", "--scope", "user"])
+        #expect(byName == ["plugin", "install", "tester@claude-plugins-official", "--scope", "project"])
         let byRepo = SkillSuggestions.installArguments(plugin: "tester", marketplace: "example/plugins")
-        #expect(byRepo == ["plugin", "install", "tester", "--marketplace", "example/plugins", "--scope", "user"])
+        #expect(byRepo == ["plugin", "install", "tester", "--marketplace", "example/plugins", "--scope", "project"])
+        #expect(!(byName + byRepo).contains("user"))
         #expect(!(byName + byRepo).contains("-y") && !(byName + byRepo).contains("--yes"))
     }
 
@@ -82,6 +83,50 @@ import Testing
         try Data("---\nname: design-review\n---".utf8).write(to: skill.appending(path: "SKILL.md"))
         try FileManager.default.createDirectory(at: home.appending(path: ".agents/skills/empty"), withIntermediateDirectories: true)
         #expect(SkillSuggestions.installedSkills(home: home) == ["design-review"])
+    }
+
+    @Test func aProjectLoadsItsOwnPluginsAndTheUsersButNotAnotherProjects() {
+        let list = """
+        [{"id": "mine@m", "scope": "project", "projectPath": "/Users/me/Projects/acme/", "enabled": false},
+         {"id": "private@m", "scope": "local", "projectPath": "/Users/me/Projects/acme"},
+         {"id": "other@m", "scope": "project", "projectPath": "/Users/me/Projects/other", "enabled": true},
+         {"id": "everywhere@m", "scope": "user", "enabled": true},
+         {"id": "off@m", "scope": "user", "enabled": false}]
+        """
+        let rows = SkillSuggestions.pluginRows(fromListJSON: Data(list.utf8))
+        #expect(SkillSuggestions.installedPlugins(rows, folders: ["/Users/me/Projects/acme"]) == ["mine", "private", "everywhere"])
+        #expect(SkillSuggestions.installedPlugins(rows, folders: ["/Users/me/Projects/third"]) == ["everywhere"])
+    }
+
+    @Test func aProjectsSkillsAreItsOwnFolderAndTheUsers() throws {
+        let home = try folder(), project = try folder()
+        defer { try? FileManager.default.removeItem(at: home); try? FileManager.default.removeItem(at: project) }
+        for (root, name) in [(home, "user-skill"), (project, "project-skill")] {
+            let skill = root.appending(path: ".claude/skills/\(name)")
+            try FileManager.default.createDirectory(at: skill, withIntermediateDirectories: true)
+            try Data("---\nname: \(name)\n---".utf8).write(to: skill.appending(path: "SKILL.md"))
+        }
+        #expect(SkillSuggestions.installedSkills(home: home, project: project) == ["user-skill", "project-skill"])
+        #expect(SkillSuggestions.installedSkills(home: home, project: nil) == ["user-skill"])
+    }
+
+    @Test func aSkillInstalledForAProjectLandsInItsFolderOnly() throws {
+        let home = try folder(), project = try folder(), clone = try folder()
+        defer { for url in [home, project, clone] { try? FileManager.default.removeItem(at: url) } }
+        let source = clone.appending(path: "skills/tester")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try Data("---\nname: tester\n---".utf8).write(to: source.appending(path: "SKILL.md"))
+        let found = try #require(AgentSkills.discover(in: clone).first)
+        // The app passes the project folder as the root: `.claude/skills` inside it is the project's own skills folder.
+        try AgentSkills.install(found, from: clone, repository: "example/skills", commit: "abc", target: .claude, home: project)
+        #expect(FileManager.default.fileExists(atPath: project.appending(path: ".claude/skills/tester/SKILL.md").path))
+        #expect(!FileManager.default.fileExists(atPath: home.appending(path: ".claude/skills/tester").path))
+        #expect(SkillTarget.claude.projectFolder == ".claude/skills" && SkillTarget.agents.projectFolder == ".agents/skills")
+    }
+
+    @Test func thePromptSaysInstallsStayInTheProject() {
+        let line = SkillSuggestions.knownLines(Product(name: "Acme"), installedSkills: [], installedPlugins: []).joined(separator: "\n")
+        #expect(line.contains("this project only") && line.contains("Never install anything for every project"))
     }
 
     @Test func olderProductsLoadWithoutSkills() throws {

@@ -258,8 +258,8 @@ final class AppModel {
     var genesisScaffolds: [UUID: TerminalSession] = [:]
     /// Watches on the files setup agents write, by product.
     @ObservationIgnored var agentFileWatches: [UUID: Task<Void, Never>] = [:]
-    /// Claude Code plugins installed on this Mac, by name. nil until read.
-    var installedPlugins: Set<String>?
+    /// `claude plugin list --json`: every install, with its scope and project. nil until read.
+    var pluginRows: [SkillSuggestions.PluginRow]?
     /// Plugins being installed right now.
     var installingSkills: Set<String> = []
     /// When a product's skills last changed (installed, or chosen for it). An agent session started before that
