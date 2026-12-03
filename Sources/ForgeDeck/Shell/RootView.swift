@@ -205,6 +205,12 @@ struct Sidebar: View {
                 if model.activeProducts.isEmpty {
                     Text("No products yet").kitType(.label, Ink.text3).padding(.horizontal, Space.sm)
                 }
+                // Live views from the Agents board. Computed, so they never change a product's own group.
+                let board = model.agentBoard
+                let waiting = Set(board.filter { $0.state.needsPerson || $0.suggestion != nil }.map(\.productID))
+                let working = Set(board.map(\.productID)).subtracting(waiting)
+                if !waiting.isEmpty { group("Waiting on you", model.activeProducts.filter { waiting.contains($0.id) }, isFavorites: true) }
+                if !working.isEmpty { group("Agents working", model.activeProducts.filter { working.contains($0.id) }, isFavorites: true) }
                 let favorites = model.activeProducts.filter(\.isFavorite)
                 if !favorites.isEmpty { group("Favorites", favorites, isFavorites: true) }
                 ForEach(model.portfolio.groups, id: \.self) { name in
@@ -601,6 +607,20 @@ enum DropImport {
             }
         }
         return true
+    }
+
+    /// The file URLs in a drop, delivered on the main actor once every provider has answered.
+    static func collect(_ providers: [NSItemProvider], then deliver: @escaping @MainActor ([URL]) -> Void) {
+        let group = DispatchGroup()
+        let box = URLBox()
+        for provider in providers {
+            group.enter()
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                if let url { box.add(url) }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) { MainActor.assumeIsolated { deliver(box.urls) } }
     }
 
     private final class URLBox: @unchecked Sendable {

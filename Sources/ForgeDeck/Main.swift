@@ -176,6 +176,11 @@ struct AppCommands: Commands {
             .keyboardShortcut("`")
             Button(model.usagePanelVisible ? "Hide AI Usage" : "Show AI Usage") { model.toggleUsagePanel() }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
+            Button(model.overseerSettings.queueActive ? "Stop the Queue" : "Start the Queue") {
+                if model.overseerSettings.queueActive { model.stopQueue() } else { model.startQueue() }
+            }
+            .keyboardShortcut("q", modifiers: [.command, .option]).disabled(model.overseerSettings.queue.isEmpty && !model.overseerSettings.queueActive)
+            Button("Suggest Sidebar Groups…") { model.suggestGroups() }.disabled(model.forgeMasterBusy)
             Button(model.isRemoteRunning ? "Stop Forge Remote" : "Start Forge Remote") { model.setRemote(enabled: !model.isRemoteRunning) }
                 .disabled(!model.isRemoteRunning && ExecutableLocator.find(ForgeRemote.program) == nil)
             Button("Refresh") { model.refreshCurrentPage() }.keyboardShortcut("r")

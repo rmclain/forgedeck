@@ -104,6 +104,18 @@ public enum ForgeDeckSkill {
         {"name": "plugin", "plugin": "plugin", "marketplace": "owner/repo", "includes": ["skills", "hooks"]}]}`. Install nothing.
         3. Run `\(tool) skills check <slug>`, then tell the person to press Install in \(Brand.name) › the product › Development › Skills.
 
+        ## The agents across every product (ForgeMaster)
+
+        When the person asks what their agents are doing, what is stuck, or how much usage is left, run `\(tool) agents`: \
+        each plan task an agent is on, its state in words (working, waiting on you, out of usage, blocked), the usage left per \
+        agent, and the overnight queue. Answer from it in a few lines. To act, queue a request; \(Brand.name) checks it and \
+        does it as if the person pressed the button:
+        - `\(tool) request switch <slug> <agent> --from remote`: continue the product's running task with another agent.
+        - `\(tool) request queue <slug> --from remote`, then `\(tool) request start-queue [HH:MM] --from remote`: run plans overnight.
+        - `\(tool) request answer <slug> "<answer>" --from remote`: answer the question a stopped task asked.
+        - `\(tool) request groups <slug>=<Group>... --from remote`: suggest sidebar groups; the person accepts them in the app.
+        Only make a request the person asked for. Say what you queued.
+
         ## Rules
 
         - One product per task. Never change two products unless the person asks for exactly that.
@@ -129,8 +141,9 @@ public enum ForgeDeckSkill {
     /// `doctor` (which may reach SSH hosts) are left out, so those still ask.
     public static func allowedCommands(cli: String) -> [String] {
         let tool = cli.contains(" ") ? "\"\(cli)\"" : cli
-        let bare = ["find", "list", "usage"].map { "\(tool) \($0)" }
-        let withArguments = ["find", "list", "context", "memory", "status", "links", "leads", "skills", "issue list", "env check", "run check", "blueprint check"]
+        let bare = ["find", "list", "usage", "agents"].map { "\(tool) \($0)" }
+        let withArguments = ["find", "list", "context", "memory", "status", "links", "leads", "skills", "issue list", "env check", "run check", "blueprint check",
+                             "agents"]
             .map { "\(tool) \($0) *" }
         return (bare + withArguments + ["\(tool) ci * --brief"]).sorted()
     }

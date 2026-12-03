@@ -260,6 +260,7 @@ struct OverviewPage: View {
                 }
                 .gridProbe("header", area: "overview")
                 tiles.gridProbe("tiles", area: "overview")
+                AgentsCard()
                 attention
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: Space.xl) {

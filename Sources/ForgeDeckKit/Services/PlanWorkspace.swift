@@ -167,6 +167,9 @@ public enum PlanWorkspace {
 
             ## Review notes
             \(step.note ?? "None.")
+
+            ## Decisions
+            \(step.decisionLines ?? "None asked. Make reasonable choices and record them in your checkpoint summary.")
             """
             try write(Data(text.utf8), folder: folder, relative: base + "/tasks/" + taskName(step))
         }
@@ -178,13 +181,22 @@ public enum PlanWorkspace {
         !id.isEmpty && id.count <= 20 && id != "." && id != ".." && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }
     }
 
-    struct Dispatch: Codable { var run: UUID; var revision: String; var started: Date }
+    struct Dispatch: Codable {
+        var run: UUID
+        var revision: String
+        var started: Date
+        /// HEAD when the task started, so a reviewer can read the task's whole change. Optional: older files lack it.
+        var base: String?
+        /// The agent the run started with.
+        var agent: String?
+    }
 
     /// Records the dispatch and writes the task's full prompt next to it, so a running agent can be pointed at it in one line.
-    public static func prepareTask(_ plan: FeaturePlan, step: FeaturePlan.Step, folder: String, note: String? = nil) throws -> UUID {
+    public static func prepareTask(_ plan: FeaturePlan, step: FeaturePlan.Step, folder: String, note: String? = nil,
+                                   base: String? = nil, agent: String? = nil) throws -> UUID {
         guard validID(step.id), !step.isDone, !step.isSkipped else { throw CocoaError(.fileWriteInvalidFileName) }
         let run = UUID()
-        try write(JSONEncoder().encode(Dispatch(run: run, revision: revision(plan), started: .now)), folder: folder,
+        try write(JSONEncoder().encode(Dispatch(run: run, revision: revision(plan), started: .now, base: base, agent: agent)), folder: folder,
                   relative: path(plan) + "/dispatch/task-" + step.id + ".json")
         try write(Data(taskPrompt(plan, step: step, run: run, note: note).utf8), folder: folder, relative: promptPath(plan, step: step))
         return run
@@ -352,6 +364,7 @@ public enum PlanWorkspace {
         Read `\(base)/tasks/\(taskName(step))`, `\(base)/decisions.md`, and this task's existing checkpoint if present.
         Read earlier task checkpoints only when needed for dependencies. The full brief is `\(base)/brief.md`; it is long, so search it for the sections you need instead of reading it whole.
         Review notes: \(note ?? "None.")
+        Follow the task file's Decisions: each is what the person decided, or the prediction they reviewed and left. Don't reopen them; if the code makes one impossible, use status blocked and say why.
         Work only on this task. If its checkpoint exists, an earlier session started it: continue from its nextAction and don't redo what it lists as done. Inspect the actual code before resuming; a previous session may have stopped before reporting.
         Your context window is limited, so keep this session lean: search files and logs for what you need rather than reading them whole, and send long build or test output to a log file, then read only its summary and errors.
         Update the checkpoint (status working) after each milestone, so a fresh session can pick up from it. If the task won't fit in this session (your context was compacted, or most of it is used), stop at a clean point: write status paused with what is done and an exact nextAction, and stop. ForgeDeck resumes the task in a fresh session.

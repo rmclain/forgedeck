@@ -63,11 +63,14 @@ Choose **File › New Project…** (⌘⇧N), or **Create a project from an idea
      - **Apps:** **Mac App** (the bama plugin and swift-lsp; the app updates itself from GitHub releases the way ForgeDeck does) and **Mobile App** (Expo, with Expo's and Callstack's React Native skills).
      - **Web:** **Web App** (Next.js 16), **SaaS** (Next.js, Supabase, and Stripe, with tests for every row level security policy and the Stripe webhook), and **WordPress Plugin** (WordPress's own agent skills and Plugin Check).
      - **AI:** **AI Agent** (the Claude Agent SDK, with the `claude-api` skill and evals) and **MCP Server** (MCP TypeScript SDK v2, tested with the MCP Inspector).
-     - **Games:** **Roblox Game** (Rojo and Rokit in Git, Studio playtests), **Unity Game** (Unity 6.3 LTS with Unity's own plugin), and **Web Game** (Phaser 4 with Phaser's own skills).
+     - **Games:** **Roblox Game** (Luau with Rojo 7.7 and Rokit in Git, roblox-brain's Roblox skills, tests, and playtests through Studio's built-in MCP server), **Unity Game** (Unity 6.3 LTS with Unity's own plugin), and **Web Game** (Phaser 4 with Phaser's own skills).
+
+     If your idea names another kit's platform (Roblox with the Unity kit, say), the sheet says so and offers **Use Roblox Game**. Every kit's prompt also tells the agent to stop and ask when the idea names a different engine or language.
 
      Web App and SaaS let you pick the design skill: **Impeccable** (pbakaus/impeccable), **Taste Skill** (Leonxlnx/taste-skill), or **Hallmark** (Nutlope/hallmark). The choice's skill joins the kit's skills, and its approach goes into the prompt.
 
      Describe the idea and the kit puts it into its prompt. Under the idea, **The agent learns from** lists the reference projects; the prompt tells the agent to read them before it plans, and to take their structure and conventions, not their code. **Edit Prompt** opens the whole prompt so you can change it; the kit's skills still come with the project unless you press **Leave Out the Kit**. The kit's skills go into `.forgedeck/skills.json` and wait on the Plans tab. Install the ones you want, then press **Start Planning**. No agent runs to suggest them, and nothing installs until you press Install. Plugins that add hooks or an MCP server say so before they install.
+   - **Files.** Under the idea, **Add Files…** (or drag files and folders onto the field) adds specs, designs, screenshots, or notes for the agent. When the project is made they are copied into `.forgedeck/attachments`, which is added to `.gitignore`; the originals stay where they are. The planning prompt and the kickoff brief list them and tell the agent to read them first. Up to 20 items and 200 MB; links are left out. A starter whose generator needs an empty folder skips them.
 2. **Where should it live?** Pick the folder that holds it. ForgeDeck shows the full path and refuses a name that's taken, a link, a file, or a folder another product already uses. To set up in a folder that already has files, tick the box: nothing in it is changed or overwritten.
 3. **How should it be set up?**
    - **Your agent recommends.** ForgeDeck makes the folder, a Git repository, and the product, then starts your agent to plan. The agent researches the stack and writes `.forgedeck/blueprint.json`, which holds the recommended stack and why, alternatives, structure, tools, build steps, a production plan, and the variables it will need (names only). It also suggests skills for that stack in `.forgedeck/skills.json`; the blueprint lists them, and **Choose Skills…** opens Development › Skills so you can install them before the build. It builds nothing yet.
@@ -216,6 +219,8 @@ Install the command once (Settings > Command Line, or `./build.sh --link-cli`). 
 | `forgedeck actions list <product> [--json]` | Recipes with their safety class and approval state |
 | `forgedeck exec --product <product> --environment <name> --profile <name> -- <program> [args...]` | Starts a program with the variables its profile grants |
 | `forgedeck context <product>` | Prints a short project description without secrets, for an AI agent |
+| `forgedeck agents [--json]` | The plan tasks the app's agents are on, why any stopped, usage left per agent, and the queue |
+| `forgedeck request switch\|queue\|start-queue\|groups\|answer …` | Asks the open app to act, as if you pressed the button (see [The overseer](#the-overseer-agents-on-overview)) |
 | `forgedeck help`, `forgedeck version` | Help text, version |
 
 `--environment` accepts the environment's name, its tier (`development`, `staging`, `production`, `preview`, `custom`), or `local`.
@@ -266,6 +271,21 @@ Before `exec` can run anything you need a terminal profile: product > Actions > 
 ### JSON output
 
 `--json` output uses stable keys; keys are only added. Secret values never appear in any output.
+
+## The overseer: agents on Overview
+
+The **Agents** card on Overview lists every plan task an agent is working on, in every product, with its state in words: Working, Waiting on you, Out of usage, Blocked, Checking, In review. The sidebar has two live views, **Waiting on you** and **Agents working**. Settings › Overseer sets how it behaves.
+
+- **Out of usage.** When an agent stops at its usage limit, ForgeDeck commits the work so far as a WIP commit on the plan's own branch (`forgedeck/<plan>-<id>`, never the default branch, never pushed, never files that look private) and continues the task with the next agent in your order that has at least the minimum usage left. Plans set to Continue automatically and queued plans do this on their own. For other plans the card suggests it: press **Continue with …** or **Wait for Reset**. You can choose per plan (Plan › More › When the Agent Runs Out) to switch, wait for the reset, or ask.
+- **Check before done.** When a task reports done, ForgeDeck runs the product's check command (Product › Settings › Check Command, or an approved action named test or check). A failed check keeps the task open; **Send Back** gives the agent the output.
+- **Review.** Another agent reviews each finished task and writes its findings. Important findings become a fix step right after the task. Turn it off per plan or in Settings.
+- **Answers from what you decided.** When a task stops with a question, ForgeMaster (a cheap model, Haiku by default, run without tools) checks your earlier answers in the plan and the product's memory. If they settle it, it types the answer, with its source, into the task. Otherwise the task waits for you. It runs at most the daily limit you set.
+- **Overnight queue.** Add plans with Plan › More › Add to Queue, then **Start Tonight** or **Start Now** (⌥⌘Q). Queued plans run one after another (or more at once if you allow it), each with the agent that has the most usage left.
+- **Sidebar groups.** Settings › Overseer › Suggest Groups asks ForgeMaster for groups. Nothing moves until you accept the suggestions.
+
+The overseer never deploys, pushes, changes production, reads a secret, or skips a press-and-hold confirmation. It supervises agents in ForgeDeck's built-in terminals only: a task opened in an outside terminal app is not watched.
+
+From a terminal or a Forge Remote session, `forgedeck agents` shows the same board, and `forgedeck request` asks the open app to switch an agent, queue a plan, start the queue, answer a task, or suggest groups. Every request is checked and written to the audit log.
 
 ## Settings
 
@@ -456,6 +476,7 @@ When the agent finishes an item and its tests pass, it writes the item's ID and 
 **Plan** on an item, or **Plan with Claude Code** beside the add field (Product › Plan a Feature…, ⌘⇧L), asks your agent for a plan first. It reads the code, may ask you questions in its terminal, and writes `.forgedeck/plan.json`. It changes nothing else. The plan shows up under **Plans** in the Issues tab. **Review Plan…** opens it as a checklist of steps, with the files each one touches, plus open questions and risks.
 
 - Untick steps you don't want, and use **Note** to add a note to any step. There is also a note field for the whole plan.
+- Each step can come with up to three **predictions**: decisions the step will make on its own while it runs unattended (what the user sees, naming, a library, a trade-off), each with the answer the agent will go with. The prediction is picked; choose another answer or **Other…** to write your own, or leave it. The header counts how many you changed. Approving writes every outcome into the step's task file under **Decisions**, and the agent follows them. **Revise** sends your answers back, and a new version that asks the same question keeps your answer.
 - **Execute Plan** sends the ticked steps and your notes to the agent. If its terminal is still open, ForgeDeck types the go-ahead there; otherwise it starts a new session with the whole plan. Steps you unticked become open issues, so they aren't lost.
 - **Revise** sends your notes back and waits for a new version. **Discard Plan** deletes it.
 - As the agent finishes each step, it reports it in `.forgedeck/issues-done.json` and the step ticks off. When the last one is done, the plan, and the issue it came from, move to Done. If you tell the agent to go ahead in its terminal instead of pressing Execute, it still reports each step, and the plan moves to executing on the first one. Each plan's menu also has **Mark Done**, which moves every item the plan covers to Done as well, and **Delete**.
@@ -473,7 +494,7 @@ Double-click an item, or use its ••• menu, to edit the title and notes. No
 The **Skills** card on a product's Development tab holds the skills and Claude Code plugins chosen for that product. The active ones are named in the agent's prompt each time it starts there, so the agent knows to use them.
 
 - **Suggest with Claude Code…** (also in the right-click menu, the palette, and Product › Suggest Skills…) starts your agent with a prompt about the product: its folder, stack, top files, and what is already installed. It reads the code and recent commits, looks for skills that fit the work (GitHub skills repositories, skills.sh, Claude Code marketplaces), and writes `.forgedeck/skills.json`. It installs nothing.
-- Each suggestion shows why it fits. **Install…** on a skill downloads its repository and opens the same sheet as the Toolbox, so you pick where it goes; nothing in it runs. **Install…** on a plugin asks first, then runs `claude plugin install` for your user. A plugin marked **Runs code** includes hooks or an MCP server, which run in every Claude Code session. Read it first.
+- Each suggestion shows why it fits. **Install…** on a skill downloads its repository and opens the same sheet as the Toolbox, so you pick where it goes; nothing in it runs. A skill goes into the product's own folder (`.claude/skills`, or `.agents/skills` for other agents), so only sessions in that project load it. **Install…** on a plugin asks first, then runs `claude plugin install --scope project` in the product's folder, which writes its `.claude/settings.json`; other projects don't load it. A plugin marked **Runs code** includes hooks or an MCP server, which run in this project's Claude Code sessions. Read it first. Skills and plugins you installed for every project outside ForgeDeck still count as installed.
 - **Use** chooses a suggestion that is already installed. **×** turns one down; it is not suggested again. **Add Installed** chooses anything already on this Mac.
 - Untick **Active** to keep a skill on the list without naming it in the prompt. The trash button takes it off the product; it stays installed.
 - `forgedeck skills <product>` lists the chosen skills. `forgedeck skills check <product>` checks the file.
@@ -516,6 +537,7 @@ The Toolbox lists command-line tools that save AI tokens or check repositories. 
 
 - **Add a skill repository** also takes the command a skill's page tells you to run, like `npx skills add vercel-labs/agent-skills --skill react-best-practices -a claude-code`. ForgeDeck reads it instead of running npx: the repository, a `@tag` or commit, a `/tree/` link, `--skill` names (ticked in the sheet), and `-a` agents (Claude Code, or the shared agents folder for the others). Skills always install for your user, like `-g`.
 - **Add Skills…** makes a shallow clone of the repository and lists every skill in it. Skills inside a `skills/` folder are ticked; templates and examples are not. Nothing in the repository runs.
+- The Toolbox installs for every project. To add a skill to one product only, use **Install…** on its Skills card, which puts it in that product's folder.
 - Choose where they go: Claude Code (`~/.claude/skills`) and the shared agents folder (`~/.agents/skills`, ticked when it exists). When a repository has one copy per agent, each folder gets the copy written for it.
 - Each skill ForgeDeck adds gets a `.forgedeck-skill.json` receipt with the repository and commit. **Update…** replaces only those; the old copy goes to the Trash. A folder you added some other way is never replaced. The sheet marks it "Yours, kept".
 - **Remove…** moves the skills ForgeDeck added from that repository to the Trash.
@@ -531,4 +553,5 @@ ForgeDeck shows which products have an MCP server, read only from files on this 
 - **MCP card** on the Overview tab: each connection (where it is set up, the host, what it reaches, and why it matched), the tools, and **How to use it**: practices that follow from the facts, and the server's own instructions.
 - Only hosts are shown. Headers, env values, and URL paths are never read into ForgeDeck's display, since some servers keep a token in the path.
 - The agent's `CONTEXT.md` lists the product's MCP servers and warns when writes change production.
+- The product's **MCP** tab lists what its next agent session loads, and **Add a Server** runs the agent's own `claude mcp add` in the product's folder, for **This folder** or the repository's `.mcp.json` only, never every project. Codex keeps one list for every project, so ForgeDeck adds nothing there; Remove still works for servers already in it.
 - The Toolbox lists every configured server, including the ones that belong to no product. The refresh button there, Refresh Everything, and ⌘R on a product page read the files again.

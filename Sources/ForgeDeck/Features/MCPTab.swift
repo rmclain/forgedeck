@@ -125,13 +125,21 @@ struct MCPTab: View {
                 }
             }
             .card()
-            if supported, product.primaryCheckout != nil { addCard(program: program, agent: agent) }
+            if supported, product.primaryCheckout != nil {
+                if MCPEditor.scopes(program).isEmpty {
+                    Text("\(agent) keeps one list of MCP servers for every project, so \(Brand.name) doesn't add servers for it: a server added there would load in every project. Use Claude Code for a server only \(product.name) loads.")
+                        .kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
+                        .padding(Space.lg).frame(maxWidth: .infinity, alignment: .leading).card()
+                } else {
+                    addCard(program: program, agent: agent)
+                }
+            }
             Text("\(Brand.name) runs \(program) mcp add and \(program) mcp remove in \(product.name)'s folder, so \(agent) stays the only writer of its config. "
                  + "Servers that need a token are added in \(agent)'s own terminal, so the value never passes through \(Brand.name).")
                 .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, Space.xs)
         }
-        .onAppear { if !MCPEditor.scopes(program).contains(scope) { scope = MCPEditor.scopes(program)[0] } }
+        .onAppear { if let first = MCPEditor.scopes(program).first, !MCPEditor.scopes(program).contains(scope) { scope = first } }
     }
 
     private func row(_ server: MCPSessionServer) -> some View {
@@ -184,13 +192,8 @@ struct MCPTab: View {
                     }
                 }
             }
-            if scopes.count > 1 {
-                LabeledField(label: "Loads in", hint: scope.detail) {
-                    SegmentedPill(options: scopes.map { ($0, $0.title) }, selection: $scope, compact: true).fixedSize()
-                }
-            } else {
-                Text("\(agent) keeps one list for every project, so a server added here loads in every \(agent) session.")
-                    .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
+            LabeledField(label: "Loads in", hint: scope.detail + " Never in other projects.") {
+                SegmentedPill(options: scopes.map { ($0, $0.title) }, selection: $scope, compact: true).fixedSize()
             }
             HStack {
                 Spacer()

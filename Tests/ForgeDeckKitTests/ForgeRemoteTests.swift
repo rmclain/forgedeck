@@ -149,7 +149,10 @@ import Testing
         for rule in ["Bash(\(tool) context *)", "Bash(\(tool) find *)", "Bash(\(tool) find)", "Bash(\(tool) status *)", "Bash(\(tool) ci * --brief)"] {
             #expect(allow.contains(rule), "\(rule)")
         }
-        #expect(!allow.contains { $0.contains(" exec") || $0.contains(" agent") || $0.contains(" open") || $0.contains(" link ") || $0.contains("ci *)") })
+        // `agent` starts an agent and `request` asks the app to act: both still ask. `agents` only reads.
+        #expect(!allow.contains { $0.contains(" exec") || $0.contains(" agent ") || $0.hasSuffix(" agent)") || $0.contains(" open") || $0.contains(" link ")
+                                  || $0.contains("ci *)") || $0.contains(" request") })
+        #expect(allow.contains("Bash(\(tool) agents)") && allow.contains("Bash(\(tool) agents *)"))
 
         let pick = ForgeDeckSkill.pickCommand(cli: tool)
         #expect(pick.contains("allowed-tools: ") && pick.contains("\"Bash(\(tool) context *)\""))

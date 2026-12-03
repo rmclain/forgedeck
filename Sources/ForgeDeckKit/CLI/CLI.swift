@@ -47,8 +47,8 @@ public enum CLIExit {
 }
 
 public struct CLI: Sendable {
-    public static let version = "0.15.0"
-    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "ci", "usage", "help", "version"]
+    public static let version = "0.17.0"
+    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "ci", "usage", "agents", "request", "help", "version"]
 
     public var store: PortfolioStore
     public var io: CLIOutput
@@ -106,6 +106,12 @@ public struct CLI: Sendable {
       \(Brand.cliName) pack <product> [--related] [--checkout <name>]
       \(Brand.cliName) agent <product> [--agent claude|codex|opencode|gemini|agy] [--model <name>] [--print]
       \(Brand.cliName) usage                      (AI tool usage and limits on this Mac)
+      \(Brand.cliName) agents [--json]            (plan tasks the app's agents are on, why any stopped, usage left, the queue)
+      \(Brand.cliName) request switch <product> <agent>     (continue the product's running task with another agent)
+      \(Brand.cliName) request queue <product> [<plan id>]  (add a plan to the overnight queue)
+      \(Brand.cliName) request start-queue [<HH:MM>]        (start the queue now, or at a time)
+      \(Brand.cliName) request groups <product>=<group>...  (suggest sidebar groups; you accept them in the app)
+      \(Brand.cliName) request answer <product> <text>      (type an answer into the product's running task)
       \(Brand.cliName) ci <product> [--run <id>] [--brief | --fix [--agent <name>] [--print]]
       \(Brand.cliName) links <product> [--json]
       \(Brand.cliName) link <product> --site <local site> [--checkout <name>] [--remove]
@@ -121,6 +127,12 @@ public struct CLI: Sendable {
       Values reach the program through its environment, in memory. They are never printed,
       written to a file, or placed on a command line. The program and anything it starts
       can read them: grant only what the program needs.
+
+    THE OVERSEER
+      `agents` reads what the app last wrote (it writes when something changes, and at least once a minute while open).
+      `request` queues a request in the data folder's inbox; the app checks it and acts within a few seconds, the same
+      as pressing the button, and records it in the audit log. --from remote marks a request from a remote session.
+      Group suggestions wait in the app for you to accept them.
 
     ADDING ISSUES
       `issue add` queues the item in the data folder's inbox; \(Brand.name) moves it into the product's Issues list
@@ -240,7 +252,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -268,6 +280,8 @@ public struct CLI: Sendable {
         case "issue": return issue(args)
         case "ci": return await ci(args)
         case "usage": return await usage()
+        case "agents": return agents(args)
+        case "request": return request(args)
         case "link": return link(args)
         default:
             io.err("error: unknown command \"\(command)\". Run `\(Brand.cliName) help`.")
@@ -916,6 +930,88 @@ public struct CLI: Sendable {
     }
 
     /// `issue add` queues an item for the app; `issue list` shows the list and anything still queued.
+    private func agents(_ args: Arguments) -> Int32 {
+        guard let status = OverseerStatus.read(store.location) else {
+            io.out("No agent status yet. \(Brand.name) writes it while it is open.")
+            return CLIExit.ok
+        }
+        io.out(args.switches.contains("json") ? json(status) : status.text())
+        return CLIExit.ok
+    }
+
+    private func request(_ args: Arguments) -> Int32 {
+        var positional = args.positional
+        let usage = """
+        usage: \(Brand.cliName) request switch <product> <agent>
+               \(Brand.cliName) request queue <product> [<plan id>]
+               \(Brand.cliName) request start-queue [<HH:MM>]
+               \(Brand.cliName) request groups <product>=<group>...
+               \(Brand.cliName) request answer <product> <text>
+        """
+        guard let kind = positional.first.flatMap(OverseerInbox.Kind.init(rawValue:)) else {
+            io.err(usage)
+            return CLIExit.usage
+        }
+        positional.removeFirst()
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+        guard let portfolio = loadPortfolio() else { return CLIExit.failure }
+        var request = OverseerInbox.Request(kind: kind, source: source)
+        switch kind {
+        case .switchAgent, .queue, .answer:
+            guard let product = product(positional.first, in: portfolio) else { return CLIExit.failure }
+            guard !product.isDemo else {
+                io.err("error: \(product.name) is a demo product.")
+                return CLIExit.failure
+            }
+            request.product = product.slug
+            let rest = Array(positional.dropFirst())
+            if kind == .switchAgent { request.agent = rest.first }
+            if kind == .answer {
+                var text = rest.joined(separator: " ")
+                if text == "-" { text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) }
+                request.text = text
+            }
+            if kind == .queue, let prefix = rest.first?.lowercased() {
+                let matches = (product.plans ?? []).filter { $0.id.uuidString.lowercased().hasPrefix(prefix) }
+                guard matches.count == 1 else {
+                    io.err("error: \(matches.isEmpty ? "no" : "more than one") plan of \(product.name) has an id starting \(prefix).")
+                    return CLIExit.failure
+                }
+                request.plan = matches[0].id
+            }
+        case .startQueue:
+            if let time = positional.first {
+                let parts = time.split(separator: ":").compactMap { Int($0) }
+                guard parts.count == 2, (0...23).contains(parts[0]), (0...59).contains(parts[1]) else {
+                    io.err("error: give the time as HH:MM, like 23:00.")
+                    return CLIExit.usage
+                }
+                request.at = OverseerQueue.next(hour: parts[0], minute: parts[1], after: .now)
+            }
+        case .groups:
+            var groups: [String: String] = [:]
+            for pair in positional {
+                guard let eq = pair.firstIndex(of: "="), let product = self.product(String(pair[..<eq]), in: portfolio) else {
+                    io.err("error: \"\(pair)\" is not <product>=<group>.")
+                    return CLIExit.usage
+                }
+                groups[product.slug] = String(pair[pair.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+            }
+            request.groups = groups
+        }
+        if let problem = request.problem {
+            io.err("error: " + problem)
+            return CLIExit.usage
+        }
+        do { try OverseerInbox.add(request, location: store.location) } catch {
+            io.err("error: could not queue the request: \(error)")
+            return CLIExit.failure
+        }
+        exec.audit.record(AuditEvent(actor: "cli", action: "overseer.request", product: request.product, detail: "kind=\(kind.rawValue) source=\(source)"))
+        io.out("Queued. \(Brand.name) acts on it within a few seconds while it is open, or when it next starts.")
+        return CLIExit.ok
+    }
+
     private func issue(_ args: Arguments) -> Int32 {
         var positional = args.positional
         let action = ["add", "list"].contains(positional.first ?? "") ? positional.removeFirst() : "list"

@@ -130,6 +130,8 @@ enum SheetKind: Identifiable {
     case newProject
     case blueprint(UUID)
     case plan(productID: UUID, planID: UUID)
+    /// Sidebar groups ForgeMaster or a request suggested, for the person to accept.
+    case groupProposals
 
     var id: String {
         switch self {
@@ -157,6 +159,7 @@ enum SheetKind: Identifiable {
         case .newProject: "new-project"
         case .blueprint(let product): "blueprint-\(product)"
         case .plan(_, let plan): "plan-\(plan)"
+        case .groupProposals: "group-proposals"
         }
     }
 }
@@ -258,8 +261,8 @@ final class AppModel {
     var genesisScaffolds: [UUID: TerminalSession] = [:]
     /// Watches on the files setup agents write, by product.
     @ObservationIgnored var agentFileWatches: [UUID: Task<Void, Never>] = [:]
-    /// Claude Code plugins installed on this Mac, by name. nil until read.
-    var installedPlugins: Set<String>?
+    /// `claude plugin list --json`: every install, with its scope and project. nil until read.
+    var pluginRows: [SkillSuggestions.PluginRow]?
     /// Plugins being installed right now.
     var installingSkills: Set<String> = []
     /// When a product's skills last changed (installed, or chosen for it). An agent session started before that
@@ -348,6 +351,26 @@ final class AppModel {
     var sshProbeOutput: [String: SSHProbeResult] = [:]
     var revealed: [UUID: String] = [:]
     var now = Date.now
+    // Overseer: the plan tasks running in terminals here, what each is doing, and what the overseer did about it.
+    var taskRuns: [UUID: TaskRun] = [:]
+    var agentStates: [UUID: AgentStatus] = [:]
+    /// What the overseer suggests for a task whose plan does not continue on its own, by session.
+    var overseerSuggestions: [UUID: Failover.Decision] = [:]
+    var overseerLog: [OverseerEvent] = []
+    /// Sidebar groups ForgeMaster or a request suggested, waiting for the person.
+    var groupProposals: [ForgeMaster.GroupProposal] = []
+    var forgeMasterBusy = false
+    /// Board rows for snapshots, in place of live sessions.
+    var boardSample: [AgentBoardRow]?
+    @ObservationIgnored var overseerHandled: Set<String> = []
+    @ObservationIgnored var tailStamps: [UUID: (hash: Int, changed: Date)] = [:]
+    @ObservationIgnored var reviewSessions: [UUID: ReviewRun] = [:]
+    @ObservationIgnored var lastStatusData: Data?
+    @ObservationIgnored var overseerUsageAt: Date?
+    /// The last check command result for each task run, for the agent that fixes a failure.
+    @ObservationIgnored var checkResults: [UUID: TaskCheck.Result] = [:]
+    /// Set by the self-test to run ForgeMaster without a real agent.
+    @ObservationIgnored var forgeMasterRunner: (any ProcessRunning)?
 
     var saveTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
@@ -385,6 +408,7 @@ final class AppModel {
         if isSkillInstalled { _ = try? ForgeDeckSkill.install(in: ForgeDeckSkill.claudeSkills, cli: cliCommand) }
         if remoteSettings.enabled { startRemote(showTerminal: false) }
         watchIssueInbox()
+        startOverseer()
         pollTask = Task { [weak self] in
             // Local Git state first: it is cheap and works offline.
             await self?.refreshLocal()
@@ -564,7 +588,7 @@ final class AppModel {
         do { try PlanWorkspace.archive(checkpoints, product: latest) }
         catch { show("Could not preserve checkpoint history: \(error.localizedDescription)", isError: true) }
         planCheckpoints[product.id] = checkpoints
-        applyPlanProgress(PlanWorkspace.completionReports(checkpoints), to: product.id)
+        applyPlanProgress(PlanWorkspace.completionReports(gatedReports(checkpoints, productID: product.id)), to: product.id)
         resumePausedTasks(checkpoints, in: product.id)
         applyIssueReports(issueReports, to: product.id)
         if blueprintFiles[product.id] != blueprint { blueprintFiles[product.id] = blueprint }

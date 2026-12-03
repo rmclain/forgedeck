@@ -234,6 +234,10 @@ enum KitIcon: String {
     case tag = "tag"
     case checklist = "checklist"
     case memory = "brain"
+    case document = "doc.text"
+    case attach = "paperclip"
+    case queue = "list.number"
+    case handoff = "arrow.left.arrow.right"
 }
 
 struct Icon: View {

@@ -189,6 +189,12 @@ public struct GenesisRequest: Sendable, Equatable {
     public var skillsFirst = false
     /// The starter kit the kickoff prompt came from. Its skills are written to `.forgedeck/skills.json`.
     public var kit: StarterKit?
+    /// Files and folders the person added for reference. Copied into `.forgedeck/attachments`; not with a starter's
+    /// generator, which needs the folder to itself.
+    public var attachments: [String] = []
+
+    /// The attachments that are copied: none for a generator that wants an empty folder.
+    public var attachmentsToCopy: [String] { starter?.needsEmptyFolder == true ? [] : attachments }
 
     public init(name: String, idea: String, parent: String, folder: String, preference: String = "", starter: GenesisStarter? = nil,
                 useExistingFolder: Bool = false, initializeGit: Bool = true, group: String = "Products",
@@ -376,6 +382,14 @@ public enum ProjectGenesis {
                     wrote.append(relative)
                 }
             }
+            if !request.attachmentsToCopy.isEmpty {
+                try ProjectAttachments.copy(request.attachmentsToCopy, into: root.path, fileManager: fileManager)
+                wrote.append(ProjectAttachments.relativeFolder)
+                try keepAttachmentsOutOfGit(root, fileManager: fileManager)
+            }
+        } catch let problem as ProjectAttachments.Problem {
+            if created { removeIfOnlyOurs(root, wrote: wrote, fileManager: fileManager) }
+            throw GenesisError.filesystem(problem.description)
         } catch {
             if created { removeIfOnlyOurs(root, wrote: wrote, fileManager: fileManager) }
             throw GenesisError.filesystem("Could not create \(home(root.path)): \(error.localizedDescription)")
@@ -396,6 +410,16 @@ public enum ProjectGenesis {
             }
         }
         return GenesisCreation(path: root.path, createdFolder: created, gitInitialized: gitReady, wroteFiles: wrote.sorted(), notes: notes)
+    }
+
+    /// Adds the attachments folder to .gitignore, making the file if there is none. A line already there is kept.
+    static func keepAttachmentsOutOfGit(_ root: URL, fileManager: FileManager) throws {
+        let url = root.appending(path: ".gitignore")
+        let current = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        let lines = current.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !lines.contains(ProjectAttachments.gitignoreLine), !lines.contains(".forgedeck/"), !lines.contains(".forgedeck") else { return }
+        let text = current + (current.isEmpty || current.hasSuffix("\n") ? "" : "\n") + ProjectAttachments.gitignoreLine + "\n"
+        try Data(text.utf8).write(to: url, options: .atomic)
     }
 
     /// README, .gitignore, and the starter's own files, with placeholders filled in.
@@ -926,6 +950,7 @@ public enum GenesisPrompt {
         The idea, in my words:
         \(quoted(idea.isEmpty ? "(no description: ask me what it is for)" : idea))
 
+        \(ProjectAttachments.promptSection(ProjectAttachments.list(in: folder)).map { $0 + "\n\n" } ?? "")\
         \(preference.isEmpty ? "I have no stack in mind: recommend one." : "I would like to use: \(preference). Use it unless it clearly can't do the job, and say why if so.")
         Tools on this Mac: \(tools.isEmpty ? "none detected" : tools.joined(separator: ", ")).
 

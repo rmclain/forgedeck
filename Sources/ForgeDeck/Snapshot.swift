@@ -14,11 +14,48 @@ enum Snapshot {
         var prepare: @MainActor (AppModel) -> Void
     }
 
+    /// Agents board rows for the screenshot: one waiting on you, one out of usage with a switch suggested, one working.
+    static func sampleBoard(_ model: AppModel) -> [AgentBoardRow] {
+        let products = Array(model.products.prefix(3))
+        guard products.count == 3 else { return [] }
+        return [
+            AgentBoardRow(id: "a", productID: products[0].id, productName: products[0].name, planName: "Dark mode", stepID: "2", stepTitle: "Theme tokens",
+                          program: "codex", state: .outOfUsage(resetsAt: .now.addingTimeInterval(9_000)), since: .now.addingTimeInterval(-240), left: 0,
+                          suggestion: .switchTo(.init(program: "agy", left: 64, reason: "agy has 64% left")), isDemo: true),
+            AgentBoardRow(id: "b", productID: products[1].id, productName: products[1].name, planName: "Saved searches", stepID: "1", stepTitle: "Search index",
+                          program: "claude", state: .waitingOnYou("Keep the old index while the new one builds?"), since: .now.addingTimeInterval(-120), left: 41, isDemo: true),
+            AgentBoardRow(id: "c", productID: products[2].id, productName: products[2].name, planName: "Billing", stepID: "3", stepTitle: "Invoice emails",
+                          program: "agy", state: .working, since: .now.addingTimeInterval(-1_500), left: 72, isDemo: true),
+        ]
+    }
+
     static func shots(_ model: AppModel) -> [Shot] {
         let lumen = model.products.first { $0.slug == "lumen" } ?? model.products.first
         var shots: [Shot] = [
             Shot(name: "overview") { $0.route = .overview },
             Shot(name: "projects") { $0.route = .projects },
+            Shot(name: "overview-agents") { model in
+                model.route = .overview
+                model.sheet = nil
+                model.groupProposals = []
+                model.boardSample = sampleBoard(model)
+                model.overseerLog = [OverseerEvent(at: .now.addingTimeInterval(-600), text: "Lumen: Codex ran out of usage; continued with agy from a WIP commit")]
+                var settings = model.overseerSettings
+                if let plan = model.products.lazy.compactMap({ product in product.plans?.first.map { (product, $0) } }).first {
+                    settings.queue = [.init(productID: plan.0.id, planID: plan.1.id)]
+                    settings.queueStartsAt = Calendar.current.date(bySettingHour: 23, minute: 0, second: 0, of: .now)
+                    settings.queueActive = true
+                }
+                model.overseerSettings = settings
+            },
+            Shot(name: "sheet-group-proposals") { model in
+                model.boardSample = nil
+                model.overseerSettings = OverseerSettings()
+                model.groupProposals = model.products.prefix(3).enumerated().map { index, product in
+                    ForgeMaster.GroupProposal(productID: product.id, from: product.group, to: index == 0 ? "Client Work" : "Games")
+                }
+                model.sheet = .groupProposals
+            },
         ]
         if let product = lumen {
             for tab in ProductTab.allCases {
@@ -91,6 +128,13 @@ enum Snapshot {
                     FoundSkill(name: "template", summary: "A starting point for a new skill.", sources: ["template"], recommended: false),
                 ]))
             },
+            Shot(name: "sheet-skills-project") { model in
+                // A suggested skill installed for one product: into its folder, not the home folder.
+                model.agentHome = model.store.location.directory.appending(path: "snapshot-home")
+                model.sheet = .skills(SkillPlan(repository: "anthropics/skills", commit: "9f2c41e0b7d3", folder: model.store.location.directory.appending(path: "none"), skills: [
+                    FoundSkill(name: "frontend-design", summary: "Create distinctive, production-grade frontend interfaces that avoid generic AI aesthetics.", sources: ["skills/frontend-design"], recommended: true),
+                ], preselect: ["frontend-design"], projectFolder: model.store.location.directory.appending(path: "snapshot-project"), projectName: "Lumen"))
+            },
             Shot(name: "sheet-release-channel") { model in
                 if let lumen = model.products.first(where: { $0.slug == "lumen" }) { model.sheet = .releaseChannel(lumen.id) }
             },
@@ -116,6 +160,21 @@ enum Snapshot {
                 }
             },
             Shot(name: "secrets") { $0.route = .secrets },
+            Shot(name: "secrets-shared") { model in
+                // Definitions only: no Keychain item is written for a screenshot.
+                for (index, key) in ["ANTHROPIC_API_KEY", "DATABASE_URL", "OPENAI_API_KEY"].enumerated()
+                where !model.portfolio.variables.contains(where: { $0.key == key && $0.allowedTiers.count == 3 }) {
+                    var variable = VariableDefinition()
+                    variable.key = key
+                    variable.isSecret = true
+                    variable.credential = CredentialReference.keychain()
+                    variable.scope = index == 1 ? .product(lumen?.id ?? UUID()) : .global
+                    variable.allowedTiers = [.development, .staging, .production]
+                    variable.sharedWithProduction = index == 2 ? true : nil
+                    model.portfolio.variables.append(variable)
+                }
+                model.route = .secrets
+            },
             Shot(name: "activity") { $0.route = .activity },
             Shot(name: "production-context") { $0.route = .overview; $0.context = .production },
             Shot(name: "palette") { $0.context = .staging; $0.route = .overview; $0.paletteOpen = true },
@@ -129,8 +188,15 @@ enum Snapshot {
                 DispatchQueue.main.async { model.sheet = .addProduct }
             },
             Shot(name: "sheet-new-project") { $0.paletteOpen = false; NewProjectSheet.preset = nil; $0.sheet = .newProject },
-            Shot(name: "sheet-new-project-filled") { NewProjectSheet.preset = .agent; $0.sheet = .newProject },
-            Shot(name: "sheet-new-project-starter") { NewProjectSheet.preset = .starter; $0.sheet = .newProject },
+            Shot(name: "sheet-new-project-filled") { model in
+                NewProjectSheet.preset = .agent
+                NewProjectSheet.presetAttachments = [
+                    .init(path: "/tmp/Subscription Desk spec.pdf", bytes: 1_840_000, isFolder: false),
+                    .init(path: "/tmp/mockups", bytes: 6_200_000, isFolder: true),
+                ]
+                model.sheet = .newProject
+            },
+            Shot(name: "sheet-new-project-starter") { NewProjectSheet.preset = .starter; NewProjectSheet.presetAttachments = []; $0.sheet = .newProject },
             Shot(name: "sheet-new-project-kickoff") { NewProjectSheet.preset = .agent; NewProjectSheet.presetKickoff = true; $0.sheet = .newProject },
             Shot(name: "sheet-new-project-kit") { model in
                 NewProjectSheet.presetKickoff = false
@@ -140,7 +206,18 @@ enum Snapshot {
                 model.sheet = nil
                 DispatchQueue.main.async { model.sheet = .newProject }
             },
+            Shot(name: "sheet-new-project-kit-mismatch") { model in
+                // A Roblox idea with the Unity kit picked: the sheet offers to switch.
+                NewProjectSheet.presetKickoff = false
+                NewProjectSheet.preset = .agent
+                NewProjectSheet.presetKit = "unity-game"
+                NewProjectSheet.presetIdea = "Read through and create Wild Islands for Roblox: collect creatures and build your island."
+                NewProjectSheet.presetCategory = .games
+                model.sheet = nil
+                DispatchQueue.main.async { model.sheet = .newProject }
+            },
             Shot(name: "sheet-new-project-kit-web") { model in
+                NewProjectSheet.presetIdea = nil
                 // A website kit, with a design skill chosen.
                 NewProjectSheet.preset = .agent
                 NewProjectSheet.presetKit = "saas"

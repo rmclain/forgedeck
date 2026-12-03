@@ -579,6 +579,33 @@ private struct CLIHarness {
         #expect(harness.captured.stdout.contains("queued  Export drops the last row"))
     }
 
+    @Test func requestsQueueForTheAppAndAgentsReadsItsStatus() async throws {
+        let harness = try CLIHarness()
+        defer { harness.cleanUp() }
+        let location = StoreLocation(directory: harness.directory.appending(path: "data", directoryHint: .isDirectory))
+        let before = try Data(contentsOf: location.portfolioURL)
+        #expect(await harness.cli.run(["agents"]) == CLIExit.ok)
+        #expect(harness.captured.stdout.contains("No agent status yet"))
+        #expect(await harness.cli.run(["request", "switch", harness.slug, "agy", "--from", "remote"]) == CLIExit.ok)
+        #expect(await harness.cli.run(["request", "switch", harness.slug, "nobody"]) == CLIExit.usage)
+        #expect(await harness.cli.run(["request", "start-queue", "25:00"]) == CLIExit.usage)
+        #expect(await harness.cli.run(["request", "start-queue", "23:30"]) == CLIExit.ok)
+        #expect(await harness.cli.run(["request", "groups", "\(harness.slug)=Client work"]) == CLIExit.ok)
+        #expect(await harness.cli.run(["request", "dance"]) == CLIExit.usage)
+        let pending = OverseerInbox.pending(location).items.map(\.request)
+        #expect(pending.map(\.kind) == [.switchAgent, .startQueue, .groups])
+        #expect(pending[0].source == "remote" && pending[0].product == harness.slug && pending[0].agent == "agy")
+        #expect(pending[2].groups == [harness.slug: "Client work"])
+        #expect(try Data(contentsOf: location.portfolioURL) == before, "the app is the only writer")
+        #expect(harness.auditLog.read().contains { $0.action == "overseer.request" && $0.detail == "kind=switch source=remote" })
+
+        let status = OverseerStatus(written: .now, rows: [], usage: [.init(agent: "codex", left: 12, resets: nil)], queue: [], queueStarts: nil,
+                                    queueActive: false, recent: [])
+        try status.write(location)
+        #expect(await harness.cli.run(["agents"]) == CLIExit.ok)
+        #expect(harness.captured.stdout.contains("Codex: 12%"))
+    }
+
     @Test func issueAddNeedsTextAndARealProduct() async throws {
         let harness = try CLIHarness()
         defer { harness.cleanUp() }

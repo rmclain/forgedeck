@@ -503,6 +503,72 @@ extension AppModel {
         show("Deleted \(variable.key)")
     }
 
+    // MARK: Secrets shared with Production
+
+    /// Gives each secret a Production-only copy with the same value, and takes Production off the original.
+    /// A Keychain value is read once, after one Touch ID, and written to a new Keychain item; nothing else sees it.
+    /// The production copy can then be rotated on its own, and only it asks for Touch ID.
+    func splitSecrets(_ chosen: [VariableDefinition]) async {
+        let variables = chosen.compactMap { variable in portfolio.variables.first { $0.id == variable.id } }
+            .filter { $0.isSecret && $0.allowedTiers.contains(.production) && $0.allowedTiers.count > 1 }
+        guard !variables.isEmpty else { return }
+        let names = variables.map(\.key).joined(separator: ", ")
+        if variables.contains(where: { $0.credential?.origin == .keychain }), portfolio.settings.requireAuthForProductionSecrets, !Runtime.isAutomated {
+            guard await DeviceOwnerAuthorizer().confirm(reason: "copy \(variables.count == 1 ? "the production secret \(names)" : "\(variables.count) production secrets") into their own Production items") else {
+                record("variable.split", detail: "keys=\(names)", outcome: "denied")
+                show("Authentication was cancelled. Nothing was split.", isError: true)
+                return
+            }
+        }
+        var done: [String] = []
+        var failed: [String] = []
+        for variable in variables {
+            let (other, production) = VariableResolver.split(variable)
+            if let source = variable.credential, source.origin == .keychain, let target = production.credential {
+                do {
+                    let value = try await credentials.value(for: source)
+                    try keychain.write(value, locator: target.locator)
+                } catch {
+                    failed.append(variable.key)
+                    continue
+                }
+            }
+            guard let index = portfolio.variables.firstIndex(where: { $0.id == variable.id }) else { continue }
+            portfolio.variables[index] = other
+            portfolio.variables.insert(production, at: index + 1)
+            done.append(variable.key)
+            record("variable.split", product: product(variable.scope.productID), detail: "key=\(variable.key) scope=\(variable.scope.title)")
+        }
+        save()
+        if failed.isEmpty {
+            show(done.count == 1 ? "\(done[0]) now has its own Production copy. Rotate it there when you can."
+                 : "Split \(done.count) secrets. Each has its own Production copy now.")
+        } else {
+            show("Could not read \(failed.joined(separator: ", ")) from the Keychain, so \(failed.count == 1 ? "it was" : "they were") left as \(failed.count == 1 ? "it was" : "they were").", isError: true)
+        }
+    }
+
+    /// Makes a shared secret Production only, or takes Production off it.
+    func limitSecret(_ variable: VariableDefinition, productionOnly: Bool) {
+        guard let index = portfolio.variables.firstIndex(where: { $0.id == variable.id }) else { return }
+        portfolio.variables[index].allowedTiers = productionOnly ? [.production] : variable.allowedTiers.filter { $0 != .production }
+        portfolio.variables[index].sharedWithProduction = nil
+        portfolio.variables[index].updatedAt = .now
+        save()
+        record("variable.edit", product: product(variable.scope.productID), detail: "key=\(variable.key) tiers=\(productionOnly ? "production" : "no-production")")
+        show(productionOnly ? "\(variable.key) is for Production only now. Other environments no longer get it."
+             : "\(variable.key) no longer reaches Production. Add a Production copy if Production needs it.")
+    }
+
+    /// Keeps one secret for Production and other environments on purpose, and stops warning about it.
+    func keepSecretShared(_ variable: VariableDefinition, _ shared: Bool = true) {
+        guard let index = portfolio.variables.firstIndex(where: { $0.id == variable.id }) else { return }
+        portfolio.variables[index].sharedWithProduction = shared ? true : nil
+        save()
+        record("variable.edit", product: product(variable.scope.productID), detail: "key=\(variable.key) shared=\(shared)")
+        if shared { show("\(variable.key) stays shared with Production. Edit it to split it later.") }
+    }
+
     /// Shows a secret for a short time. Production values ask for Touch ID or the password first.
     func reveal(_ variable: VariableDefinition, copyOnly: Bool = false) {
         guard let credential = variable.credential else { return }

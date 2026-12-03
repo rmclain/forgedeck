@@ -57,8 +57,42 @@ import Testing
         // The Mac kit asks for updates the way ForgeDeck does them.
         #expect(mac?.prompt.contains("releases/latest") == true && mac?.prompt.contains("TeamIdentifier") == true)
         let roblox = StarterKit.find("roblox-game")
-        #expect(roblox?.skills.filter { $0.repo == "AshExplained/roblox-skills" }.isEmpty == false)
-        #expect(Set(roblox?.skills.filter { $0.repo == "gamedev-skills/awesome-gamedev-agent-skills" }.map(\.name) ?? []) == ["roblox-luau", "roblox-ui"])
+        #expect(roblox?.skills.filter { $0.repo == "AshExplained/roblox-skills" }.map(\.name) == ["roblox-game-development-lifecycle"])
+        #expect(roblox?.skills.filter { $0.repo == "TabooHarmony/roblox-brain" }.count == 10)
+    }
+
+    @Test func anIdeaForAnotherPlatformIsCaught() throws {
+        let unity = try #require(StarterKit.find("unity-game")), roblox = try #require(StarterKit.find("roblox-game"))
+        #expect(unity.platformMismatch(in: "Read through and create Wild Islands for Roblox.")?.id == "roblox-game")
+        #expect(roblox.platformMismatch(in: "A tower defense game made in Unity with C#")?.id == "unity-game")
+        #expect(roblox.platformMismatch(in: "An obby on Roblox, inspired by a Unity tutorial") == nil, "its own platform named too")
+        #expect(roblox.platformMismatch(in: "A game about community and teamwork") == nil, "unity inside a word is not Unity")
+        #expect(unity.platformMismatch(in: "A farming game with creatures to collect") == nil)
+    }
+
+    @Test func everyKickoffAsksBeforeMixingPlatforms() throws {
+        for kit in StarterKit.all {
+            let text = kit.kickoff(name: "X", idea: "Y")
+            #expect(text.hasSuffix(kit.platformCheck) && text.contains("stop and ask me which one I mean"), "\(kit.id)")
+            #expect(Set(kit.skills.map(\.name)).count == kit.skills.count, "\(kit.id) names one skill twice")
+        }
+    }
+
+    @Test func theRobloxKitIsLuauOnly() throws {
+        let kit = try #require(StarterKit.find("roblox-game"))
+        let text = kit.kickoff(name: "Islands", idea: "Islands")
+        #expect(kit.skills.allSatisfy { $0.name.hasPrefix("roblox-") } && kit.skills.allSatisfy { !$0.isPlugin })
+        #expect(text.contains("Not Unity") && text.contains("Rojo 7.7.1") && text.contains("--scope local"))
+        // roblox-brain is the core library. A skill of the same name from another library would give conflicting advice.
+        let brain = Set(kit.skills.filter { $0.repo == "TabooHarmony/roblox-brain" }.map(\.name))
+        #expect(brain.isSuperset(of: ["roblox-tooling", "roblox-luau", "roblox-ui", "roblox-studio-mcp", "roblox-debugging", "roblox-data"]))
+        #expect(!kit.skills.contains { ["EL4CTEO/roblox-skills", "gamedev-skills/awesome-gamedev-agent-skills"].contains($0.repo ?? "") })
+        // The note that makes agents load the skills goes into both agent files; v2 names are ruled out.
+        #expect(text.contains("Load every `roblox-*` skill that matches the task") && text.contains("`CLAUDE.md` and `AGENTS.md`"))
+        #expect(text.contains("roblox-luau-core") && text.contains("--skill <name>"))
+        // Every skill the prompt names is in the kit or offered as an add-on.
+        for name in ["roblox-architecture", "roblox-networking", "roblox-security", "roblox-input"] { #expect(text.contains("`\(name)`")) }
+        #expect(kit.skills.count <= 12, "the skills file holds at most 12")
     }
 
     @Test func theKickoffFillsTheNameAndTheIdea() {

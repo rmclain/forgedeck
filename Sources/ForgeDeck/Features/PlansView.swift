@@ -20,7 +20,9 @@ extension AppModel {
     }
 
     /// Starts the first unfinished task: in a fresh agent session, or typed into the agent terminal already open.
-    func startNextPlanTask(_ plan: FeaturePlan, in product: Product, note: String? = nil, inOpenTerminal: Bool = false) {
+    /// - program: the agent to start the task with, when the overseer picked one; else the agent the task last ran
+    ///   with, else the product's.
+    func startNextPlanTask(_ plan: FeaturePlan, in product: Product, note: String? = nil, inOpenTerminal: Bool = false, program chosen: String? = nil) {
         guard !product.isDemo, let current = self.plan(plan.id, in: product.id),
               let step = current.chosenSteps.first(where: { !$0.isDone }),
               let checkout = checkout(for: product) else { return }
@@ -42,9 +44,15 @@ extension AppModel {
             return show("No agent terminal is open for \(product.name). Use Start Next Task to open one.", isError: true)
         }
         guard savePlanWorkspace(current, checkout: checkout) else { return }
+        let program = chosen ?? step.agent.flatMap { ExecutableLocator.find($0) == nil ? nil : $0 } ?? portfolio.agentProgram(for: product)
         let run: UUID
-        do { run = try PlanWorkspace.prepareTask(current, step: step, folder: checkout.path, note: note) }
+        do { run = try PlanWorkspace.prepareTask(current, step: step, folder: checkout.path, note: note, base: GitHead.read(checkout.path), agent: program) }
         catch { return show("Could not start task: \(error.localizedDescription)", isError: true) }
+        updatePlan(current.id, in: product.id) { plan in
+            guard let index = plan.steps.firstIndex(where: { $0.id == step.id }) else { return }
+            plan.steps[index].agent = program == portfolio.agentProgram(for: product) && plan.steps[index].agent == nil ? nil : program
+            plan.steps[index].waitUntil = nil
+        }
         if inOpenTerminal, let open {
             open.view.pasteText(PlanWorkspace.taskLine(current, step: step))
             // The paste lands asynchronously; Return goes after it.
@@ -54,12 +62,17 @@ extension AppModel {
             }
             watchAgentFiles(product) { [weak open] in open?.isRunning == true }
             terminals.select(open)
+            let running = taskRuns[open.id]?.program ?? portfolio.agentProgram(for: product)
+            taskRuns[open.id] = TaskRun(productID: product.id, planID: current.id, stepID: step.id, program: running, run: run, sessionID: open.id)
             record("plan.task.start", product: product, detail: "task=\(step.id) into=running")
             return show("Sent task \(step.id) to the open \(AgentCatalog.name(portfolio.agentProgram(for: product))) terminal.")
         }
-        startSetupAgent(product, checkout: checkout,
-                        prompt: PlanWorkspace.taskPrompt(current, step: step, run: run, note: note),
-                        title: "Task: " + shortTitle(step.title), audit: "plan.task.start")
+        let session = startSetupAgent(product, checkout: checkout,
+                                      prompt: PlanWorkspace.taskPrompt(current, step: step, run: run, note: note),
+                                      title: "Task: " + shortTitle(step.title), audit: "plan.task.start", program: program)
+        if let session {
+            taskRuns[session.id] = TaskRun(productID: product.id, planID: current.id, stepID: step.id, program: program, run: run, sessionID: session.id)
+        }
     }
 
     /// True when an agent terminal for the product is open, so a task can be typed into it.
@@ -273,6 +286,18 @@ extension AppModel {
                           to: product.id)
     }
 
+    func setPlanOnLimit(_ plan: FeaturePlan, _ value: String?, in product: Product) {
+        guard !product.isDemo else { return }
+        updatePlan(plan.id, in: product.id) { $0.onLimit = value }
+        record("plan.onlimit", product: product, detail: value ?? "default")
+    }
+
+    func setPlanReview(_ plan: FeaturePlan, _ on: Bool, in product: Product) {
+        guard !product.isDemo else { return }
+        updatePlan(plan.id, in: product.id) { $0.review = on == overseerSettings.reviewTasks ? nil : on }
+        record("plan.review", product: product, detail: on ? "on" : "off")
+    }
+
     func setAutoContinue(_ plan: FeaturePlan, _ on: Bool, in product: Product) {
         guard !product.isDemo else { return }
         updatePlan(plan.id, in: product.id) { $0.autoContinue = on ? true : nil }
@@ -317,8 +342,10 @@ extension AppModel {
     /// Saves the person's choices, turns the left-out steps into issues, and marks the plan executing.
     /// Separate from sending so the self-test can use it.
     @discardableResult
-    func recordExecution(_ planID: UUID, in product: Product, skipped: Set<String>, notes: [String: String]) -> FeaturePlan? {
+    func recordExecution(_ planID: UUID, in product: Product, skipped: Set<String>, notes: [String: String],
+                         answers: [String: String] = [:]) -> FeaturePlan? {
         guard !product.isDemo, var plan = plan(planID, in: product.id), plan.phase == .ready else { return nil }
+        plan = FeaturePlans.applyAnswers(answers, to: plan)
         for index in plan.steps.indices {
             let id = plan.steps[index].id
             plan.steps[index].skipped = skipped.contains(id) ? true : nil
@@ -334,12 +361,14 @@ extension AppModel {
             if let index = product.plans?.firstIndex(where: { $0.id == planID }) { product.plans![index] = saved }
             if !leftOut.isEmpty { product.issues = leftOut + (product.issues ?? []) }
         }
-        record("plan.execute", product: product, detail: "steps=\(plan.chosenSteps.count) skipped=\(skipped.count)")
+        let asked = FeaturePlans.questionCount(plan)
+        record("plan.execute", product: product, detail: "steps=\(plan.chosenSteps.count) skipped=\(skipped.count) questions=\(asked.asked) answered=\(asked.answered)")
         return plan
     }
 
     /// Approves the selected tasks and starts a fresh session for the first unfinished task.
-    func executePlan(_ planID: UUID, in product: Product, skipped: Set<String>, notes: [String: String], note: String) {
+    func executePlan(_ planID: UUID, in product: Product, skipped: Set<String>, notes: [String: String], note: String,
+                     answers: [String: String] = [:]) {
         guard let checkout = checkout(for: product), let existing = self.plan(planID, in: product.id),
               savePlanWorkspace(existing, checkout: checkout) else { return }
         var durableNotes = notes
@@ -349,27 +378,37 @@ extension AppModel {
                 durableNotes[step.id] = [notes[step.id], "Overall: " + overall].compactMap { $0 }.joined(separator: "\n")
             }
         }
-        guard let plan = recordExecution(planID, in: product, skipped: skipped, notes: durableNotes) else {
+        guard let plan = recordExecution(planID, in: product, skipped: skipped, notes: durableNotes, answers: answers) else {
             return show("Tick at least one step to execute.", isError: true)
         }
+        // The task files carry the decisions, so they are written again with the answers in them.
+        guard savePlanWorkspace(plan, checkout: checkout) else { return }
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         startNextPlanTask(plan, in: product, note: trimmed)
         sheet = nil
     }
 
     /// Revise: sends the notes back and waits for a new version of the plan.
-    func revisePlan(_ planID: UUID, in product: Product, skipped: Set<String>, notes: [String: String], note: String) {
+    func revisePlan(_ planID: UUID, in product: Product, skipped: Set<String>, notes: [String: String], note: String,
+                    answers: [String: String] = [:]) {
         guard !product.isDemo, var plan = plan(planID, in: product.id), plan.phase == .ready else { return }
+        plan = FeaturePlans.applyAnswers(answers, to: plan)
         for index in plan.steps.indices {
             plan.steps[index].skipped = skipped.contains(plan.steps[index].id) ? true : nil
             plan.steps[index].note = notes[plan.steps[index].id].flatMap { $0.isEmpty ? nil : $0 }
         }
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let line = FeaturePlans.reviseMessage(plan, note: trimmed)
-        updatePlan(planID, in: product.id) {
-            $0.phase = .planning
-            $0.requestedAt = .now
-            $0.revisions = ($0.revisions ?? 0) + 1
+        let answeredSteps = plan.steps
+        updatePlan(planID, in: product.id) { plan in
+            plan.phase = .planning
+            plan.requestedAt = .now
+            plan.revisions = (plan.revisions ?? 0) + 1
+            // Kept so the person's answers show again if the new version asks the same questions.
+            for index in plan.steps.indices {
+                let id = plan.steps[index].id
+                plan.steps[index].questions = answeredSteps.first { $0.id == id }?.questions
+            }
         }
         if let revised = self.plan(planID, in: product.id), let checkout = checkout(for: product) {
             guard savePlanWorkspace(revised, checkout: checkout) else { return }
@@ -532,6 +571,22 @@ struct PlanRows: View {
                     Button("Send Next Task to Open Terminal") { model.startNextPlanTask(plan, in: product, inOpenTerminal: true) }
                         .disabled(!model.hasOpenAgentTerminal(product))
                 }
+                if OverseerQueue.isQueueable(plan) {
+                    if model.isQueued(plan.id) {
+                        Button("Remove from Queue") { model.unqueue(plan.id) }
+                    } else {
+                        Button("Add to Queue") { model.queuePlan(plan, in: product) }
+                    }
+                }
+                if plan.phase == .ready || plan.phase == .executing {
+                    Picker("When the Agent Runs Out", selection: Binding(get: { plan.onLimit ?? "" },
+                                                                        set: { model.setPlanOnLimit(plan, $0.isEmpty ? nil : $0, in: product) })) {
+                        Text("Default: \(model.overseerSettings.limitAction.title)").tag("")
+                        ForEach(OverseerSettings.OnLimit.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                    }
+                    Toggle("Review Each Task with Another Agent", isOn: Binding(get: { plan.review ?? model.overseerSettings.reviewTasks },
+                                                                                 set: { model.setPlanReview(plan, $0, in: product) }))
+                }
                 Button(plan.phase == .done ? "Mark Open" : "Mark Done") { model.setPlanDone(plan, plan.phase != .done, in: product) }
                 Divider()
                 Button("Delete", role: .destructive) { model.deletePlan(plan, from: product) }
@@ -607,7 +662,15 @@ struct PlanRows: View {
                         Text(step.title).kitType(.label, step.isSkipped || step.isDone ? Ink.text3 : Ink.text)
                             .strikethrough(step.isSkipped, color: Ink.text3).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: Space.sm)
+                        if step.id == next, !step.isDone, let agent = step.agent {
+                            Text(AgentCatalog.name(agent)).kitType(.meta, Ink.text3).lineLimit(1).fixedSize()
+                        }
                         Text(status.words).kitType(.meta, Ink.tone(status.tone)).lineLimit(1).fixedSize()
+                        if step.id == next, step.gate?.verify == .failed, !step.isDone {
+                            Button("Send Back") { model.sendBackFailedCheck(plan, step: step, in: product) }
+                                .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                                .help("Start task \(step.id) again with the failed check's output, so its agent fixes the cause")
+                        }
                         if step.id == next, status.words == "Next" {
                             Button("Start") { model.startNextPlanTask(plan, in: product) }
                                 .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
@@ -623,10 +686,23 @@ struct PlanRows: View {
                     }
                     .accessibilityElement(children: .combine)
                     .help(status.help ?? step.title)
+                    if let line = overseerLine(step) {
+                        Text(line).kitType(.meta, Ink.text3).lineLimit(2).padding(.leading, Space.xl)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }
         .padding(.top, Space.xs)
+    }
+
+    /// The task's check and review, else the overseer's latest note on it.
+    private func overseerLine(_ step: FeaturePlan.Step) -> String? {
+        if let gate = step.gate?.line { return gate }
+        if step.reviewOf != nil, !step.isDone { return "Added by the review of task \(step.reviewOf ?? "")" }
+        guard !step.isDone, let last = step.overseerNotes?.last else { return nil }
+        if let until = step.waitUntil { return "Waiting for the usage reset, \(RelativeTime.short(until, now: model.now))" }
+        return last
     }
 
     private func taskStatus(_ step: FeaturePlan.Step, in plan: FeaturePlan, next: String?) -> (words: String, tone: Tone, help: String?) {
@@ -646,6 +722,11 @@ struct PlanRows: View {
             case .paused: return ("Paused", .muted, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
             case .completed:
                 if let why = PlanWorkspace.notCounted(checkpoint) { return ("Reported done, not counted", .warn, "Not counted because \(why).") }
+                if let gate = step.gate, gate.run == checkpoint.run {
+                    if gate.verify == .running { return ("Checking", .accent, gate.verifySummary) }
+                    if gate.verify == .failed { return ("Check failed", .err, gate.verifySummary) }
+                    if gate.review == .running { return ("In review", .accent, gate.reviewSummary) }
+                }
                 return ("Done", .ok, nil)
             }
         }
@@ -686,6 +767,10 @@ struct PlanSheet: View {
     @State private var skipped: Set<String> = []
     @State private var notes: [String: String] = [:]
     @State private var noting: Set<String> = []
+    /// Answers to the steps' questions, by `FeaturePlans.answerKey`. A missing or empty one keeps the prediction.
+    @State private var answers: [String: String] = [:]
+    /// Questions where the person is typing an answer of their own.
+    @State private var writing: Set<String> = []
     @State private var note = ""
     @State private var loaded = false
     @State private var adding = false
@@ -716,15 +801,15 @@ struct PlanSheet: View {
                         .buttonStyle(.kit(.ghost)).disabled(product.isDemo)
                         .help("Delete this plan. Nothing in the code changes.")
                     Spacer(minLength: Space.sm)
-                    Button("Revise") { model.revisePlan(plan.id, in: product, skipped: skipped, notes: notes, note: note) }
+                    Button("Revise") { model.revisePlan(plan.id, in: product, skipped: skipped, notes: notes, note: note, answers: answers) }
                         .buttonStyle(.kit(.secondary)).disabled(product.isDemo)
                         .help("Send your notes and unticked steps back to \(agent) for a new version")
                     Button("Approve & Start Next Task") {
-                        model.executePlan(plan.id, in: product, skipped: skipped, notes: notes, note: note)
+                        model.executePlan(plan.id, in: product, skipped: skipped, notes: notes, note: note, answers: answers)
                     }
                     .buttonStyle(.kit(.primary)).keyboardShortcut(.defaultAction)
                     .disabled(product.isDemo || chosen == 0)
-                    .help("Send the ticked steps and your notes to \(agent)")
+                    .help("Send the ticked steps, your notes, and your answers to \(agent). Questions you left keep \(agent)'s prediction.")
                 } else if plan?.phase == .executing, let plan, let product {
                     Button("Close") { model.sheet = nil }.buttonStyle(.kit(.ghost))
                     Toggle("Continue automatically", isOn: Binding(get: { plan.autoContinue == true },
@@ -755,13 +840,23 @@ struct PlanSheet: View {
             skipped = Set(plan.steps.filter(\.isSkipped).map(\.id))
             notes = Dictionary(uniqueKeysWithValues: plan.steps.compactMap { step in step.note.map { (step.id, $0) } })
             noting = Set(notes.keys)
+            for step in plan.steps {
+                for (index, question) in (step.questions ?? []).enumerated() {
+                    guard let answer = question.answer else { continue }
+                    let key = FeaturePlans.answerKey(step: step.id, index: index)
+                    answers[key] = answer
+                    if !question.options.contains(answer) { writing.insert(key) }
+                }
+            }
         }
     }
 
     private func message(_ plan: FeaturePlan, agent: String) -> String {
         switch plan.phase {
         case .planning: "Waiting for \(agent) to write the plan."
-        case .ready: "\(agent)'s plan. Nothing changes until you execute it. Untick steps you don't want; add a note to any step."
+        case .ready: FeaturePlans.questionCount(plan).asked > 0
+            ? "\(agent)'s plan, with its predictions for the decisions each step makes on its own. Answer the ones you care about; the rest go ahead as predicted. Nothing changes until you approve."
+            : "\(agent)'s plan. Nothing changes until you execute it. Untick steps you don't want; add a note to any step."
         case .executing: "\(agent) is working through it: \(plan.progress.done) of \(plan.progress.total) steps done."
         case .done: "Done \((plan.doneAt ?? plan.createdAt).formatted(.relative(presentation: .named)))."
         }
@@ -781,7 +876,7 @@ struct PlanSheet: View {
                 }
             }
             if let summary = plan.summary { Text(summary).kitType(.body, Ink.text).fixedSize(horizontal: false, vertical: true) }
-            group(reviewing ? "Steps · \(plan.steps.count - skipped.count) of \(plan.steps.count) ticked" : "Steps") {
+            group(reviewing ? "Steps · \(plan.steps.count - skipped.count) of \(plan.steps.count) ticked" + questionsLabel(plan) : "Steps") {
                 VStack(spacing: 0) {
                     ForEach(plan.steps) { step in
                         stepRow(step, reviewing: reviewing, disabled: product.isDemo, plan: plan, product: product)
@@ -799,6 +894,57 @@ struct PlanSheet: View {
                 }
             }
         }
+    }
+
+    /// " · 2 of 5 predictions changed", or nothing when the plan asks no questions.
+    private func questionsLabel(_ plan: FeaturePlan) -> String {
+        let keys = plan.steps.flatMap { step in (step.questions ?? []).indices.map { (FeaturePlans.answerKey(step: step.id, index: $0), step.questions![$0]) } }
+        guard !keys.isEmpty else { return "" }
+        let changed = keys.filter { key, question in
+            let answer = (answers[key] ?? "").trimmingCharacters(in: .whitespaces)
+            return !answer.isEmpty && answer.caseInsensitiveCompare(question.prediction) != .orderedSame
+        }.count
+        return " · \(changed) of \(AppModel.count(keys.count, "prediction")) changed"
+    }
+
+    /// One decision the step makes on its own: the question, the agent's prediction (picked unless changed), other
+    /// choices, and an answer of the person's own. Read-only once the plan runs.
+    private func questionRow(_ question: FeaturePlan.Question, key: String, reviewing: Bool, disabled: Bool) -> some View {
+        let answer = (answers[key] ?? "").trimmingCharacters(in: .whitespaces)
+        let picked = answer.isEmpty ? question.prediction : answer
+        return VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                Icon(.question, size: 11).foregroundStyle(Ink.accent)
+                Text(question.question).kitType(.label, Ink.text).fixedSize(horizontal: false, vertical: true)
+            }
+            if reviewing {
+                FlowLayout(spacing: Space.xs) {
+                    ForEach(question.options, id: \.self) { option in
+                        let short = option.count > 60 ? String(option.prefix(59)) + "…" : option
+                        FilterChip(label: option == question.prediction ? "\(short) · predicted" : short,
+                                   selected: !writing.contains(key) && picked.caseInsensitiveCompare(option) == .orderedSame) {
+                            writing.remove(key)
+                            answers[key] = option == question.prediction ? nil : option
+                        }
+                        .disabled(disabled)
+                        .help((option == question.prediction ? "What the agent does if you leave it: " : "Choose instead of the prediction: ") + option)
+                    }
+                    FilterChip(label: "Other…", selected: writing.contains(key)) { writing.insert(key) }
+                        .disabled(disabled).help("Write your own answer")
+                }
+                if writing.contains(key) {
+                    KitField(placeholder: "Your answer. Empty keeps the prediction.", text: Binding(get: { answers[key] ?? "" }, set: { answers[key] = $0 }))
+                        .disabled(disabled)
+                }
+            } else {
+                Text(question.isAnswered ? "You decided: \(question.outcome)" : "Predicted: \(question.outcome)")
+                    .kitType(.meta, question.isAnswered ? Ink.text2 : Ink.text3).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(Space.sm).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ink.accent.soft(0.05), in: RoundedRectangle(cornerRadius: Metric.controlRadius, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Question: \(question.question). Predicted: \(question.prediction)")
     }
 
     private func phaseLabel(_ plan: FeaturePlan) -> String {
@@ -883,6 +1029,11 @@ struct PlanSheet: View {
                 else if let detail = step.detail { Text(detail).kitType(.meta, Ink.text2).fixedSize(horizontal: false, vertical: true) }
                 if let files = step.files, !files.isEmpty {
                     Text(files.joined(separator: "  ")).kitType(.monoSmall, Ink.text3).lineLimit(2)
+                }
+                if !isSkipped || !reviewing, let questions = step.questions, !questions.isEmpty {
+                    ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
+                        questionRow(question, key: FeaturePlans.answerKey(step: step.id, index: index), reviewing: reviewing, disabled: disabled)
+                    }
                 }
                 if reviewing, noting.contains(step.id) {
                     KitField(placeholder: "Note for this step", text: Binding(get: { notes[step.id] ?? "" }, set: { notes[step.id] = $0 }))

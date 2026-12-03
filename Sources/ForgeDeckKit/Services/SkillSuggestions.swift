@@ -164,7 +164,14 @@ public enum SkillSuggestions {
         return entries.filter { !known.contains($0.name) }.map(check)
     }
 
-    /// Skill folder names (holding a SKILL.md) in Claude Code's and the shared agents' skills folders.
+    /// Skills a session in the project loads: the project's own `.claude/skills` and `.agents/skills`, and the
+    /// person's user folders (skills added outside ForgeDeck still reach every project).
+    public static func installedSkills(home: URL, project: URL?) -> Set<String> {
+        installedSkills(home: home).union(project.map { installedSkills(home: $0) } ?? [])
+    }
+
+    /// Skill folder names (holding a SKILL.md) in Claude Code's and the shared agents' skills folders under `home`.
+    /// `home` is the user's home folder, or a project folder for the skills installed in that project.
     public static func installedSkills(home: URL) -> Set<String> {
         var names = Set<String>()
         for target in SkillTarget.allCases {
@@ -180,19 +187,46 @@ public enum SkillSuggestions {
 
     public static let listArguments = ["plugin", "list", "--json"]
 
-    /// Plugin names `claude plugin list --json` reports as installed and enabled.
-    public static func installedPlugins(fromListJSON data: Data) -> Set<String> {
-        struct Row: Decodable { var id: String; var enabled: Bool? }
-        guard let rows = try? JSONDecoder().decode([Row].self, from: data) else { return [] }
-        return Set(rows.filter { $0.enabled != false }.compactMap { $0.id.split(separator: "@").first.map(String.init) })
+    /// One row of `claude plugin list --json`.
+    public struct PluginRow: Decodable, Sendable, Hashable {
+        public var id: String
+        public var enabled: Bool?
+        /// user, project, or local. Older Claude Code versions leave it out.
+        public var scope: String?
+        /// The project folder of a project- or local-scope install.
+        public var projectPath: String?
+        public var name: String { id.split(separator: "@").first.map(String.init) ?? id }
     }
 
-    /// `claude plugin install`, user scope. A configured marketplace goes by name, a GitHub one with --marketplace.
-    /// No -y: a plugin that runs a command to install is left for a terminal, where the person sees the command.
+    public static func pluginRows(fromListJSON data: Data) -> [PluginRow] {
+        (try? JSONDecoder().decode([PluginRow].self, from: data)) ?? []
+    }
+
+    /// Plugin names `claude plugin list --json` reports as installed and enabled.
+    public static func installedPlugins(fromListJSON data: Data) -> Set<String> {
+        Set(pluginRows(fromListJSON: data).filter { $0.enabled != false }.map(\.name))
+    }
+
+    /// Plugins a session in one of `folders` loads: the ones installed for that project (project or local scope),
+    /// and the ones the person installed for every project outside ForgeDeck.
+    public static func installedPlugins(_ rows: [PluginRow], folders: [String]) -> Set<String> {
+        let wanted = Set(folders.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+        return Set(rows.filter { row in
+            switch row.scope {
+            case "project", "local": row.projectPath.map { wanted.contains(URL(fileURLWithPath: $0).standardizedFileURL.path) } ?? false
+            default: row.enabled != false
+            }
+        }.map(\.name))
+    }
+
+    /// `claude plugin install` for one project: project scope, run in the project's folder, so it lands in that
+    /// folder's `.claude/settings.json` and no other project loads it. A configured marketplace goes by name, a GitHub
+    /// one with --marketplace. No -y: a plugin that runs a command to install is left for a terminal, where the
+    /// person sees the command.
     public static func installArguments(plugin: String, marketplace: String) -> [String] {
         marketplace.contains("/")
-            ? ["plugin", "install", plugin, "--marketplace", marketplace, "--scope", "user"]
-            : ["plugin", "install", "\(plugin)@\(marketplace)", "--scope", "user"]
+            ? ["plugin", "install", plugin, "--marketplace", marketplace, "--scope", "project"]
+            : ["plugin", "install", "\(plugin)@\(marketplace)", "--scope", "project"]
     }
 
     // MARK: The prompt
@@ -211,8 +245,9 @@ public enum SkillSuggestions {
 
     /// What is installed and already decided, as bullet lines for a prompt.
     static func knownLines(_ product: Product, installedSkills: [String], installedPlugins: Set<String>) -> [String] {
-        var facts = ["- Skills installed on this Mac: " + (installedSkills.isEmpty ? "none" : installedSkills.sorted().joined(separator: ", ")),
-                     "- Claude Code plugins installed: " + (installedPlugins.isEmpty ? "none" : installedPlugins.sorted().joined(separator: ", "))]
+        var facts = ["- Skills this project already loads: " + (installedSkills.isEmpty ? "none" : installedSkills.sorted().joined(separator: ", ")),
+                     "- Claude Code plugins this project already loads: " + (installedPlugins.isEmpty ? "none" : installedPlugins.sorted().joined(separator: ", ")),
+                     "- \(Brand.name) installs what is chosen into this project only: skills into its `.claude/skills`, plugins with project scope. Never install anything for every project."]
         let chosen = (product.agentSkills ?? []).filter { !$0.isDismissed }.map(\.id)
         if !chosen.isEmpty { facts.append("- Already chosen for this product: " + chosen.joined(separator: ", ")) }
         let dismissed = (product.agentSkills ?? []).filter(\.isDismissed).map(\.id)

@@ -99,6 +99,51 @@ import Testing
         #expect(product.primaryCheckout?.path == creation.path)
     }
 
+    @Test func attachedFilesAreCopiedKeptOutOfGitAndNamedInThePlan() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let picked = root.appending(path: "picked")
+        try FileManager.default.createDirectory(at: picked.appending(path: "mockups"), withIntermediateDirectories: true)
+        try Data("spec".utf8).write(to: picked.appending(path: "spec.md"))
+        try Data("png".utf8).write(to: picked.appending(path: "mockups/home.png"))
+        try FileManager.default.createSymbolicLink(at: picked.appending(path: "mockups/escape"), withDestinationURL: URL(fileURLWithPath: "/etc"))
+        var request = GenesisRequest(name: "Desk", idea: "A desk.", parent: root.path, folder: "desk")
+        request.attachments = [picked.appending(path: "spec.md").path, picked.appending(path: "mockups").path]
+        let creation = try await ProjectGenesis.create(request, existing: [], runner: FakeRunner(result: ProcessResult(exitCode: 0)), git: nil)
+        let folder = URL(fileURLWithPath: creation.path).appending(path: ProjectAttachments.relativeFolder)
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "spec.md").path))
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "mockups/home.png").path))
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "mockups/escape").path), "links are left out")
+        #expect(FileManager.default.fileExists(atPath: picked.appending(path: "spec.md").path), "the original stays")
+        let ignore = try String(contentsOf: URL(fileURLWithPath: creation.path).appending(path: ".gitignore"), encoding: .utf8)
+        #expect(ignore.contains(ProjectAttachments.gitignoreLine))
+        #expect(ProjectAttachments.list(in: creation.path) == ["mockups", "spec.md"])
+        let product = ProjectGenesis.product(for: request, creation: creation, existing: [])
+        let prompt = GenesisPrompt.plan(product, folder: creation.path, tools: [], cli: "forgedeck")
+        #expect(prompt.contains("## Attached files") && prompt.contains(".forgedeck/attachments/spec.md"))
+    }
+
+    @Test func attachmentsAreCheckedBeforeAnythingIsCopied() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("a".utf8).write(to: root.appending(path: "a.txt"))
+        try FileManager.default.createSymbolicLink(at: root.appending(path: "link"), withDestinationURL: root.appending(path: "a.txt"))
+        #expect(throws: ProjectAttachments.Problem.link("link")) { try ProjectAttachments.item(at: root.appending(path: "link").path) }
+        #expect(throws: ProjectAttachments.Problem.missing("gone.pdf")) { try ProjectAttachments.item(at: root.appending(path: "gone.pdf").path) }
+        let one = try ProjectAttachments.item(at: root.appending(path: "a.txt").path)
+        #expect(try ProjectAttachments.adding([one, one], to: [one]).get().count == 1, "the same file once")
+        let many = (0...ProjectAttachments.maxItems).map { ProjectAttachments.Item(path: "/x/\($0)", bytes: 1, isFolder: false) }
+        #expect(throws: ProjectAttachments.Problem.tooMany) { try ProjectAttachments.adding(many, to: []).get() }
+        let huge = ProjectAttachments.Item(path: "/x/big", bytes: ProjectAttachments.maxTotalBytes + 1, isFolder: false)
+        #expect((try? ProjectAttachments.adding([huge], to: []).get()) == nil)
+        // A generator that wants an empty folder gets no attachments.
+        var request = GenesisRequest(name: "Web", idea: "", parent: root.path, folder: "web", starter: GenesisStarter.find("nextjs"))
+        request.attachments = [root.appending(path: "a.txt").path]
+        #expect(request.attachmentsToCopy.isEmpty)
+        let names = try ProjectAttachments.copy([root.appending(path: "a.txt").path, root.appending(path: "a.txt").path], into: root.appending(path: "p").path)
+        #expect(names == ["a.txt", "a 2.txt"], "a taken name gets a number")
+    }
+
     @Test func createKeepsExistingFilesAndLeavesAGeneratorsFolderEmpty() async throws {
         let root = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -344,7 +389,7 @@ import Testing
         let review = try #require(prompt.range(of: "6. Tell me your recommendation and the skills"))
         #expect(skills.lowerBound < review.lowerBound, "skills are suggested in planning, before the person approves")
         #expect(prompt.contains(SkillSuggestions.relativePath) && prompt.contains("forgedeck skills check \(product.slug)"))
-        #expect(prompt.contains("Skills installed on this Mac: swift-swiftui") && prompt.contains("plugins installed: bama"))
+        #expect(prompt.contains("Skills this project already loads: swift-swiftui") && prompt.contains("plugins this project already loads: bama"))
         #expect(prompt.contains("Project setup › Skills") && prompt.contains("Suggest only; install nothing"))
         #expect(prompt.contains("E. Use the skills chosen"))
         let message = GenesisPrompt.approvalMessage(stack: "Next.js\nrm -rf", note: "line\rtwo")

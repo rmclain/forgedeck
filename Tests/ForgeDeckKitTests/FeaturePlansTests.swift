@@ -204,6 +204,83 @@ import Testing
         #expect(!revise.contains("\n") && revise.contains("fewer steps.") && revise.contains("same plan ID"))
     }
 
+    // MARK: Predictions
+
+    private func questionFile(_ plan: FeaturePlan) -> Data {
+        file(plan, steps: """
+        [{"id": "1", "title": "Theme switch", "questions": [
+            {"question": "Where does the switch go?", "prediction": "Settings page", "choices": ["Toolbar", "Settings page", "  "]},
+            {"question": "Follow the system setting?", "prediction": "Yes"}]},
+         {"id": "2", "title": "Dark palette"}]
+        """)
+    }
+
+    @Test func eachStepCarriesItsQuestionsWithPredictions() throws {
+        let parsed = FeaturePlans.parse(questionFile(plan()), written: asked)
+        #expect(parsed.isUsable)
+        let questions = try #require(parsed.steps[0].questions)
+        #expect(questions.count == 2 && questions[0].prediction == "Settings page" && questions[0].choices == ["Toolbar", "Settings page"])
+        #expect(questions[0].options == ["Settings page", "Toolbar"], "the prediction first, no repeats")
+        #expect(parsed.steps[1].questions == nil)
+    }
+
+    @Test func aQuestionNeedsAPredictionAndAFewOnly() {
+        let missing = FeaturePlans.parse(file(plan(), steps: """
+        [{"id": "1", "title": "a", "questions": [{"question": "Which?"}]}]
+        """), written: asked)
+        #expect(!missing.isUsable && missing.problems.contains { $0.contains("without a prediction") })
+        let many = (1...4).map { #"{"question": "Q\#($0)?", "prediction": "P"}"# }.joined(separator: ",")
+        let tooMany = FeaturePlans.parse(file(plan(), steps: #"[{"id": "1", "title": "a", "questions": [\#(many)]}]"#), written: asked)
+        #expect(tooMany.problems.contains { $0.contains("more than 3 questions") })
+    }
+
+    @Test func answersReplacePredictionsAndReachTheTask() throws {
+        var plan = plan()
+        plan = try #require(FeaturePlans.applyFiles([FeaturePlans.parse(questionFile(plan), written: asked)], to: [plan]).plans.first)
+        let answered = FeaturePlans.applyAnswers([FeaturePlans.answerKey(step: "1", index: 0): "Toolbar",
+                                                  FeaturePlans.answerKey(step: "1", index: 1): "yes"], to: plan)
+        let questions = try #require(answered.steps[0].questions)
+        #expect(questions[0].answer == "Toolbar" && questions[0].outcome == "Toolbar")
+        #expect(questions[1].answer == nil && questions[1].outcome == "Yes", "repeating the prediction keeps it")
+        #expect(FeaturePlans.questionCount(answered) == (2, 1))
+        let lines = try #require(answered.steps[0].decisionLines)
+        #expect(lines.contains("The person decided: Toolbar") && lines.contains("Go with the prediction") && lines.contains("Yes"))
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: "fd-plan-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try PlanWorkspace.save(answered, folder: folder.path)
+        let task = try String(contentsOf: folder.appending(path: PlanWorkspace.path(answered) + "/tasks/task-1.md"), encoding: .utf8)
+        #expect(task.contains("## Decisions") && task.contains("The person decided: Toolbar"))
+        #expect(PlanWorkspace.taskPrompt(answered, step: answered.steps[0], run: UUID()).contains("Follow the task file's Decisions"))
+        #expect(FeaturePlans.reviseMessage(answered, note: "").contains("Where does the switch go? → Toolbar"))
+        #expect(FeaturePlans.executeMessage(answered, note: nil).contains("step 1: Follow the system setting? → Yes"))
+    }
+
+    @Test func aRevisionKeepsAnswersToTheSameQuestion() throws {
+        var plan = plan()
+        plan = try #require(FeaturePlans.applyFiles([FeaturePlans.parse(questionFile(plan), written: asked)], to: [plan]).plans.first)
+        plan = FeaturePlans.applyAnswers([FeaturePlans.answerKey(step: "1", index: 0): "Toolbar"], to: plan)
+        plan.phase = .planning
+        plan.requestedAt = asked.addingTimeInterval(60)
+        let revised = FeaturePlans.parse(questionFile(plan), written: asked.addingTimeInterval(90))
+        let ready = try #require(FeaturePlans.applyFiles([revised], to: [plan]).plans.first)
+        #expect(ready.steps[0].questions?[0].answer == "Toolbar" && ready.steps[0].questions?[1].answer == nil)
+    }
+
+    @Test func thePlanPromptAsksForPredictionsPerStep() {
+        let plan = plan()
+        let prompt = FeaturePlans.planPrompt(plan, issue: nil, product: Product(name: "Acme"))
+        #expect(prompt.contains("\"prediction\"") && prompt.contains("no one watching") && prompt.contains("0 to 3 questions"))
+    }
+
+    @Test func plansSavedBeforeQuestionsLoad() throws {
+        let data = try JSONEncoder().encode(FeaturePlan.Step(id: "1", title: "a"))
+        var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        json.removeValue(forKey: "questions")
+        let step = try JSONDecoder().decode(FeaturePlan.Step.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(step.questions == nil && step.decisionLines == nil)
+    }
+
     @Test func demoPlansAreLabelledDemo() {
         let lumen = DemoFixtures.products().first { $0.slug == "lumen" }
         #expect(lumen?.isDemo == true && lumen?.plans?.contains { $0.phase == .ready } == true)

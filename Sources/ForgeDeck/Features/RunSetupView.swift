@@ -27,21 +27,28 @@ extension AppModel {
 
     /// Starts the chosen agent with a first message, in ForgeDeck's terminal or the preferred one.
     /// The product is refreshed when an in-app session ends, so proposals it wrote appear at once.
-    func startSetupAgent(_ product: Product, checkout: LocalCheckout, prompt: String, title: String, audit: String) {
-        let program = portfolio.agentProgram(for: product)
+    /// - program: the agent to start instead of the product's own (the overseer hands a task to another agent).
+    /// Returns the in-app session, when the agent runs inside ForgeDeck.
+    @discardableResult
+    func startSetupAgent(_ product: Product, checkout: LocalCheckout, prompt: String, title: String, audit: String,
+                         program chosen: String? = nil) -> TerminalSession? {
+        let program = chosen ?? portfolio.agentProgram(for: product)
         guard let url = ExecutableLocator.find(program) else {
-            return show("\(AgentCatalog.name(program)) is not installed. Choose another agent in Settings › Agents.", isError: true)
+            show("\(AgentCatalog.name(program)) is not installed. Choose another agent in Settings › Agents.", isError: true)
+            return nil
         }
         let bundle: AgentContextBundle
         do {
             bundle = try AgentContextBundle.write(for: product, checkout: checkout, portfolio: portfolio, cache: cache, location: contextLocation, mcp: mcpInfo(product))
         } catch {
-            return show("Could not write the context file: \(error.localizedDescription)", isError: true)
+            show("Could not write the context file: \(error.localizedDescription)", isError: true)
+            return nil
         }
         let argv = bundle.command(program: url, model: portfolio.agentModel(for: product, program: program), message: prompt)
         if terminalsInApp {
             guard var launch = TerminalLaunch.command(argv, kind: .agent, title: "\(title) · \(product.name)", in: checkout.path) else {
-                return show("\(AgentCatalog.name(program)) could not be started.", isError: true)
+                show("\(AgentCatalog.name(program)) could not be started.", isError: true)
+                return nil
             }
             launch.banner = bundle.banner(product: product.name, program: program)
             let session = terminals.open(launch, productID: product.id, checkoutID: checkout.id)
@@ -52,7 +59,7 @@ extension AppModel {
             watchAgentFiles(product) { [weak session] in session?.isRunning == true }
             self.session(program, product: product, checkout: checkout, command: audit)
             record(audit, product: product, detail: "agent=\(program) checkout=\(checkout.name)")
-            return
+            return session
         }
         Task {
             let outcome = await launcher.run(command: argv, in: checkout.path, terminalBundleID: terminalForCommands)
@@ -63,6 +70,7 @@ extension AppModel {
             }
             report(outcome, success: "Started \(AgentCatalog.name(program)) for \(title.lowercased()) in \(product.name).")
         }
+        return nil
     }
 
     /// Opens the review, reading the folder first so a file the agent just wrote is included.

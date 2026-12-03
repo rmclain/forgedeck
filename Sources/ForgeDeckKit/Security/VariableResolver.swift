@@ -124,14 +124,54 @@ public enum VariableResolver {
     /// Definitions that warn the user: a secret that also resolves outside production
     /// while being used by a production environment, or a key defined twice at one scope.
     public static func warnings(_ variables: [VariableDefinition]) -> [String] {
+        (duplicates(variables) + sharedWithProduction(variables).map {
+            "\($0.key) is a secret allowed in Production and in other environments. Split it into one secret per environment."
+        }).sorted()
+    }
+
+    /// A key defined more than once at one scope for the same environment. A production copy and a
+    /// development copy of one key at one scope (a split secret) are not duplicates.
+    public static func duplicates(_ variables: [VariableDefinition]) -> [String] {
         var warnings: [String] = []
         for (_, group) in Dictionary(grouping: variables, by: { "\($0.key)|\($0.scope)" }) where group.count > 1 {
+            let tiers = group.flatMap(\.allowedTiers)
+            guard Set(tiers).count < tiers.count else { continue }
             warnings.append("\(group[0].key) is defined \(group.count) times at \(group[0].scope.title) scope.")
         }
-        for variable in variables where variable.isSecret && variable.allowedTiers.contains(.production) && variable.allowedTiers.count > 1 {
-            warnings.append("\(variable.key) is a secret allowed in Production and in other environments. Split it into one secret per environment.")
+        return warnings
+    }
+
+    /// Secrets that resolve in Production and in other environments, so one value reaches both, unless the
+    /// person chose to keep them shared.
+    public static func sharedWithProduction(_ variables: [VariableDefinition]) -> [VariableDefinition] {
+        variables.filter { $0.isSecret && $0.allowedTiers.contains(.production) && $0.allowedTiers.count > 1 && $0.sharedWithProduction != true }
+            .sorted { $0.key < $1.key }
+    }
+
+    /// Splits a secret into the same definition without Production and a Production-only copy.
+    /// A Keychain copy gets its own new item (the caller writes the value there); a 1Password or environment
+    /// reference keeps pointing at the same place until the person changes it.
+    public static func split(_ variable: VariableDefinition, now: Date = .now) -> (other: VariableDefinition, production: VariableDefinition) {
+        var other = variable
+        other.allowedTiers = variable.allowedTiers.filter { $0 != .production }
+        other.sharedWithProduction = nil
+        other.updatedAt = now
+        var production = variable
+        production.id = UUID()
+        production.allowedTiers = [.production]
+        production.sharedWithProduction = nil
+        production.updatedAt = now
+        production.note = variable.note.isEmpty ? "Split from the shared \(variable.key)" : variable.note
+        if var reference = variable.credential {
+            let origin = reference.origin
+            reference = origin == .keychain ? CredentialReference.keychain() : reference
+            if origin != .keychain { reference.id = UUID() }
+            reference.origin = origin
+            reference.rotationIntervalDays = variable.credential?.rotationIntervalDays
+            reference.createdAt = now
+            production.credential = reference
         }
-        return warnings.sorted()
+        return (other, production)
     }
 
     public static func isValidKey(_ key: String) -> Bool {

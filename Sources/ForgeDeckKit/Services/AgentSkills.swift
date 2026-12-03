@@ -44,6 +44,14 @@ public enum SkillTarget: String, CaseIterable, Sendable, Codable, Identifiable {
         }
     }
 
+    /// The folder inside a project, for a skill installed for that project only.
+    public var projectFolder: String {
+        switch self {
+        case .claude: ".claude/skills"
+        case .agents: ".agents/skills"
+        }
+    }
+
     /// Who reads the folder, for hover help.
     public var readers: String {
         switch self {

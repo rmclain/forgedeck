@@ -164,6 +164,14 @@ extension DemoFixtures {
             .init(id: "5", title: "Visual tests for both themes", detail: "Playwright screenshots of the widget in light and dark.",
                   files: ["packages/embed/tests/theme.spec.ts"]),
         ]
+        ready.steps[2].questions = [
+            .init(question: "When the host page and the visitor's system disagree, which wins in auto?", prediction: "The host page",
+                  choices: ["The visitor's system setting"]),
+        ]
+        ready.steps[3].questions = [
+            .init(question: "Where does the theme picker go?", prediction: "Embed settings, under Appearance", choices: ["Its own Theme tab", "Next to the snippet"]),
+            .init(question: "Default for new embeds?", prediction: "Auto", choices: ["Light"], answer: "Light"),
+        ]
         ready.questions = ["Should auto follow the host page or the visitor's system setting when they differ?"]
         ready.risks = ["Customers who override widget colors with !important may see mixed themes."]
 

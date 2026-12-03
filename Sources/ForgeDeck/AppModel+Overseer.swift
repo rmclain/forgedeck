@@ -1,0 +1,778 @@
+import AppKit
+import ForgeDeckKit
+import SwiftUI
+
+// The overseer: watches the plan tasks running in ForgeDeck's terminals, tells why one stopped, and acts by the rules
+// in OverseerSettings. A task whose agent runs out of usage moves to another agent (or waits, or asks); a task that
+// reports done is checked with the product's check command and reviewed by another agent before the plan moves on;
+// a task that stops with a question gets an answer from ForgeMaster when earlier decisions settle it; queued plans
+// run one after another. It acts on its own only for plans set to continue automatically or queued; for others it
+// suggests on the Agents board. Requests from `forgedeck request` and remote sessions arrive through OverseerInbox.
+
+/// A plan task running in a terminal ForgeDeck started.
+struct TaskRun: Hashable {
+    var productID: UUID
+    var planID: UUID
+    var stepID: String
+    var program: String
+    var run: UUID
+    var sessionID: UUID
+    var started = Date.now
+}
+
+struct AgentStatus: Hashable {
+    var state: AgentState
+    var since: Date
+}
+
+/// A review session started for a finished task.
+struct ReviewRun: Hashable {
+    var productID: UUID
+    var planID: UUID
+    var stepID: String
+    var reviewer: String
+}
+
+struct OverseerEvent: Identifiable, Hashable {
+    let id = UUID()
+    var at: Date
+    var text: String
+    var productID: UUID?
+}
+
+/// One row on the Agents board.
+struct AgentBoardRow: Identifiable, Hashable {
+    var id: String
+    var productID: UUID
+    var productName: String
+    var planName: String
+    var stepID: String
+    var stepTitle: String
+    var program: String
+    var state: AgentState
+    var since: Date
+    var left: Double?
+    var sessionID: UUID?
+    var suggestion: Failover.Decision?
+    var isReview = false
+    var isDemo = false
+
+    /// Rows that need the person first, then out of usage, then the rest by age.
+    var rank: Int { state.needsPerson ? 0 : (state.title == AgentState.outOfUsage(resetsAt: nil).title ? 1 : 2) }
+}
+
+extension AppModel {
+    var overseerSettings: OverseerSettings {
+        get { portfolio.settings.overseerSettings }
+        set {
+            portfolio.settings.overseerSettings = newValue
+            save()
+        }
+    }
+
+    func startOverseer() {
+        Task { [weak self] in
+            var lastInbox: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self else { return }
+                let stamp = OverseerInbox.stamp(self.store.location)
+                if stamp != lastInbox {
+                    if stamp != nil { await self.importOverseerInbox() }
+                    lastInbox = OverseerInbox.stamp(self.store.location)
+                }
+                await self.superviseTick()
+            }
+        }
+    }
+
+    /// One pass of the supervisor. Called every 5 seconds while the app runs, and by the self-test.
+    func superviseTick(now: Date = .now) async {
+        refreshUsageForOverseer(now)
+        observeTaskSessions(now)
+        await reactToStates(now)
+        checkReviews(now)
+        resumeWaitingTasks(now)
+        runQueue(now)
+        writeOverseerStatus(now)
+    }
+
+    func overseerNote(_ text: String, product: Product? = nil) {
+        overseerLog.append(OverseerEvent(at: .now, text: text, productID: product?.id))
+        if overseerLog.count > 60 { overseerLog.removeFirst(overseerLog.count - 60) }
+    }
+
+    private func refreshUsageForOverseer(_ now: Date) {
+        guard !Runtime.isAutomated, !taskRuns.isEmpty || overseerSettings.queueActive else { return }
+        if let last = overseerUsageAt, now.timeIntervalSince(last) < 300 { return }
+        overseerUsageAt = now
+        refreshUsage()
+    }
+
+    // MARK: Watching
+
+    private func observeTaskSessions(_ now: Date) {
+        for (id, run) in taskRuns {
+            guard let session = terminals.sessions.first(where: { $0.id == id }) else {
+                // The person or the plan closed it.
+                taskRuns[id] = nil
+                agentStates[id] = nil
+                overseerSuggestions[id] = nil
+                tailStamps[id] = nil
+                continue
+            }
+            let tail = String(session.text.suffix(4_000))
+            let hash = tail.hashValue
+            if tailStamps[id]?.hash != hash { tailStamps[id] = (hash, now) }
+            let idle = now.timeIntervalSince(tailStamps[id]?.changed ?? now)
+            let report = planCheckpoints[run.productID]?.last {
+                $0.checkpoint.plan == run.planID && $0.checkpoint.task == run.stepID && $0.checkpoint.run == run.run
+            }
+            var exit: Int32?
+            if case .exited(let code) = session.state { exit = code }
+            let observation = SessionObservation(isRunning: session.isRunning, exitCode: exit, tail: tail, idleSeconds: idle,
+                                                 checkpoint: report?.checkpoint.status, checkpointNext: report?.checkpoint.nextAction ?? "",
+                                                 windows: AgentHeadroom.windows(run.program, usage: usage))
+            let state = StopClassifier.classify(observation, now: now)
+            if agentStates[id]?.state != state {
+                agentStates[id] = AgentStatus(state: state, since: now)
+                if state != .working, state != .completed, let product = product(run.productID) {
+                    overseerNote("\(AgentCatalog.name(run.program)) on task \(run.stepID) of \(product.name): \(state.title.lowercased()). \(state.detail(now: now)).", product: product)
+                }
+            }
+        }
+    }
+
+    private func reactToStates(_ now: Date) async {
+        for (id, status) in agentStates {
+            guard let run = taskRuns[id] else { continue }
+            switch status.state {
+            case .outOfUsage(let reset): await handleLimit(run, resetsAt: reset, now: now)
+            case .waitingOnYou(let question): await answerIfKnown(run, question: question)
+            case .blocked(let why): await answerIfKnown(run, question: why)
+            default: break
+            }
+        }
+    }
+
+    // MARK: Out of usage
+
+    func isQueued(_ planID: UUID) -> Bool { overseerSettings.queue.contains { $0.planID == planID } }
+
+    private func handleLimit(_ run: TaskRun, resetsAt: Date?, now: Date) async {
+        guard overseerHandled.insert("limit-\(run.run)").inserted, let product = product(run.productID),
+              let plan = plan(run.planID, in: product.id), let step = plan.steps.first(where: { $0.id == run.stepID }) else { return }
+        let action = plan.onLimit.flatMap(OverseerSettings.OnLimit.init(rawValue:)) ?? overseerSettings.limitAction
+        let installed = Set(AgentCatalog.installed().map(\.program))
+        let decision = Failover.decide(action: action, current: run.program, resetsAt: resetsAt, switches: step.switches ?? 0,
+                                       settings: overseerSettings, installed: installed, usage: usage, now: now)
+        if plan.autoContinue == true || isQueued(plan.id) {
+            await apply(decision, to: run, reason: "usage limit")
+        } else {
+            overseerSuggestions[run.sessionID] = decision
+            let what: String = switch decision {
+            case .switchTo(let choice): "Continue it with \(AgentCatalog.name(choice.program)) from Overview."
+            case .waitUntil(let date, _): "It can start again \(RelativeTime.short(date, now: now)); see Overview."
+            case .ask(let why): why + "."
+            }
+            show("\(AgentCatalog.name(run.program)) ran out of usage on task \(run.stepID) of \(product.name). \(what)")
+        }
+    }
+
+    /// Carries out a failover decision for a task.
+    func apply(_ decision: Failover.Decision, to run: TaskRun, reason: String) async {
+        guard let product = product(run.productID) else { return }
+        overseerSuggestions[run.sessionID] = nil
+        switch decision {
+        case .switchTo(let choice):
+            await handOff(run, to: choice.program, reason: reason)
+        case .waitUntil(let date, let program):
+            updatePlan(run.planID, in: product.id) { plan in
+                guard let index = plan.steps.firstIndex(where: { $0.id == run.stepID }) else { return }
+                plan.steps[index].waitUntil = date
+                plan.steps[index].agent = program
+                plan.steps[index].overseerNotes = (plan.steps[index].overseerNotes ?? []) + ["Waiting for \(AgentCatalog.name(program))'s usage to reset (\(date.formatted(date: .omitted, time: .shortened)))."]
+            }
+            record("overseer.wait", product: product, detail: "task=\(run.stepID) agent=\(program)")
+            overseerNote("Task \(run.stepID) of \(product.name) waits for \(AgentCatalog.name(program)) to reset, \(RelativeTime.short(date, now: .now)).", product: product)
+        case .ask(let why):
+            overseerNote("Task \(run.stepID) of \(product.name) waits on you: \(why).", product: product)
+            show("\(AgentCatalog.name(run.program)) ran out of usage on task \(run.stepID) of \(product.name). \(why).")
+        }
+    }
+
+    /// Commits the work tree as a WIP commit, ends the old session, and starts the task with `program`.
+    func handOff(_ run: TaskRun, to program: String, reason: String) async {
+        guard let product = product(run.productID), let plan = plan(run.planID, in: product.id),
+              let step = plan.steps.first(where: { $0.id == run.stepID }), !step.isDone, let checkout = checkout(for: product) else { return }
+        guard ExecutableLocator.find(program) != nil else { return show("\(AgentCatalog.name(program)) is not installed.", isError: true) }
+        let last = planCheckpoints[product.id]?.last { $0.checkpoint.plan == plan.id && $0.checkpoint.task == step.id }
+        let age = last.map { Date.now.timeIntervalSince($0.written) }
+        if let session = terminals.sessions.first(where: { $0.id == run.sessionID }) { terminals.close(session) }
+        taskRuns[run.sessionID] = nil
+        agentStates[run.sessionID] = nil
+        let outcome = await HandoffGit().wipCommit(checkout.path, plan: plan, message: Handoff.commitMessage(step: step, from: run.program, reason: reason))
+        let note = Handoff.note(from: run.program, to: program, reason: reason, outcome: outcome, checkpointAge: age)
+        var line = "Moved task \(step.id) from \(AgentCatalog.name(run.program)) to \(AgentCatalog.name(program)) (\(reason))."
+        var commit = "none"
+        switch outcome {
+        case .committed(let sha, let branch, _): line += " WIP commit \(sha.prefix(8)) on \(branch)."; commit = String(sha.prefix(12))
+        case .clean(let branch): line += " Nothing uncommitted; on \(branch)."
+        case .failed(let why): line += " " + why
+        }
+        updatePlan(plan.id, in: product.id) { plan in
+            guard let index = plan.steps.firstIndex(where: { $0.id == step.id }) else { return }
+            plan.steps[index].switches = (plan.steps[index].switches ?? 0) + 1
+            plan.steps[index].overseerNotes = (plan.steps[index].overseerNotes ?? []) + [line]
+        }
+        guard let current = self.plan(plan.id, in: product.id), let latest = self.product(product.id) else { return }
+        startNextPlanTask(current, in: latest, note: note, program: program)
+        record("overseer.handoff", product: product, detail: "task=\(step.id) from=\(run.program) to=\(program) commit=\(commit)")
+        overseerNote(line + " (\(product.name))", product: product)
+        show(line)
+    }
+
+    /// The board's button: do what the overseer suggested for a task whose plan does not continue on its own.
+    func acceptSuggestion(_ row: AgentBoardRow) {
+        guard let id = row.sessionID, let run = taskRuns[id], let decision = row.suggestion else { return }
+        Task { await apply(decision, to: run, reason: "usage limit") }
+    }
+
+    /// Continue a running task with another agent now, whatever its state.
+    func continueTask(_ row: AgentBoardRow, with program: String) {
+        guard let id = row.sessionID, let run = taskRuns[id] else { return }
+        Task { await handOff(run, to: program, reason: "moved by you") }
+    }
+
+    func showSession(_ row: AgentBoardRow) {
+        guard let id = row.sessionID, let session = terminals.sessions.first(where: { $0.id == id }) else {
+            if let product = product(row.productID) { open(product, tab: .plans) }
+            return
+        }
+        terminals.select(session)
+        terminals.isVisible = true
+    }
+
+    // MARK: Waiting for a reset
+
+    private func resumeWaitingTasks(_ now: Date) {
+        for product in activeProducts where !product.isDemo {
+            for plan in product.plans ?? [] where plan.phase == .executing {
+                guard let step = plan.chosenSteps.first(where: { !$0.isDone }), let until = step.waitUntil, until <= now,
+                      !taskRuns.values.contains(where: { $0.planID == plan.id }) else { continue }
+                for session in terminals.sessions(for: product.id) where session.title.hasPrefix("Task:") { terminals.close(session) }
+                startNextPlanTask(plan, in: product, note: "Your usage has reset. Continue this task from its checkpoint; check `git status` first.",
+                                  program: step.agent)
+                record("overseer.resume", product: product, detail: "task=\(step.id)")
+                overseerNote("\(AgentCatalog.name(step.agent ?? portfolio.agentProgram(for: product)))'s usage reset: task \(step.id) of \(product.name) started again.", product: product)
+            }
+        }
+    }
+
+    // MARK: Answers from earlier decisions
+
+    private func answerIfKnown(_ run: TaskRun, question: String) async {
+        let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard overseerSettings.answerFromMemory, !question.isEmpty,
+              overseerHandled.insert("answer-\(run.run)-\(question.hashValue)").inserted,
+              let product = product(run.productID), let plan = plan(run.planID, in: product.id),
+              let step = plan.steps.first(where: { $0.id == run.stepID }), let checkout = product.primaryCheckout else { return }
+        let decisionsURL = URL(fileURLWithPath: checkout.path).appending(path: PlanWorkspace.path(plan) + "/decisions.md")
+        let decisions = try? String(contentsOf: decisionsURL, encoding: .utf8)
+        let sources = ForgeMaster.sources(plan: plan, step: step, decisionsFile: decisions, product: product)
+        guard !sources.isEmpty,
+              let text = await runForgeMaster(ForgeMaster.answerPrompt(question: question, task: "\(step.id) — \(step.title)", sources: sources)) else { return }
+        guard let answer = ForgeMaster.parseAnswer(text, sources: sources) else {
+            overseerNote("ForgeMaster found no earlier decision that answers task \(step.id) of \(product.name). It waits on you.", product: product)
+            return
+        }
+        let line = ForgeMaster.answerLine(answer)
+        if let session = terminals.sessions.first(where: { $0.id == run.sessionID }), session.isRunning {
+            session.view.pasteText(line)
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                session.send("\r")
+            }
+        } else {
+            startNextPlanTask(plan, in: product, note: line, program: run.program)
+        }
+        let short = question.count > 80 ? String(question.prefix(79)) + "…" : question
+        updatePlan(plan.id, in: product.id) { plan in
+            guard let index = plan.steps.firstIndex(where: { $0.id == step.id }) else { return }
+            plan.steps[index].overseerNotes = (plan.steps[index].overseerNotes ?? []) + ["Answered \u{201C}\(short)\u{201D} from \(answer.source): \(answer.text)"]
+        }
+        record("overseer.answer", product: product, detail: "task=\(step.id) source=\(answer.source)")
+        overseerNote("ForgeMaster answered task \(step.id) of \(product.name) from \(answer.source).", product: product)
+        show("ForgeMaster answered task \(step.id)'s question from \(answer.source).")
+    }
+
+    /// Runs ForgeMaster once, within the daily limit. nil when it can't run or didn't answer.
+    func runForgeMaster(_ prompt: String) async -> String? {
+        let settings = overseerSettings
+        let runner: any ProcessRunning
+        if let fake = forgeMasterRunner { runner = fake } else if Runtime.isAutomated { return nil } else { runner = SystemProcessRunner() }
+        let program = ForgeMaster.programs.contains(settings.forgeMasterProgram) ? settings.forgeMasterProgram : "claude"
+        guard let url = forgeMasterRunner != nil ? URL(fileURLWithPath: "/usr/bin/" + program) : ExecutableLocator.find(program) else {
+            overseerNote("ForgeMaster needs \(AgentCatalog.name(program)), which is not installed.")
+            return nil
+        }
+        var budget = Self.wakeBudget
+        guard budget.allows(limit: settings.dailyWakeLimit, on: .now) else {
+            overseerNote("ForgeMaster reached today's limit of \(settings.dailyWakeLimit) runs (Settings › Overseer).")
+            return nil
+        }
+        guard let request = ForgeMaster.request(program: url, model: settings.forgeMasterModel, prompt: prompt) else { return nil }
+        budget = budget.spending(on: .now)
+        Self.wakeBudget = budget
+        forgeMasterBusy = true
+        defer { forgeMasterBusy = false }
+        guard let result = try? await runner.run(request), result.ok else {
+            overseerNote("ForgeMaster (\(AgentCatalog.name(program))) did not answer.")
+            return nil
+        }
+        return result.stdout
+    }
+
+    /// ForgeMaster's runs today. Kept in user defaults, except in test runs.
+    nonisolated(unsafe) private static var testBudget = ForgeMaster.WakeBudget(day: "", count: 0)
+    static var wakeBudget: ForgeMaster.WakeBudget {
+        get {
+            if Runtime.isAutomated { return testBudget }
+            guard let data = UserDefaults.standard.data(forKey: "forgemaster.budget"),
+                  let budget = try? JSONDecoder().decode(ForgeMaster.WakeBudget.self, from: data) else { return .init(day: "", count: 0) }
+            return budget
+        }
+        set {
+            if Runtime.isAutomated { testBudget = newValue; return }
+            UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "forgemaster.budget")
+        }
+    }
+
+    var forgeMasterRunsToday: Int { Self.wakeBudget.used(on: now) }
+
+    // MARK: Checking a finished task
+
+    /// Completed checkpoints that may count now. Others wait for the check command or the review, which this starts.
+    func gatedReports(_ reports: [PlanWorkspace.Report], productID: UUID) -> [PlanWorkspace.Report] {
+        guard let product = product(productID), !product.isDemo else { return reports }
+        var out: [PlanWorkspace.Report] = []
+        for report in reports {
+            let c = report.checkpoint
+            guard c.status == .completed, PlanWorkspace.notCounted(c) == nil,
+                  let plan = product.plans?.first(where: { $0.id == c.plan }), plan.phase == .executing,
+                  let step = plan.steps.first(where: { $0.id == c.task }), !step.isDone else {
+                out.append(report)
+                continue
+            }
+            let verify = overseerSettings.verifyTasks && TaskCheck.recipe(for: product) != nil
+            let review = plan.review ?? overseerSettings.reviewTasks
+            switch TaskGate.next(step.gate, run: c.run, verify: verify, review: review) {
+            case .count: out.append(report)
+            case .wait: continue
+            case .verify: startCheck(product, plan: plan, step: step, report: report)
+            case .verifyFailed: handleFailedCheck(product, plan: plan, step: step, run: c.run)
+            case .review: startReview(product, plan: plan, step: step, report: report)
+            }
+        }
+        return out
+    }
+
+    func setGate(_ productID: UUID, planID: UUID, stepID: String, run: UUID, _ change: (inout TaskGate) -> Void) {
+        updatePlan(planID, in: productID) { plan in
+            guard let index = plan.steps.firstIndex(where: { $0.id == stepID }) else { return }
+            var gate = plan.steps[index].gate?.run == run ? plan.steps[index].gate! : TaskGate(run: run)
+            change(&gate)
+            plan.steps[index].gate = gate
+        }
+    }
+
+    private func startCheck(_ product: Product, plan: FeaturePlan, step: FeaturePlan.Step, report: PlanWorkspace.Report) {
+        let run = report.checkpoint.run
+        guard overseerHandled.insert("check-\(run)").inserted, let recipe = TaskCheck.recipe(for: product) else { return }
+        setGate(product.id, planID: plan.id, stepID: step.id, run: run) { gate in
+            gate.verify = .running
+            gate.verifySummary = "Running \(recipe.label)"
+        }
+        overseerNote("Task \(step.id) of \(product.name) reports done. Checking it with \(recipe.label).", product: product)
+        let folder = report.checkoutPath
+        Task {
+            let result = await TaskCheck.run(recipe, checkout: folder)
+            checkResults[run] = result
+            setGate(product.id, planID: plan.id, stepID: step.id, run: run) { gate in
+                gate.verify = result.passed ? .passed : .failed
+                gate.verifySummary = result.summary
+            }
+            record("overseer.check", product: product, detail: "task=\(step.id) recipe=\(recipe.label) passed=\(result.passed)")
+            overseerNote("Task \(step.id) of \(product.name): \(result.summary).", product: product)
+            await reloadAgentFiles(product)
+        }
+    }
+
+    private func handleFailedCheck(_ product: Product, plan: FeaturePlan, step: FeaturePlan.Step, run: UUID) {
+        guard overseerHandled.insert("checkfail-\(run)").inserted else { return }
+        if plan.autoContinue == true || isQueued(plan.id) {
+            sendBackFailedCheck(plan, step: step, in: product)
+        } else {
+            show("Task \(step.id) of \(product.name) reported done, but \(step.gate?.verifySummary ?? "its check failed"). Send it back from the plan.", isError: true)
+        }
+    }
+
+    /// Starts the task again with the failed check's output, so its agent fixes the cause.
+    func sendBackFailedCheck(_ plan: FeaturePlan, step: FeaturePlan.Step, in product: Product) {
+        guard !product.isDemo else { return }
+        let resumes = step.resumes ?? 0
+        guard resumes < PlanWorkspace.maxResumes else {
+            overseerNote("Task \(step.id) of \(product.name) failed its check \(resumes + 1) times. It waits on you.", product: product)
+            return show("Task \(step.id) failed its check again. Look at it yourself, or use Mark Done.", isError: true)
+        }
+        let result = step.gate.flatMap { checkResults[$0.run] }
+        let note = result.map(TaskCheck.fixNote) ?? "ForgeDeck's check command failed after you reported this task completed. Run it, fix the cause, and write a new checkpoint."
+        updatePlan(plan.id, in: product.id) { plan in
+            guard let index = plan.steps.firstIndex(where: { $0.id == step.id }) else { return }
+            plan.steps[index].resumes = resumes + 1
+            plan.steps[index].overseerNotes = (plan.steps[index].overseerNotes ?? []) + ["Sent back: \(step.gate?.verifySummary ?? "the check failed")."]
+        }
+        for session in terminals.sessions(for: product.id) where session.title.hasPrefix("Task:") { terminals.close(session) }
+        guard let current = self.plan(plan.id, in: product.id) else { return }
+        startNextPlanTask(current, in: self.product(product.id) ?? product, note: note, program: step.agent)
+        record("overseer.check.sendback", product: product, detail: "task=\(step.id)")
+        overseerNote("Task \(step.id) of \(product.name) went back to its agent with the failed check's output.", product: product)
+    }
+
+    // MARK: Review by another agent
+
+    private func startReview(_ product: Product, plan: FeaturePlan, step: FeaturePlan.Step, report: PlanWorkspace.Report) {
+        let run = report.checkpoint.run
+        guard overseerHandled.insert("review-\(run)").inserted else { return }
+        let author = step.agent ?? portfolio.agentProgram(for: product)
+        let installed = Set(AgentCatalog.installed().map(\.program))
+        // Test runs never start a real agent.
+        guard !Runtime.isAutomated else {
+            setGate(product.id, planID: plan.id, stepID: step.id, run: run) { gate in
+                gate.review = .skipped
+                gate.reviewSummary = "Not reviewed: a test run starts no agents"
+            }
+            Task { await reloadAgentFiles(product) }
+            return
+        }
+        guard let choice = AgentHeadroom.pick(order: overseerSettings.order, excluding: [author], installed: installed, usage: usage,
+                                              minimumLeft: overseerSettings.minimumLeft) else {
+            setGate(product.id, planID: plan.id, stepID: step.id, run: run) { gate in
+                gate.review = .skipped
+                gate.reviewSummary = "Not reviewed: no other agent has \(Int(overseerSettings.minimumLeft))% left"
+            }
+            Task { await reloadAgentFiles(product) }
+            return
+        }
+        guard let checkout = product.checkouts.first(where: { $0.path == report.checkoutPath }) ?? product.primaryCheckout else { return }
+        let base = PlanWorkspace.dispatchBase(plan, step: step, folder: checkout.path)?.base
+        setGate(product.id, planID: plan.id, stepID: step.id, run: run) { gate in
+            gate.review = .running
+            gate.reviewer = choice.program
+            gate.reviewStarted = .now
+            gate.reviewSummary = "Review by \(AgentCatalog.name(choice.program))"
+        }
+        let title = step.title.count > 24 ? String(step.title.prefix(23)) + "…" : step.title
+        let session = startSetupAgent(product, checkout: checkout,
+                                      prompt: TaskReview.prompt(plan, step: step, run: run, author: author, base: base),
+                                      title: "Review: " + title, audit: "plan.task.review", program: choice.program)
+        if let session { reviewSessions[session.id] = ReviewRun(productID: product.id, planID: plan.id, stepID: step.id, reviewer: choice.program) }
+        overseerNote("\(AgentCatalog.name(choice.program)) is reviewing task \(step.id) of \(product.name), written by \(AgentCatalog.name(author)).", product: product)
+    }
+
+    private func checkReviews(_ now: Date) {
+        for product in activeProducts where !product.isDemo {
+            for plan in product.plans ?? [] where plan.phase == .executing {
+                for step in plan.steps {
+                    guard let gate = step.gate, gate.review == .running else { continue }
+                    let started = gate.reviewStarted ?? .distantPast
+                    let session = reviewSessions.first { $0.value.planID == plan.id && $0.value.stepID == step.id }
+                    var found: TaskReview.Outcome = .none
+                    for checkout in product.checkouts {
+                        found = TaskReview.read(plan, step: step, run: gate.run, folder: checkout.path, since: started)
+                        if case .none = found { continue }
+                        break
+                    }
+                    let live = session.flatMap { entry in terminals.sessions.first { $0.id == entry.key } }
+                    switch found {
+                    case .review(let file):
+                        finishReview(product, plan: plan, step: step, gate: gate, file: file)
+                    case .problem(let why):
+                        endReview(product, plan: plan, step: step, gate: gate, status: .skipped, summary: "Review not used: \(why)")
+                    case .none:
+                        let ended = session != nil && (live == nil || live?.isRunning == false) && now.timeIntervalSince(started) > 20
+                        if ended || now.timeIntervalSince(started) > TaskGate.reviewTimeout {
+                            endReview(product, plan: plan, step: step, gate: gate, status: .skipped,
+                                      summary: "Not reviewed: \(AgentCatalog.name(gate.reviewer ?? "")) wrote no review")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func finishReview(_ product: Product, plan: FeaturePlan, step: FeaturePlan.Step, gate: TaskGate, file: TaskReview.File) {
+        let reviewer = gate.reviewer ?? "the reviewer"
+        let fix = TaskReview.fixStep(file, after: step, reviewer: reviewer, in: plan)
+        endReview(product, plan: plan, step: step, gate: gate, status: fix == nil ? .passed : .failed, summary: TaskReview.summary(file, reviewer: reviewer))
+        if let fix {
+            updatePlan(plan.id, in: product.id) { plan in
+                guard let index = plan.steps.firstIndex(where: { $0.id == step.id }), !plan.steps.contains(where: { $0.id == fix.id }) else { return }
+                plan.steps.insert(fix, at: index + 1)
+            }
+            if let current = self.plan(plan.id, in: product.id), let checkout = product.primaryCheckout { _ = savePlanWorkspace(current, checkout: checkout) }
+            record("overseer.review.fix", product: product, detail: "task=\(step.id) step=\(fix.id)")
+            overseerNote("The review of task \(step.id) of \(product.name) found something to fix: added step \(fix.id).", product: product)
+        }
+    }
+
+    private func endReview(_ product: Product, plan: FeaturePlan, step: FeaturePlan.Step, gate: TaskGate, status: TaskGate.Status, summary: String) {
+        setGate(product.id, planID: plan.id, stepID: step.id, run: gate.run) { gate in
+            gate.review = status
+            gate.reviewSummary = summary
+        }
+        for (id, review) in reviewSessions where review.planID == plan.id && review.stepID == step.id {
+            if let session = terminals.sessions.first(where: { $0.id == id }) { terminals.close(session) }
+            reviewSessions[id] = nil
+        }
+        record("overseer.review", product: product, detail: "task=\(step.id) result=\(status.rawValue)")
+        overseerNote("Task \(step.id) of \(product.name): \(summary).", product: product)
+        Task { await reloadAgentFiles(product) }
+    }
+
+    // MARK: Queue
+
+    func queuePlan(_ plan: FeaturePlan, in product: Product) {
+        guard !product.isDemo, OverseerQueue.isQueueable(plan), !isQueued(plan.id) else { return }
+        overseerSettings.queue.append(.init(productID: product.id, planID: plan.id))
+        record("overseer.queue.add", product: product, detail: "steps=\(plan.chosenSteps.count)")
+        show("Queued \u{201C}\(plan.name)\u{201D}" + (plan.phase == .ready ? ". Starting it from the queue approves it as it is." : "."))
+    }
+
+    func unqueue(_ planID: UUID) {
+        overseerSettings.queue.removeAll { $0.planID == planID }
+        overseerHandled.remove("queue-\(planID)")
+    }
+
+    func moveQueued(_ planID: UUID, by offset: Int) {
+        var settings = overseerSettings
+        guard let index = settings.queue.firstIndex(where: { $0.planID == planID }) else { return }
+        let target = min(max(0, index + offset), settings.queue.count - 1)
+        settings.queue.swapAt(index, target)
+        overseerSettings = settings
+    }
+
+    /// Starts the queue now, or at `at`.
+    func startQueue(at: Date? = nil) {
+        guard !overseerSettings.queue.isEmpty else { return show("The queue is empty. Queue a plan from its Plans tab.", isError: true) }
+        var settings = overseerSettings
+        settings.queueActive = true
+        settings.queueStartsAt = at
+        overseerSettings = settings
+        record("overseer.queue.start", detail: "plans=\(settings.queue.count)")
+        show(at.map { "The queue starts \($0.formatted(date: .omitted, time: .shortened))." } ?? "The queue is running.")
+        Task { await superviseTick() }
+    }
+
+    func stopQueue() {
+        var settings = overseerSettings
+        settings.queueActive = false
+        overseerSettings = settings
+        record("overseer.queue.stop")
+        show("The queue stopped. Tasks already running go on; nothing new starts.")
+    }
+
+    private func runQueue(_ now: Date) {
+        var settings = overseerSettings
+        guard OverseerQueue.isDue(settings, now: now) else { return }
+        let finished = Set(settings.queue.filter { item in plan(item.planID, in: item.productID).map { $0.phase == .done } ?? true }.map(\.planID))
+        if !finished.isEmpty {
+            for item in settings.queue where finished.contains(item.planID) {
+                overseerNote("Queue: \u{201C}\(plan(item.planID, in: item.productID)?.name ?? "a plan")\u{201D} is done.", product: product(item.productID))
+            }
+            settings.queue.removeAll { finished.contains($0.planID) }
+            if settings.queue.isEmpty {
+                settings.queueActive = false
+                overseerNote("The queue is finished.")
+                show("The queue is finished.")
+            }
+            overseerSettings = settings
+            if settings.queue.isEmpty { return }
+        }
+        let busy = Set(taskRuns.values.map(\.planID)).union(settings.queue.compactMap { item -> UUID? in
+            guard let plan = plan(item.planID, in: item.productID) else { return nil }
+            let gated = plan.steps.contains { $0.gate?.verify == .running || $0.gate?.review == .running || $0.waitUntil != nil }
+            return gated ? plan.id : nil
+        })
+        let stuck = Set(settings.queue.filter { overseerHandled.contains("queue-\($0.planID)") && !busy.contains($0.planID) }.map(\.planID))
+        for item in OverseerQueue.toStart(settings, running: busy, finished: finished, stuck: stuck) { startQueued(item) }
+    }
+
+    private func startQueued(_ item: OverseerSettings.QueueItem) {
+        guard overseerHandled.insert("queue-\(item.planID)").inserted, let product = product(item.productID),
+              var plan = plan(item.planID, in: product.id), let checkout = product.primaryCheckout else { return }
+        if plan.phase == .ready {
+            let notes = Dictionary(uniqueKeysWithValues: plan.steps.compactMap { step in step.note.map { (step.id, $0) } })
+            guard let approved = recordExecution(plan.id, in: product, skipped: Set(plan.steps.filter(\.isSkipped).map(\.id)), notes: notes) else { return }
+            plan = approved
+        }
+        updatePlan(plan.id, in: product.id) { $0.autoContinue = true }
+        guard let current = self.plan(plan.id, in: product.id), savePlanWorkspace(current, checkout: checkout),
+              let step = current.chosenSteps.first(where: { !$0.isDone }) else { return }
+        let preferred = step.agent ?? portfolio.agentProgram(for: product)
+        let installed = Set(AgentCatalog.installed().map(\.program))
+        let enough = (AgentHeadroom.left(preferred, usage: usage) ?? 100) >= overseerSettings.minimumLeft && installed.contains(preferred)
+        let program = enough ? preferred : AgentHeadroom.pick(order: overseerSettings.order, excluding: [], installed: installed, usage: usage,
+                                                              minimumLeft: overseerSettings.minimumLeft)?.program ?? preferred
+        startNextPlanTask(current, in: self.product(product.id) ?? product, program: program)
+        record("overseer.queue.run", product: product, detail: "agent=\(program)")
+        overseerNote("Queue: started \u{201C}\(current.name)\u{201D} in \(product.name) with \(AgentCatalog.name(program)).", product: product)
+    }
+
+    // MARK: Requests from the command line and remote sessions
+
+    func importOverseerInbox() async {
+        let location = store.location
+        let (items, unreadable) = await Task.detached { OverseerInbox.pending(location) }.value
+        OverseerInbox.remove(unreadable)
+        for item in items {
+            await applyRequest(item.request)
+            OverseerInbox.remove([item.url])
+        }
+    }
+
+    func findProduct(_ text: String) -> Product? {
+        if let exact = portfolio.product(slug: text) { return exact }
+        if case .one(let product) = ProductFinder.find(text, in: activeProducts) { return product }
+        return nil
+    }
+
+    func applyRequest(_ request: OverseerInbox.Request) async {
+        let product = request.product.flatMap(findProduct)
+        record("overseer.request", product: product, detail: "kind=\(request.kind.rawValue) source=\(request.source)")
+        let from = request.source == "remote" ? "a remote session" : "the command line"
+        switch request.kind {
+        case .switchAgent:
+            guard let product, let agent = request.agent else { return overseerNote("A request from \(from) named no product \(Brand.name) knows.") }
+            if let run = taskRuns.values.first(where: { $0.productID == product.id }) {
+                await handOff(run, to: agent, reason: "asked from \(from)")
+            } else if let plan = product.plans?.first(where: { $0.phase == .executing && $0.chosenSteps.contains { !$0.isDone } }) {
+                startNextPlanTask(plan, in: product, program: agent)
+                overseerNote("Started task in \(product.name) with \(AgentCatalog.name(agent)), asked from \(from).", product: product)
+            } else {
+                overseerNote("\(product.name) has no running plan task to move (asked from \(from)).", product: product)
+            }
+        case .queue:
+            guard let product else { return overseerNote("A queue request from \(from) named no product \(Brand.name) knows.") }
+            let plan = request.plan.flatMap { self.plan($0, in: product.id) } ?? product.plans?.last(where: OverseerQueue.isQueueable)
+            guard let plan, OverseerQueue.isQueueable(plan) else { return overseerNote("\(product.name) has no plan ready to queue.", product: product) }
+            queuePlan(plan, in: product)
+            overseerNote("Queued \u{201C}\(plan.name)\u{201D} in \(product.name), asked from \(from).", product: product)
+        case .startQueue:
+            startQueue(at: request.at)
+        case .groups:
+            let proposals = (request.groups ?? [:]).compactMap { slug, group -> ForgeMaster.GroupProposal? in
+                guard let product = findProduct(slug), !product.isDemo, product.group != group else { return nil }
+                return ForgeMaster.GroupProposal(productID: product.id, from: product.group, to: group)
+            }
+            guard !proposals.isEmpty else { return }
+            groupProposals = proposals.sorted { $0.to < $1.to }
+            if sheet == nil { sheet = .groupProposals }
+            show("Suggested sidebar groups from \(from). Review them before they change anything" + (sheet == nil || isGroupSheet ? "." : ": Overview › Agents."))
+        case .answer:
+            guard let product, let text = request.text,
+                  let run = taskRuns.values.first(where: { $0.productID == product.id }),
+                  let session = terminals.sessions.first(where: { $0.id == run.sessionID }), session.isRunning else {
+                return overseerNote("No running task in \(request.product ?? "that product") to answer (asked from \(from)).")
+            }
+            session.view.pasteText(text.replacingOccurrences(of: "\n", with: " "))
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                session.send("\r")
+            }
+            overseerNote("Answered task \(run.stepID) of \(product.name) from \(from).", product: product)
+        }
+    }
+
+    // MARK: Sidebar groups
+
+    func suggestGroups() {
+        let products = activeProducts.filter { !$0.isDemo }
+        guard products.count >= 2 else { return show("Sidebar groups need at least two of your own products.", isError: true) }
+        Task {
+            guard let text = await runForgeMaster(ForgeMaster.groupPrompt(products)) else {
+                return show("ForgeMaster could not run. Check Settings › Overseer.", isError: true)
+            }
+            let proposals = ForgeMaster.parseGroups(text, products: products)
+            guard !proposals.isEmpty else { return show("ForgeMaster would keep the groups as they are.") }
+            groupProposals = proposals.sorted { $0.to < $1.to }
+            sheet = .groupProposals
+        }
+    }
+
+    var isGroupSheet: Bool { if case .groupProposals = sheet { true } else { false } }
+
+    func applyGroupProposals(_ chosen: Set<UUID>) {
+        let picked = groupProposals.filter { chosen.contains($0.productID) }
+        let changed = ForgeMaster.apply(picked, to: &portfolio)
+        groupProposals = []
+        sheet = nil
+        save()
+        record("overseer.groups", detail: "changed=\(changed)")
+        show("Moved \(changed) product\(changed == 1 ? "" : "s") to new groups.")
+    }
+
+    // MARK: The board and the status file
+
+    var agentBoard: [AgentBoardRow] {
+        if let boardSample { return boardSample }
+        var rows: [AgentBoardRow] = []
+        for (id, run) in taskRuns {
+            guard let product = product(run.productID), let plan = plan(run.planID, in: product.id),
+                  let step = plan.steps.first(where: { $0.id == run.stepID }) else { continue }
+            let status = agentStates[id] ?? AgentStatus(state: .working, since: run.started)
+            rows.append(AgentBoardRow(id: id.uuidString, productID: product.id, productName: product.name, planName: plan.name, stepID: step.id,
+                                      stepTitle: step.title, program: run.program, state: status.state, since: status.since,
+                                      left: AgentHeadroom.left(run.program, usage: usage, now: now), sessionID: id, suggestion: overseerSuggestions[id]))
+        }
+        for (id, review) in reviewSessions {
+            guard let session = terminals.sessions.first(where: { $0.id == id }), let product = product(review.productID),
+                  let plan = plan(review.planID, in: product.id), let step = plan.steps.first(where: { $0.id == review.stepID }) else { continue }
+            rows.append(AgentBoardRow(id: id.uuidString, productID: product.id, productName: product.name, planName: plan.name, stepID: step.id,
+                                      stepTitle: "Review of " + step.title, program: review.reviewer,
+                                      state: session.isRunning ? .working : .stopped("The review session ended"), since: session.startedAt,
+                                      left: AgentHeadroom.left(review.reviewer, usage: usage, now: now), sessionID: id, isReview: true))
+        }
+        for product in activeProducts where !product.isDemo {
+            for plan in product.plans ?? [] where plan.phase == .executing && !taskRuns.values.contains(where: { $0.planID == plan.id }) {
+                guard let step = plan.chosenSteps.first(where: { !$0.isDone }), let until = step.waitUntil else { continue }
+                let program = step.agent ?? portfolio.agentProgram(for: product)
+                rows.append(AgentBoardRow(id: "wait-\(plan.id)", productID: product.id, productName: product.name, planName: plan.name, stepID: step.id,
+                                          stepTitle: step.title, program: program, state: .outOfUsage(resetsAt: until), since: now,
+                                          left: AgentHeadroom.left(program, usage: usage, now: now)))
+            }
+        }
+        return rows.sorted { ($0.rank, $0.since) < ($1.rank, $1.since) }
+    }
+
+    private func writeOverseerStatus(_ now: Date) {
+        guard !Runtime.isSnapshot else { return }
+        let rows = agentBoard.map { row in
+            OverseerStatus.Row(product: row.productName, slug: product(row.productID)?.slug ?? "", plan: row.planName, task: "\(row.stepID) — \(row.stepTitle)",
+                               agent: row.program, state: row.state.title, detail: row.state.detail(now: now), since: row.since, agentLeft: row.left)
+        }
+        let agents = AgentCatalog.installed().map(\.program)
+        let usageRows = agents.map { OverseerStatus.Usage(agent: $0, left: AgentHeadroom.left($0, usage: usage, now: now),
+                                                          resets: AgentHeadroom.nextReset($0, usage: usage, now: now)) }
+        let settings = overseerSettings
+        let queue = settings.queue.map { item in "\(product(item.productID)?.name ?? "?") › \(plan(item.planID, in: item.productID)?.name ?? "?")" }
+        var status = OverseerStatus(written: .distantPast, rows: rows, usage: usageRows, queue: queue, queueStarts: settings.queueStartsAt,
+                                    queueActive: settings.queueActive, recent: overseerLog.suffix(8).map(\.text))
+        let data = try? JSONEncoder().encode(status)
+        // Unchanged: write only once a minute, so the CLI can tell the app is alive.
+        if data == lastStatusData, let written = OverseerStatus.read(store.location)?.written, now.timeIntervalSince(written) < 60 { return }
+        lastStatusData = data
+        status.written = now
+        try? status.write(store.location)
+    }
+}
