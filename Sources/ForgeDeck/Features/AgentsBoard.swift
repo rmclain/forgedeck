@@ -1,8 +1,8 @@
 import ForgeDeckKit
 import SwiftUI
 
-/// Overview's Agents card: every plan task running here, what its agent is doing in words, how much usage that agent
-/// has left, and the overseer's suggestion when one waits on the person. The queue and the latest overseer note sit
+/// Overview's Agents card: every agent running in a terminal here (plan tasks, reviews, and sessions started any other
+/// way), what it is doing in words, how much usage that agent has left, and the overseer's suggestion when one waits on the person. The queue and the latest overseer note sit
 /// under the rows. With nothing running it is one line that leads to the ForgeMaster page.
 struct AgentsCard: View {
     @Environment(AppModel.self) private var model
@@ -14,8 +14,8 @@ struct AgentsCard: View {
         let settings = model.overseerSettings
         if rows.isEmpty && settings.queue.isEmpty && model.overseerLog.isEmpty && model.groupProposals.isEmpty {
             if onPage {
-                EmptyState(icon: .forgemaster, title: "No agents on plan tasks right now",
-                           message: "Start a task from a product's Plans tab, or queue plans below for tonight. Each task an agent works on in \(Brand.name)'s terminal shows here, with what it is doing and what ForgeMaster did about it.",
+                EmptyState(icon: .forgemaster, title: "No agents running right now",
+                           message: "Start an agent from a product, start a task from its Plans tab, or queue plans below for tonight. Every agent in \(Brand.name)'s terminal shows here, with what it is doing and what ForgeMaster did about it. Agents in another terminal app can't be watched.",
                            compact: true)
                     .frame(maxWidth: .infinity)
                     .card()
@@ -24,7 +24,7 @@ struct AgentsCard: View {
                     HStack(spacing: Space.sm) {
                         Icon(.forgemaster, size: 12).foregroundStyle(Ink.text2)
                         Text("Agents").kitType(.section)
-                        Text("No agents on plan tasks. ForgeMaster watches them when they run.").kitType(.meta, Ink.text3)
+                        Text("No agents running. ForgeMaster watches every agent you start here.").kitType(.meta, Ink.text3)
                         Spacer()
                         Text("Open ForgeMaster").kitType(.labelMedium, Ink.accent)
                     }
@@ -39,7 +39,7 @@ struct AgentsCard: View {
                 HStack(spacing: Space.sm) {
                     Text("Agents").kitType(.section)
                     let waiting = rows.filter(\.state.needsPerson).count
-                    Text(rows.isEmpty ? "None running" : "\(rows.count) task\(rows.count == 1 ? "" : "s")" + (waiting > 0 ? " · \(waiting) waiting on you" : ""))
+                    Text(rows.isEmpty ? "None running" : "\(rows.count) agent\(rows.count == 1 ? "" : "s")" + (waiting > 0 ? " · \(waiting) waiting on you" : ""))
                         .kitType(.meta, waiting > 0 ? Ink.warn : Ink.text3)
                     Spacer()
                     if !model.groupProposals.isEmpty, !model.isGroupSheet {
@@ -84,11 +84,15 @@ struct AgentRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: Space.md) {
-            if let product = model.product(row.productID) { ProjectIcon(product, size: 24) }
+            if let product = row.productID.flatMap({ model.product($0) }) {
+                ProjectIcon(product, size: 24)
+            } else {
+                Icon(.terminal, size: 12).foregroundStyle(Ink.text2).frame(width: 24, height: 24) // grid: ok matches the 24 pt product icon
+            }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: Space.sm) {
                     Text(row.productName).kitType(.bodyMedium).lineLimit(1)
-                    Text(row.isReview ? row.stepTitle : "Task \(row.stepID) · \(row.stepTitle)").kitType(.label, Ink.text2).lineLimit(1).truncationMode(.tail)
+                    Text(subtitle).kitType(.label, Ink.text2).lineLimit(1).truncationMode(.tail)
                     if row.isDemo { DemoBadge() }
                 }
                 HStack(spacing: Space.xs) {
@@ -107,7 +111,12 @@ struct AgentRow: View {
         }
         .padding(.horizontal, Space.lg).padding(.vertical, Space.sm)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(row.productName), task \(row.stepID), \(AgentCatalog.name(row.program)), \(row.state.title)")
+        .accessibilityLabel("\(row.productName), \(subtitle), \(AgentCatalog.name(row.program)), \(row.state.title)")
+    }
+
+    private var subtitle: String {
+        if row.isSession { return row.stepTitle.isEmpty ? "Agent session" : row.stepTitle }
+        return row.isReview ? row.stepTitle : "Task \(row.stepID) · \(row.stepTitle)"
     }
 
     @ViewBuilder private var actions: some View {
@@ -123,7 +132,7 @@ struct AgentRow: View {
         case .ask?, nil:
             EmptyView()
         }
-        if row.sessionID != nil, !row.isReview, !row.isDemo, !others.isEmpty {
+        if row.sessionID != nil, !row.isReview, !row.isSession, !row.isDemo, !others.isEmpty {
             Menu {
                 ForEach(others) { spec in
                     let left = AgentHeadroom.left(spec.program, usage: model.usage, now: model.now)
@@ -255,8 +264,9 @@ struct OverseerSettingsView: View {
         Section {
             Toggle("Run the product's check command when a task reports done", isOn: binding(\.verifyTasks))
             Toggle("Have another agent review each finished task", isOn: binding(\.reviewTasks))
+            Toggle("Have another agent critique each new plan for its players or users", isOn: binding(\.critiquePlans))
         } header: { Text("Before the plan moves on") } footer: {
-            Text("The check command is the approved action chosen in a product's Settings tab, or one named test or check. A failed check sends the task back to its agent with the output. A review's important findings become a new step right after the task.")
+            Text("The check command is the approved action chosen in a product's Settings tab, or one named test or check. A failed check sends the task back to its agent with the output. A review's important findings become a new step right after the task. The critic reads a ready plan as the product's players, users, or developers would (from its product type in Settings) and lists what the plan leaves out for them; you add what you agree with before approving.")
         }
         Section {
             Toggle("Answer a stopped task from decisions already made", isOn: binding(\.answerFromMemory))
@@ -303,13 +313,13 @@ struct ForgeMasterPage: View {
         let settings = model.overseerSettings
         let waiting = rows.filter(\.state.needsPerson).count
         Page {
-            PageHeader(title: "ForgeMaster", subtitle: "Watches the agents working on your plans in every product. When one runs out of usage it moves the task to another agent, it checks and reviews finished tasks before the plan moves on, answers questions from what you already decided, and runs queued plans overnight. It never deploys, pushes, or reads a secret.") {
+            PageHeader(title: "ForgeMaster", subtitle: "Watches every agent in \(Brand.name)'s terminal by reading the terminal itself, so no agent has to report in. On plans it moves a task to another agent when one runs out of usage, checks and reviews finished tasks, has new plans critiqued for their players or users, answers questions from what you already decided, and runs queued plans overnight. It never deploys, pushes, or reads a secret.") {
                 Button("Overseer Settings…") { SettingsState.shared.tab = .overseer; openSettings() }
                     .buttonStyle(.kit(.secondary, compact: true))
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: Space.md)], spacing: Space.md) {
                 MetricTile(label: "Agents working", value: "\(rows.filter { $0.state == .working }.count)",
-                           sub: rows.isEmpty ? "None on plan tasks" : "\(rows.count) task\(rows.count == 1 ? "" : "s") in all", tone: rows.isEmpty ? .muted : .ok)
+                           sub: rows.isEmpty ? "None running" : "\(rows.count) agent\(rows.count == 1 ? "" : "s") in all", tone: rows.isEmpty ? .muted : .ok)
                 MetricTile(label: "Waiting on you", value: "\(waiting)", sub: waiting == 0 ? "Nothing needs you" : "Answer or choose below", tone: waiting == 0 ? .ok : .warn)
                 MetricTile(label: "Queued plans", value: "\(settings.queue.count)",
                            sub: settings.queueActive ? (settings.queueStartsAt.map { $0 > model.now ? "Starts \($0.formatted(date: .omitted, time: .shortened))" : "Running" } ?? "Running") : "Not started",
@@ -422,6 +432,7 @@ private struct ForgeMasterRulesCard: View {
             (.check, settings.verifyTasks ? "Runs the check command before a task counts" : "Does not run a check command"),
             (.eye, settings.reviewTasks ? "Another agent reviews each finished task" : "No reviews"),
             (.sparkle, settings.answerFromMemory ? "Answers stopped tasks from earlier decisions" : "Leaves every question to you"),
+            (.eye, settings.critiquePlans ? "Another agent critiques each new plan for its players, users, or developers" : "No plan critiques"),
         ]
         VStack(alignment: .leading, spacing: 0) {
             CardHeader(title: "How it behaves") {

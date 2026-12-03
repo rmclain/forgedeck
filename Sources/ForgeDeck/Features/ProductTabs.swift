@@ -592,6 +592,44 @@ struct ProductSettingsTab: View {
         .padding(Space.lg).card()
     }
 
+    private var iconColors: some View {
+        HStack(spacing: Space.xs) {
+            ForEach(Monogram.colors, id: \.name) { color in
+                let selected = abs(product.hue - color.hue) < 0.5
+                Button { model.setIconHue(color.hue, for: product) } label: {
+                    Circle()
+                        .fill(LinearGradient(colors: Ink.iconGradient(hue: color.hue), startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: Space.xl, height: Space.xl)
+                        .padding(2) // grid: ok room for the selection ring
+                        .overlay(Circle().strokeBorder(selected ? Ink.text : .clear, lineWidth: 1.5)) // grid: ok ring weight
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(color.name)
+                .accessibilityLabel("Icon color \(color.name)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Button("From Name") { model.setIconHue(nil, for: product) }
+                .buttonStyle(.kit(.link))
+                .disabled(abs(product.hue - Monogram.hue(product.name)) < 0.5)
+                .help("Go back to the color made from the product's name")
+        }
+        .disabled(product.isDemo)
+    }
+
+    private var typePicker: some View {
+        Menu(product.kindIsSet ? product.kind.title : "\(product.kind.title) (guessed)") {
+            ForEach(ProductKind.allCases, id: \.self) { kind in
+                Button(kind.title) { model.setProductType(kind, for: product) }
+            }
+            Divider()
+            Button("Guess from the Stack") { model.setProductType(nil, for: product) }.disabled(!product.kindIsSet)
+        }
+        .menuStyle(.button).buttonStyle(.kit(.secondary, compact: true)).fixedSize()
+        .disabled(product.isDemo)
+        .help("The plan critic reads plans as this kind of product's \(product.kind.audience) would")
+    }
+
     private func saveDetails() {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return model.show("A product needs a name.", isError: true) }
@@ -616,6 +654,10 @@ struct ProductSettingsTab: View {
                     LabeledField(label: "Group", hint: "The sidebar section") { KitField(placeholder: "Products", text: $group) }
                 }
                 LabeledField(label: "Description") { KitField(placeholder: "What it is, in one line", text: $tagline) }
+                HStack(alignment: .top, spacing: Space.lg) {
+                    LabeledField(label: "Icon color", hint: "In the sidebar and everywhere else") { iconColors }
+                    LabeledField(label: "Product type", hint: "Picks the plan critic's lens: players, users, or developers") { typePicker }
+                }
                 LabeledField(label: "Tags", hint: "Separate with commas") { KitField(placeholder: "saas, client", text: $tags) }
                 LabeledField(label: "Notes") {
                     TextEditor(text: $notes).font(KitType.body.font).scrollContentBackground(.hidden).padding(Space.xs)
