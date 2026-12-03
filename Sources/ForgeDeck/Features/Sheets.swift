@@ -25,6 +25,10 @@ struct AddProductSheet: View {
     @State private var scanning = false
     @State private var scanNote = ""
     @State private var scanTask: Task<Void, Never>?
+    @State private var found: [DiscoveredProject] = []
+    /// Chosen folders that are not projects but hold several: offered as one product each.
+    @State private var wrappers: [URL] = []
+    @State private var asOneProduct = false
     // GitHub
     @State private var repoURL = ""
     @State private var organization = ""
@@ -53,7 +57,6 @@ struct AddProductSheet: View {
         scanTask?.cancel()
         scanning = true
         scanNote = ""
-        let portfolio = model.portfolio
         scanTask = Task {
             var found: [DiscoveredProject] = []
             var limited = false
@@ -65,10 +68,24 @@ struct AddProductSheet: View {
             }
             var seen = Set<String>()
             found = found.filter { seen.insert($0.path).inserted }
-            proposals = ImportPlanner.plan(found, portfolio: portfolio)
+            self.found = found
+            wrappers = ProjectDiscovery.wrappingFolders(roots: roots, found: found)
+            replan()
             scanning = false
             scanNote = Task.isCancelled ? "Scan cancelled." : found.isEmpty ? "No projects were found in the chosen folders."
                 : "\(found.count) found\(limited ? ". The scan stopped at its limit: choose a narrower folder to see the rest." : ".")"
+        }
+    }
+
+    /// Plans the import again, with each wrapping folder as the product its projects belong to when asked.
+    private func replan() {
+        let wrapped = asOneProduct ? wrappers.map { ProjectDiscovery().folder($0) } : []
+        let projects = (wrapped + found).sorted { $0.path < $1.path }
+        let selection = Dictionary(proposals.map { ($0.id, $0.isSelected) }, uniquingKeysWith: { first, _ in first })
+        proposals = ImportPlanner.plan(projects, portfolio: model.portfolio).map {
+            var proposal = $0
+            proposal.isSelected = selection[$0.id] ?? true
+            return proposal
         }
     }
 
@@ -141,10 +158,12 @@ struct AddProductSheet: View {
     }
 
     private var selectedProposals: [ImportProposal] { proposals.filter(\.isSelected) }
+    /// Selected folders that make or change a product of their own; parts of another product are not counted.
+    private var addedCount: Int { selectedProposals.filter { ImportPlanner.owner(of: $0, in: proposals) == nil }.count }
 
     private var addLabel: String {
         switch mode {
-        case .local: "Add \(selectedProposals.count)"
+        case .local: "Add \(addedCount)"
         case .github: (chosen.isEmpty ? "Add Repository" : "Add \(chosen.count)") + (cloneNow ? " and Clone" : "")
         case .server: "Add Server"
         case .manual: "Add Product"
@@ -164,7 +183,7 @@ struct AddProductSheet: View {
         switch mode {
         case .local:
             let ids = model.applyImport(selectedProposals, group: group)
-            finish(Array(Set(ids)), message: "Added \(selectedProposals.count) project\(selectedProposals.count == 1 ? "" : "s")")
+            finish(Array(Set(ids)), message: "Added \(addedCount) project\(addedCount == 1 ? "" : "s")")
         case .github:
             var added: [(product: Product, url: RepositoryURL)] = []
             if let url = RepositoryURL.parse(repoURL) { added.append((model.addRepository(url, original: repoURL, group: group), url)) }
@@ -202,8 +221,16 @@ struct AddProductSheet: View {
                 }
             }
             if proposals.isEmpty && !scanning {
-                EmptyState(icon: .projects, title: "Choose where your projects live", message: "Git repositories, worktrees, and folders with a package.json, composer.json, pyproject.toml, Package.swift, Dockerfile, or a WordPress plugin header are recognized.", compact: true)
+                EmptyState(icon: .projects, title: "Choose where your projects live", message: "Git repositories, worktrees, and folders with a package.json, composer.json, pyproject.toml, Package.swift, Dockerfile, or a WordPress plugin or theme header are recognized. Folders inside a project are added as its parts.", compact: true)
             } else {
+                if !wrappers.isEmpty {
+                    Toggle(isOn: $asOneProduct) {
+                        Text("Add \(wrappers.map(\.lastPathComponent).joined(separator: ", ")) as one product, with the folders inside as its parts")
+                            .kitType(.label, Ink.text2).lineLimit(1).truncationMode(.middle)
+                    }
+                    .toggleStyle(.checkbox)
+                    .onChange(of: asOneProduct) { replan() }
+                }
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach($proposals) { $proposal in
@@ -220,8 +247,9 @@ struct AddProductSheet: View {
                                     Text(abbreviate(proposal.project.path)).kitType(.monoSmall, Ink.text3).lineLimit(1).truncationMode(.middle)
                                 }
                                 Spacer(minLength: Space.sm)
-                                Text(actionLabel(proposal.action)).kitType(.meta, Ink.text2).lineLimit(1)
+                                Text(actionLabel(proposal)).kitType(.meta, Ink.text2).lineLimit(1)
                             }
+                            .padding(.leading, ImportPlanner.owner(of: proposal, in: proposals) == nil ? 0 : Space.xl)
                             .padding(.horizontal, Space.md).padding(.vertical, Space.sm)
                             .hairlineAbove()
                         }
@@ -234,9 +262,10 @@ struct AddProductSheet: View {
         }
     }
 
-    private func actionLabel(_ action: ImportProposal.Action) -> String {
-        switch action {
+    private func actionLabel(_ proposal: ImportProposal) -> String {
+        switch proposal.action {
         case .createProduct: "New product"
+        case .partOf: ImportPlanner.owner(of: proposal, in: proposals).map { "Part of \(ImportPlanner.displayName($0.project))" } ?? "New product"
         case .addCheckout(let id): "Adds a checkout to \(model.product(id)?.name ?? "a product")"
         case .refresh(let id, _): "Already in \(model.product(id)?.name ?? "a product"): refreshes metadata"
         }

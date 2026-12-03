@@ -113,6 +113,8 @@ public struct DetectedMetadata: Codable, Hashable, Sendable {
     public var composeServices: [String] = []
     public var hasDockerfile = false
     public var wordpressPluginName: String?
+    /// A WordPress theme: the "Theme Name:" header of its style.css.
+    public var wordpressThemeName: String?
     public var suggestedKind: ComponentKind = .other
     public init() {}
 }
