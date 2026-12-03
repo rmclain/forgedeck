@@ -808,7 +808,7 @@ extension AppModel {
         guard let critic = chosen.flatMap({ installed.contains($0) ? $0 : nil }) ?? other ?? (installed.contains(author) ? author : nil) else {
             updatePlan(plan.id, in: product.id) { plan in
                 var skipped = PlanCritique(status: .skipped, critic: author, lens: kind, focuses: focuses)
-                skipped.summary = "Not reviewed: no agent is installed"
+                skipped.summary = "Not audited: no agent is installed"
                 plan.critique = skipped
             }
             return
@@ -822,13 +822,13 @@ extension AppModel {
         let title = latest.name.count > 24 ? String(latest.name.prefix(23)) + "…" : latest.name
         let selected = terminals.selected
         let session = startSetupAgent(product, checkout: checkout, prompt: PlanCritiques.prompt(latest, product: product, kind: kind, focuses: focuses),
-                                      title: "Plan review: " + title, audit: "plan.critique", program: critic)
+                                      title: "Plan audit: " + title, audit: "plan.critique", program: critic)
         if let session {
             critiqueSessions[session.id] = plan.id
             // The critic works in the background; the person stays on the terminal they were reading.
             if let selected, selected.id != session.id { terminals.select(selected) }
         }
-        overseerNote("\(AgentCatalog.name(critic)) is reviewing \u{201C}\(latest.name)\u{201D} in \(product.name) for \(PlanReviewFocus.names(focuses)).", product: product)
+        overseerNote("\(AgentCatalog.name(critic)) is auditing \u{201C}\(latest.name)\u{201D} in \(product.name) for \(PlanReviewFocus.names(focuses)).", product: product)
     }
 
     /// The running critic's terminal for a plan, if it is still open.
@@ -848,7 +848,7 @@ extension AppModel {
     /// Stops a running critique and closes its terminal. The plan can be critiqued again.
     func stopCritique(_ plan: FeaturePlan, in product: Product) {
         guard !product.isDemo, plan.critique?.status == .running else { return }
-        endCritique(product, plan: plan, status: .skipped, summary: "Stopped by you. Review the plan again to start over.", findings: nil)
+        endCritique(product, plan: plan, status: .skipped, summary: "Stopped by you. Audit the plan again to start over.", findings: nil)
     }
 
     private func checkCritiques(_ now: Date) {
@@ -868,7 +868,7 @@ extension AppModel {
                 case .critique(let summary, let findings):
                     endCritique(product, plan: plan, status: .done, summary: summary, findings: findings)
                 case .problem(let why):
-                    endCritique(product, plan: plan, status: .skipped, summary: "Critique not used: " + why, findings: nil)
+                    endCritique(product, plan: plan, status: .skipped, summary: "Audit not used: " + why, findings: nil)
                 case .none:
                     // No terminal on record means ForgeDeck restarted since it began: nothing will write the file.
                     let orphaned = session == nil && !Runtime.isAutomated
@@ -876,7 +876,7 @@ extension AppModel {
                     if ended || age > PlanCritiques.timeout {
                         let why = orphaned ? "its terminal closed when \(Brand.name) quit" : age > PlanCritiques.timeout ? "it wrote nothing in 30 minutes" : "it stopped without writing one"
                         endCritique(product, plan: plan, status: .skipped,
-                                    summary: "Not reviewed: \(AgentCatalog.name(critique.critic)) \(why). Review the plan again to start over.", findings: nil)
+                                    summary: "Not audited: \(AgentCatalog.name(critique.critic)) \(why). Audit the plan again to start over.", findings: nil)
                     }
                 }
             }
@@ -895,7 +895,7 @@ extension AppModel {
         }
         guard let critique = self.plan(plan.id, in: product.id)?.critique else { return }
         record("plan.critique.done", product: product, detail: "result=\(status.rawValue) findings=\(findings?.count ?? 0) lens=\(critique.lens)")
-        overseerNote("Plan review of \u{201C}\(plan.name)\u{201D} in \(product.name): \(critique.line).", product: product)
+        overseerNote("Plan audit of \u{201C}\(plan.name)\u{201D} in \(product.name): \(critique.line).", product: product)
         if status == .done, !(findings ?? []).isEmpty { show("\(critique.line) in \u{201C}\(plan.name)\u{201D}. See the plan before you approve it.") }
     }
 

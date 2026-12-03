@@ -264,9 +264,9 @@ struct OverseerSettingsView: View {
         Section {
             Toggle("Run the product's check command when a task reports done", isOn: binding(\.verifyTasks))
             Toggle("Review each finished task with another agent automatically", isOn: binding(\.reviewTasks))
-            Toggle("Review each new plan automatically, without asking", isOn: binding(\.critiquePlans))
+            Toggle("Audit each new plan automatically, without asking", isOn: binding(\.critiquePlans))
         } header: { Text("Before the plan moves on") } footer: {
-            Text("The check command is the approved action chosen in a product's Settings tab, or one named test or check. A failed check sends the task back to its agent with the output. A review's important findings become a new step right after the task. A plan review has another agent read a ready plan for UI/UX, gameplay, security, or best practices and suggest edits; you accept the ones you agree with before approving. Press Review Plan on a plan to pick the reviews and the agent. Automatic reviews use UI/UX, plus Gameplay for a game.")
+            Text("The check command is the approved action chosen in a product's Settings tab, or one named test or check. A failed check sends the task back to its agent with the output. A review's important findings become a new step right after the task. A plan audit has another agent read a ready plan for UI/UX, gameplay, security, or best practices and suggest edits; you accept the ones you agree with before approving. Press Audit Plan on a plan to pick the audits and the agent. Automatic audits use UI/UX, plus Gameplay for a game.")
         }
         Section {
             Toggle("Answer a stopped task from decisions already made", isOn: binding(\.answerFromMemory))
@@ -432,7 +432,7 @@ private struct ForgeMasterRulesCard: View {
             (.check, settings.verifyTasks ? "Runs the check command before a task counts" : "Does not run a check command"),
             (.eye, settings.reviewTasks ? "Another agent reviews each finished task" : "Reviews a task when you press Review"),
             (.sparkle, settings.answerFromMemory ? "Answers stopped tasks from earlier decisions" : "Leaves every question to you"),
-            (.eye, settings.critiquePlans ? "Another agent reviews each new plan" : "Reviews a plan when you press Review Plan"),
+            (.eye, settings.critiquePlans ? "Another agent audits each new plan" : "Audits a plan when you press Audit Plan"),
         ]
         VStack(alignment: .leading, spacing: 0) {
             CardHeader(title: "How it behaves") {

@@ -288,8 +288,8 @@ public struct PlanCritique: Codable, Hashable, Sendable {
         let name = AgentCatalog.name(critic)
         let reviews = PlanReviewFocus.names(focusList)
         switch status {
-        case .running: return "\(name) is reviewing the plan for \(reviews)"
-        case .skipped: return summary ?? "Not reviewed"
+        case .running: return "\(name) is auditing the plan for \(reviews)"
+        case .skipped: return summary ?? "Not audited"
         case .done:
             let all = findings ?? []
             let important = all.filter(\.isImportant).count
@@ -360,10 +360,10 @@ public enum PlanCritiques {
               let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let written = attrs[.modificationDate] as? Date, written >= since else { return .none }
         guard attrs[.type] as? FileAttributeType == .typeRegular, let size = attrs[.size] as? NSNumber, size.intValue <= 64 * 1024,
-              let data = try? Data(contentsOf: url) else { return .problem("The critique file is not a small regular file.") }
-        guard let file = try? JSONDecoder().decode(File.self, from: data) else { return .problem("The critique file is not in the critique format.") }
-        guard file.plan == plan.id else { return .problem("The critique file is for another plan.") }
-        guard !Redactor.looksLikeSecret(String(decoding: data, as: UTF8.self)) else { return .problem("The critique file holds text that looks like a secret.") }
+              let data = try? Data(contentsOf: url) else { return .problem("The audit file is not a small regular file.") }
+        guard let file = try? JSONDecoder().decode(File.self, from: data) else { return .problem("The audit file is not in the audit format.") }
+        guard file.plan == plan.id else { return .problem("The audit file is for another plan.") }
+        guard !Redactor.looksLikeSecret(String(decoding: data, as: UTF8.self)) else { return .problem("The audit file holds text that looks like a secret.") }
         let ids = Set(plan.steps.map(\.id))
         let findings = file.findings.prefix(maxFindings).compactMap { finding -> PlanCritique.Finding? in
             let title = finding.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -380,6 +380,6 @@ public enum PlanCritiques {
 
     /// A finding as a note on its step, or for the whole plan.
     public static func note(_ finding: PlanCritique.Finding, critic: String) -> String {
-        "\(AgentCatalog.name(critic))'s \(finding.reviewFocus?.title ?? "plan") review: \(finding.title). \(finding.detail)".trimmingCharacters(in: .whitespaces)
+        "\(AgentCatalog.name(critic))'s \(finding.reviewFocus?.title ?? "plan") audit: \(finding.title). \(finding.detail)".trimmingCharacters(in: .whitespaces)
     }
 }

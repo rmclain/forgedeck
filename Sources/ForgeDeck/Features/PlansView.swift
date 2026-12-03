@@ -924,7 +924,7 @@ struct PlanSheet: View {
         let picked = reviewFocuses ?? Set(critique?.focusList ?? PlanReviewFocus.defaults(for: kind))
         VStack(alignment: .leading, spacing: Space.sm) {
             HStack(spacing: Space.sm) {
-                Text("Plan review").kitType(.section).accessibilityAddTraits(.isHeader)
+                Text("Plan audit").kitType(.section).accessibilityAddTraits(.isHeader)
                 if let critique { ForEach(critique.focusList) { TagBadge($0.title) } }
                 Spacer()
                 if critique?.status == .running, let critique {
@@ -935,7 +935,7 @@ struct PlanSheet: View {
                     }
                     Button("Stop") { model.stopCritique(plan, in: product) }
                         .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo)
-                        .help("Stop the review and close its terminal. The plan is not changed.")
+                        .help("Stop the audit and close its terminal. The plan is not changed.")
                 }
             }
             if reviewing, critique?.status != .running {
@@ -969,20 +969,20 @@ struct PlanSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous).strokeBorder(Ink.line, lineWidth: Metric.hairline))
                 }
             } else if !reviewing {
-                Text("Not reviewed.").kitType(.meta, Ink.text3)
+                Text("Not audited.").kitType(.meta, Ink.text3)
             }
         }
         .task { if agents.isEmpty { agents = await Task.detached { AgentCatalog.installed().map(\.program) }.value } }
     }
 
-    /// The reviews to run, the agent that runs them, and Review Plan.
+    /// The audits to run, the agent that runs them, and Audit Plan.
     private func reviewPicker(_ plan: FeaturePlan, product: Product, kind: ProductKind, picked: Set<PlanReviewFocus>, again: Bool) -> some View {
         let author = plan.startedWith ?? model.portfolio.agentProgram(for: product)
         return VStack(alignment: .leading, spacing: Space.sm) {
-            Text("Have another agent review the plan before you approve it. Pick what it looks at; its suggestions become steps or notes only when you accept them.")
+            Text("Have another agent audit the plan before you approve it. Pick what it looks at; its suggestions become steps or notes only when you accept them.")
                 .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Space.xs) {
-                Text("Review for").kitType(.label, Ink.text2)
+                Text("Audit for").kitType(.label, Ink.text2)
                 ForEach(PlanReviewFocus.allCases) { focus in
                     FilterChip(label: focus.title, selected: picked.contains(focus)) {
                         var next = picked
@@ -994,19 +994,19 @@ struct PlanSheet: View {
                 }
             }
             HStack(spacing: Space.sm) {
-                Text("Reviewer").kitType(.label, Ink.text2)
-                Picker("Reviewer", selection: $reviewer) {
+                Text("Auditor").kitType(.label, Ink.text2)
+                Picker("Auditor", selection: $reviewer) {
                     Text("Another agent than \(AgentCatalog.name(author))").tag("")
                     ForEach(agents, id: \.self) { Text(AgentCatalog.name($0)).tag($0) }
                 }
                 .labelsHidden().fixedSize()
                 Spacer()
-                Button(again ? "Review Again" : "Review Plan") {
+                Button(again ? "Audit Again" : "Audit Plan") {
                     let order = PlanReviewFocus.allCases.filter { picked.contains($0) }
                     model.startCritique(plan, in: product, focuses: order, critic: reviewer.isEmpty ? nil : reviewer)
                 }
                 .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo || picked.isEmpty)
-                .help(picked.isEmpty ? "Pick at least one review" : "Review the plan for \(PlanReviewFocus.names(PlanReviewFocus.allCases.filter { picked.contains($0) }))")
+                .help(picked.isEmpty ? "Pick at least one audit" : "Audit the plan for \(PlanReviewFocus.names(PlanReviewFocus.allCases.filter { picked.contains($0) }))")
             }
         }
     }

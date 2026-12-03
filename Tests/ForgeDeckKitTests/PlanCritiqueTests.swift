@@ -138,14 +138,14 @@ import Testing
 
     @Test func theCritiqueSaysWhatItFoundInWords() {
         var critique = PlanCritique(status: .running, critic: "codex", lens: .game, focuses: [.gameplay, .security])
-        #expect(critique.line == "Codex is reviewing the plan for Gameplay and Security")
+        #expect(critique.line == "Codex is auditing the plan for Gameplay and Security")
         critique.status = .done
         critique.findings = [.init(severity: "important", title: "A", detail: "", focus: .gameplay),
                              .init(severity: "minor", title: "B", detail: "", focus: .security)]
         #expect(critique.line == "Codex suggests 2 changes for Gameplay and Security, 1 important")
         critique.findings?[0].used = true
         #expect(critique.open.count == 1)
-        #expect(PlanCritiques.note(critique.findings![1], critic: "codex").hasPrefix("Codex's Security review: B."))
+        #expect(PlanCritiques.note(critique.findings![1], critic: "codex").hasPrefix("Codex's Security audit: B."))
         // A critique saved by 0.18 has no focuses: it was a UI/UX review.
         var old = critique
         old.focuses = nil

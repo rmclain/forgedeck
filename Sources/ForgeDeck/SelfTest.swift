@@ -446,7 +446,7 @@ enum SelfTest {
         if let ready = model.plan(plan.id, in: product.id) {
             model.startCritique(ready, in: model.product(product.id) ?? product)
             let started = model.plan(plan.id, in: product.id)?.critique
-            check("a ready plan's critique starts with the product type's lens", started?.status == .running && started?.kind == .game)
+            check("a ready plan's audit starts with the product type's lens", started?.status == .running && started?.kind == .game)
             let critique = """
             {"plan":"\(plan.id.uuidString)","summary":"Good palette work; players never see a preview.","findings":[
              {"severity":"important","title":"Preview the theme before saving","detail":"Players can't tell what they picked.","step":"2"},
@@ -455,7 +455,7 @@ enum SelfTest {
             try? Data(critique.utf8).write(to: folder.appending(path: PlanCritiques.path(ready)))
             await model.superviseTick()
             let done = model.plan(plan.id, in: product.id)?.critique
-            check("the critic's findings arrive on the plan, unused", done?.status == .done && done?.findings?.count == 2 && done?.open.count == 2
+            check("the auditor's findings arrive on the plan, unused", done?.status == .done && done?.findings?.count == 2 && done?.open.count == 2
                   && done?.findings?.first?.step == "2", done.map { "\($0.status) \($0.findings?.count ?? 0)" } ?? "none")
             let steps = model.plan(plan.id, in: product.id)?.steps.count ?? 0
             model.addCritiqueStep(ready, finding: 1, in: model.product(product.id) ?? product)
@@ -466,15 +466,15 @@ enum SelfTest {
             model.markCritique(ready, finding: 0, in: model.product(product.id) ?? product, audit: "dismiss")
             check("a finding set aside leaves nothing open", model.plan(plan.id, in: product.id)?.critique?.open.isEmpty == true
                   && model.plan(plan.id, in: product.id)?.steps.count == steps)
-            check("automatic critiques are off unless the person turns them on", !OverseerSettings().critiquePlans)
+            check("automatic plan audits are off unless the person turns them on", !OverseerSettings().critiquePlans)
             if let again = model.plan(plan.id, in: product.id) {
                 model.startCritique(again, in: model.product(product.id) ?? product, focuses: [.security, .bestPractices], critic: "claude")
                 let picked = model.plan(plan.id, in: product.id)?.critique
-                check("Review Plan runs the reviews and the agent the person picked", picked?.status == .running
+                check("Audit Plan runs the audits and the agent the person picked", picked?.status == .running
                       && picked?.focusList == [.security, .bestPractices] && picked?.critic == "claude")
                 if let running = model.plan(plan.id, in: product.id) { model.stopCritique(running, in: model.product(product.id) ?? product) }
                 let stopped = model.plan(plan.id, in: product.id)?.critique
-                check("a running critique can be stopped, and says so", stopped?.status == .skipped
+                check("a running plan audit can be stopped, and says so", stopped?.status == .skipped
                       && stopped?.summary?.hasPrefix("Stopped by you") == true && model.critiqueSession(for: plan.id) == nil)
             }
         }

@@ -627,7 +627,7 @@ struct ProductSettingsTab: View {
         }
         .menuStyle(.button).buttonStyle(.kit(.secondary, compact: true)).fixedSize()
         .disabled(product.isDemo)
-        .help("The plan critic reads plans as this kind of product's \(product.kind.audience) would")
+        .help("The plan auditor reads plans as this kind of product's \(product.kind.audience) would")
     }
 
     private func saveDetails() {
@@ -656,7 +656,7 @@ struct ProductSettingsTab: View {
                 LabeledField(label: "Description") { KitField(placeholder: "What it is, in one line", text: $tagline) }
                 HStack(alignment: .top, spacing: Space.lg) {
                     LabeledField(label: "Icon color", hint: "In the sidebar and everywhere else") { iconColors }
-                    LabeledField(label: "Product type", hint: "Picks the plan critic's lens: players, users, or developers") { typePicker }
+                    LabeledField(label: "Product type", hint: "Picks the plan auditor's lens: players, users, or developers") { typePicker }
                 }
                 LabeledField(label: "Tags", hint: "Separate with commas") { KitField(placeholder: "saas, client", text: $tags) }
                 LabeledField(label: "Notes") {
