@@ -263,7 +263,7 @@ struct OverseerSettingsView: View {
         }
         Section {
             Toggle("Run the product's check command when a task reports done", isOn: binding(\.verifyTasks))
-            Toggle("Have another agent review each finished task", isOn: binding(\.reviewTasks))
+            Toggle("Review each finished task with another agent automatically", isOn: binding(\.reviewTasks))
             Toggle("Critique each new plan automatically, without asking", isOn: binding(\.critiquePlans))
         } header: { Text("Before the plan moves on") } footer: {
             Text("The check command is the approved action chosen in a product's Settings tab, or one named test or check. A failed check sends the task back to its agent with the output. A review's important findings become a new step right after the task. The critic reads a ready plan as the product's players, users, or developers would (from its product type in Settings) and lists what the plan leaves out for them; you add what you agree with before approving. Otherwise ask for it with Ask a Critic on the plan.")
@@ -430,7 +430,7 @@ private struct ForgeMasterRulesCard: View {
         let lines: [(KitIcon, String)] = [
             (.handoff, "Out of usage: " + settings.limitAction.title.lowercased() + (settings.limitAction == .switchAgent ? " with \(Int(settings.minimumLeft))% or more left, at most \(settings.maxSwitches) times" : "")),
             (.check, settings.verifyTasks ? "Runs the check command before a task counts" : "Does not run a check command"),
-            (.eye, settings.reviewTasks ? "Another agent reviews each finished task" : "No reviews"),
+            (.eye, settings.reviewTasks ? "Another agent reviews each finished task" : "Reviews a task when you press Review"),
             (.sparkle, settings.answerFromMemory ? "Answers stopped tasks from earlier decisions" : "Leaves every question to you"),
             (.eye, settings.critiquePlans ? "Another agent critiques each new plan for its players, users, or developers" : "Critiques a plan when you ask, from the plan"),
         ]

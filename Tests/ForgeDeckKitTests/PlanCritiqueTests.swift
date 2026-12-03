@@ -119,11 +119,12 @@ import Testing
     }
 
     @Test func automaticCritiquesAreOffByDefaultAndTheOldAlwaysOnSettingIsIgnored() throws {
-        let decoded = try JSONDecoder().decode(OverseerSettings.self, from: Data(#"{"reviewTasks":false,"critiquePlans":true}"#.utf8))
+        let decoded = try JSONDecoder().decode(OverseerSettings.self, from: Data(#"{"reviewTasks":true,"critiquePlans":true}"#.utf8))
         #expect(!decoded.critiquePlans && !decoded.reviewTasks)
         var settings = OverseerSettings()
         settings.critiquePlans = true
+        settings.reviewTasks = true
         let again = try JSONDecoder().decode(OverseerSettings.self, from: JSONEncoder().encode(settings))
-        #expect(again.critiquePlans)
+        #expect(again.critiquePlans && again.reviewTasks)
     }
 }

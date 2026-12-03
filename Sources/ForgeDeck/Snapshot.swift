@@ -84,7 +84,11 @@ enum Snapshot {
                 }
                 let working = PlanWorkspace.Checkpoint(plan: plan.id, revision: PlanWorkspace.revision(plan), task: plan.steps[1].id, run: UUID(),
                                                        status: .working, summary: "Adding the dark palette.", nextAction: "Check contrast")
-                model.planCheckpoints[product.id] = [.init(checkpoint: working, written: .now, checkoutPath: "")]
+                // Step 1 finished: Review is offered on it.
+                let finished = PlanWorkspace.Checkpoint(plan: plan.id, revision: PlanWorkspace.revision(plan), task: plan.steps[0].id, run: UUID(),
+                                                        status: .completed, summary: "Colors moved to CSS variables.")
+                model.planCheckpoints[product.id] = [.init(checkpoint: finished, written: .now, checkoutPath: ""),
+                                                     .init(checkpoint: working, written: .now, checkoutPath: "")]
                 model.planCheckpointProblems[product.id] = [.init(plan: plan.id, task: plan.steps[2].id,
                                                                    problem: "task-\(plan.steps[2].id).json is not in the checkpoint format: \"revision\" is missing.",
                                                                    written: .now)]

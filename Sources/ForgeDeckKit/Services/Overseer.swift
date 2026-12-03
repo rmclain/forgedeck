@@ -40,8 +40,9 @@ public struct OverseerSettings: Codable, Hashable, Sendable {
     public var maxSwitches = 2
     /// Run the product's check command after a task reports completed, before the plan moves on.
     public var verifyTasks = true
-    /// Have a different agent review each finished task's changes.
-    public var reviewTasks = true
+    /// Have a different agent review each finished task's changes, without asking. Off by default: the person presses
+    /// Review on a finished task. Stored under a new key, so the old always-on `reviewTasks` does not carry over.
+    public var reviewTasks = false
     /// Let ForgeMaster answer a stopped task's question from decisions already made.
     public var answerFromMemory = true
     /// When a plan is ready, have another agent critique it for the people who will use it: players, users, developers.
@@ -66,7 +67,7 @@ public struct OverseerSettings: Codable, Hashable, Sendable {
     public var limitAction: OnLimit { OnLimit(rawValue: onLimit) ?? .switchAgent }
 
     enum CodingKeys: String, CodingKey {
-        case onLimit, failoverOrder, minimumLeft, maxSwitches, verifyTasks, reviewTasks, answerFromMemory, critiquePlans = "autoCritiquePlans", forgeMasterProgram,
+        case onLimit, failoverOrder, minimumLeft, maxSwitches, verifyTasks, reviewTasks = "autoReviewTasks", answerFromMemory, critiquePlans = "autoCritiquePlans", forgeMasterProgram,
              forgeMasterModel, dailyWakeLimit, queue, queueStartsAt, queueActive, queueParallel
     }
 

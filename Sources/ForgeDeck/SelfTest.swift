@@ -529,6 +529,14 @@ enum SelfTest {
             check("checkpoint evidence is available for review", model.planCheckpoints[product.id]?.last?.checkpoint.checks == ["selftest: passed"])
             let saved = try JSONDecoder().decode(FeaturePlan.self, from: Data(contentsOf: folder.appending(path: PlanWorkspace.path(executing) + "/plan.json")))
             check("workspace progress survives reopening", saved.phase == .done && saved.steps.first?.isDone == true)
+            check("a finished task is not reviewed unless asked", !OverseerSettings().reviewTasks
+                  && model.plan(imported.id, in: product.id)?.steps.first?.gate?.review == nil)
+            if let finished = model.plan(imported.id, in: product.id), let task = finished.steps.first {
+                model.reviewTask(finished, step: task, in: model.product(product.id) ?? product)
+                let gate = model.plan(imported.id, in: product.id)?.steps.first?.gate
+                check("Review on a finished task starts a review", gate?.review == .skipped && gate?.reviewSummary?.contains("test run") == true,
+                      gate?.reviewSummary ?? "no gate")
+            }
         } catch { check("checkpoint round trip", false, error.localizedDescription) }
 
         // A task that only the person can finish (a manual play test) waits as blocked until they mark it done.

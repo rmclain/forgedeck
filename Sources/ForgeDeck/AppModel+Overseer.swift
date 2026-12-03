@@ -520,9 +520,28 @@ extension AppModel {
         overseerNote("\(AgentCatalog.name(choice.program)) is reviewing task \(step.id) of \(product.name), written by \(AgentCatalog.name(author)).", product: product)
     }
 
+    /// The finished checkpoint a task's review reads, if the task has one.
+    func reviewableReport(_ plan: FeaturePlan, step: FeaturePlan.Step, in product: Product) -> PlanWorkspace.Report? {
+        planCheckpoints[product.id]?.last {
+            $0.checkpoint.plan == plan.id && $0.checkpoint.task == step.id && $0.checkpoint.status == .completed
+        }
+    }
+
+    /// Review: another agent reviews a finished task's changes now. Its important findings become a step after the task.
+    func reviewTask(_ plan: FeaturePlan, step: FeaturePlan.Step, in product: Product) {
+        guard !product.isDemo else { return }
+        guard let report = reviewableReport(plan, step: step, in: product) else {
+            return show("Task \(step.id) has no finished checkpoint to review yet.", isError: true)
+        }
+        guard step.gate?.review != .running else { return }
+        overseerHandled.remove("review-\(report.checkpoint.run)")
+        startReview(product, plan: plan, step: step, report: report)
+    }
+
     private func checkReviews(_ now: Date) {
         for product in activeProducts where !product.isDemo {
-            for plan in product.plans ?? [] where plan.phase == .executing {
+            // A review asked for by hand can run after the plan is done.
+            for plan in product.plans ?? [] where plan.phase == .executing || plan.phase == .done {
                 for step in plan.steps {
                     guard let gate = step.gate, gate.review == .running else { continue }
                     let started = gate.reviewStarted ?? .distantPast
@@ -559,6 +578,8 @@ extension AppModel {
             updatePlan(plan.id, in: product.id) { plan in
                 guard let index = plan.steps.firstIndex(where: { $0.id == step.id }), !plan.steps.contains(where: { $0.id == fix.id }) else { return }
                 plan.steps.insert(fix, at: index + 1)
+                // A fix found after the plan finished opens it again, so the fix can run.
+                if plan.phase == .done { plan.phase = .executing; plan.doneAt = nil }
             }
             if let current = self.plan(plan.id, in: product.id), let checkout = product.primaryCheckout { _ = savePlanWorkspace(current, checkout: checkout) }
             record("overseer.review.fix", product: product, detail: "task=\(step.id) step=\(fix.id)")

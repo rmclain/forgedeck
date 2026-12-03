@@ -677,6 +677,11 @@ struct PlanRows: View {
                                 .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
                                 .help("Start task \(step.id) again with the failed check's output, so its agent fixes the cause")
                         }
+                        if step.isDone, step.gate?.review != .running, model.reviewableReport(plan, step: step, in: product) != nil {
+                            Button(step.gate?.review == nil ? "Review" : "Review Again") { model.reviewTask(plan, step: step, in: product) }
+                                .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                                .help("Have another agent review task \(step.id)'s changes. Important findings become a step right after it.")
+                        }
                         if step.id == next, status.words == "Next" {
                             Button("Start") { model.startNextPlanTask(plan, in: product) }
                                 .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
