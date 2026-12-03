@@ -239,6 +239,11 @@ struct VariableRowView: View {
                     Text(variable.key).kitType(.mono).lineLimit(1).fixedSize()
                     ForEach(variable.allowedTiers, id: \.self) { tier in TagBadge(tier.title, tone: tier.isProduction ? .prod : .muted) }
                     if overdue { TagBadge("Rotate", tone: .warn) }
+                    if variable.sharedWithProduction == true, variable.allowedTiers.contains(.production), variable.allowedTiers.count > 1 {
+                        Button("Kept shared") { model.keepSecretShared(variable, false) }
+                            .buttonStyle(.kit(.link)).kitType(.meta)
+                            .help("You chose one value for Production and other environments. Click to list it under Shared with Production again.")
+                    }
                     if credential?.isExpired(now: model.now) == true { TagBadge("Expired", tone: .err) }
                 }
                 Text([variable.scope.title + scopeName, variable.isSecret ? (credential?.origin.title ?? "No credential") : "Plain value",

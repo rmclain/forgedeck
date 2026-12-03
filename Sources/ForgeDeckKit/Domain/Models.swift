@@ -527,6 +527,8 @@ public struct VariableDefinition: Codable, Identifiable, Hashable, Sendable {
     public var isRequired = false
     public var note = ""
     public var updatedAt = Date.now
+    /// The person chose to keep one secret for Production and other environments. Optional so older files load.
+    public var sharedWithProduction: Bool?
     public init() {}
 }
 

@@ -160,6 +160,21 @@ enum Snapshot {
                 }
             },
             Shot(name: "secrets") { $0.route = .secrets },
+            Shot(name: "secrets-shared") { model in
+                // Definitions only: no Keychain item is written for a screenshot.
+                for (index, key) in ["ANTHROPIC_API_KEY", "DATABASE_URL", "OPENAI_API_KEY"].enumerated()
+                where !model.portfolio.variables.contains(where: { $0.key == key && $0.allowedTiers.count == 3 }) {
+                    var variable = VariableDefinition()
+                    variable.key = key
+                    variable.isSecret = true
+                    variable.credential = CredentialReference.keychain()
+                    variable.scope = index == 1 ? .product(lumen?.id ?? UUID()) : .global
+                    variable.allowedTiers = [.development, .staging, .production]
+                    variable.sharedWithProduction = index == 2 ? true : nil
+                    model.portfolio.variables.append(variable)
+                }
+                model.route = .secrets
+            },
             Shot(name: "activity") { $0.route = .activity },
             Shot(name: "production-context") { $0.route = .overview; $0.context = .production },
             Shot(name: "palette") { $0.context = .staging; $0.route = .overview; $0.paletteOpen = true },

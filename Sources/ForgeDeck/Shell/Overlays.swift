@@ -219,6 +219,15 @@ extension AppModel {
                                                group: "Overseer", icon: .handoff) { self.paletteOpen = false; self.acceptSuggestion(row) })
             }
         }
+        let sharedSecrets = VariableResolver.sharedWithProduction(portfolio.variables)
+        if !sharedSecrets.isEmpty {
+            // Names only: a secret's key is not its value.
+            commands.append(PaletteCommand(id: "secrets-split-all", label: "Split Secrets Shared with Production (\(sharedSecrets.count))", group: "Secrets", icon: .key) {
+                self.paletteOpen = false
+                self.route = .secrets
+                Task { await self.splitSecrets(sharedSecrets) }
+            })
+        }
         commands.append(PaletteCommand(id: "groups-suggest", label: "Suggest Sidebar Groups", group: "Overseer", icon: .sparkle) { self.paletteOpen = false; self.suggestGroups() })
         if !groupProposals.isEmpty {
             commands.append(PaletteCommand(id: "groups-review", label: "Review Suggested Sidebar Groups", group: "Overseer", icon: .projects) {

@@ -88,6 +88,28 @@ enum SelfTest {
                 check("development resolves its own token", resolved.first { $0.key == "API_TOKEN" }?.state == .direct)
                 let export = (try? PortfolioExporter.export(model.portfolio)).map { String(decoding: $0, as: UTF8.self) } ?? ""
                 check("the export holds no secret value", !export.contains("selftest-value") && export.contains("API_TOKEN"))
+                // One secret shared by Production and development, split into its own Production copy.
+                var shared = VariableDraft()
+                shared.key = "SHARED_SELFTEST_KEY"
+                shared.value = "shared-selftest-value"
+                shared.scope = .product(current.id)
+                shared.allowedTiers = [.development, .production]
+                check("a secret shared with Production saves and is listed to fix", model.saveVariable(shared) == nil
+                      && VariableResolver.sharedWithProduction(model.portfolio.variables).contains { $0.key == "SHARED_SELFTEST_KEY" })
+                if let original = model.portfolio.variables.first(where: { $0.key == "SHARED_SELFTEST_KEY" }) {
+                    await model.splitSecrets([original])
+                    let halves = model.portfolio.variables.filter { $0.key == "SHARED_SELFTEST_KEY" }
+                    let copy = halves.first { $0.allowedTiers == [.production] }
+                    var copied: String?
+                    if let reference = copy?.credential { copied = try? await model.credentials.value(for: reference) }
+                    check("splitting gives Production its own Keychain item with the same value", halves.count == 2
+                          && halves.contains { $0.id == original.id && $0.allowedTiers == [.development] }
+                          && copy?.credential?.locator != original.credential?.locator && copied == "shared-selftest-value")
+                    check("the split pair is not a duplicate and not shared any more", VariableResolver.warnings(model.portfolio.variables).allSatisfy { !$0.contains("SHARED_SELFTEST_KEY") })
+                    let saved = (try? String(contentsOf: model.store.location.portfolioURL, encoding: .utf8)) ?? ""
+                    check("the split value is in no saved file", !saved.contains("shared-selftest-value"))
+                    for half in halves { model.deleteVariable(half) }
+                }
                 if Runtime.usesRealKeychain { await keychainPass(model: model, productID: product.id) }
             }
             await terminalChecks(model: model)

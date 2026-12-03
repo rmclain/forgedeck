@@ -659,12 +659,14 @@ struct SecretsPage: View {
             default: true
             }
         }.sorted { ($0.scope.precedence, $0.key) < ($1.scope.precedence, $1.key) }
-        let warnings = VariableResolver.warnings(model.portfolio.variables)
+        let warnings = VariableResolver.duplicates(model.portfolio.variables).sorted()
+        let shared = VariableResolver.sharedWithProduction(model.portfolio.variables)
         Page {
             PageHeader(title: "Secrets Vault", subtitle: "Secret values live in the macOS Keychain. \(Brand.name) stores only names, scopes, and references. Values are hidden until you ask, and production values ask for Touch ID.") {
                 SegmentedPill(options: ["All", "Global", "Organization", "Product", "Production"].map { ($0, $0) }, selection: $scope)
             }
             ForEach(warnings, id: \.self) { warning in ErrorState(title: "Check this", detail: warning) }
+            if !shared.isEmpty { SharedWithProductionCard(variables: shared) }
             AdaptiveColumns {
                 VStack(alignment: .leading, spacing: 0) {
                     CardHeader(title: "Variables", subtitle: "\(variables.count)") {
@@ -717,6 +719,72 @@ struct SecretsPage: View {
             .card()
         }
         .onAppear { tier = model.context }
+    }
+}
+
+/// Secrets one value serves to Production and to other environments. One card, with a fix on each row,
+/// instead of a warning per secret.
+struct SharedWithProductionCard: View {
+    @Environment(AppModel.self) private var model
+    let variables: [VariableDefinition]
+    @State private var working = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: Space.md) {
+                ToneIcon(icon: .alert, tone: .warn)
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text("\(variables.count) secret\(variables.count == 1 ? "" : "s") shared with Production").kitType(.cardTitle)
+                    Text("One value reaches Production and your other environments, so a leak from a development session is a production leak. Split gives Production its own copy of the value: rotate it on its own later, and only it asks for Touch ID.")
+                        .kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: Space.md)
+                if variables.count > 1 {
+                    Button(working ? "Splitting…" : "Split All") { split(variables) }
+                        .buttonStyle(.kit(.secondary, compact: true)).disabled(working)
+                        .help("Give each of these a Production-only copy. Asks for Touch ID once.")
+                }
+            }
+            .padding(Space.lg)
+            ForEach(variables) { variable in
+                HStack(spacing: Space.md) {
+                    Icon(.key, size: 13).foregroundStyle(Ink.prod).frame(width: Space.lg)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(variable.key).kitType(.mono).lineLimit(1)
+                        Text(([scopeName(variable)] + [variable.allowedTiers.map(\.title).joined(separator: ", ")]).joined(separator: " · "))
+                            .kitType(.meta, Ink.text3).lineLimit(1)
+                    }
+                    Spacer(minLength: Space.sm)
+                    Button("Split") { split([variable]) }.buttonStyle(.kit(.secondary, compact: true)).disabled(working)
+                        .help("Give Production its own copy of \(variable.key)")
+                    Menu {
+                        Button("Production Only") { model.limitSecret(variable, productionOnly: true) }
+                        Button("Not in Production") { model.limitSecret(variable, productionOnly: false) }
+                        Divider()
+                        Button("Keep Shared") { model.keepSecretShared(variable) }
+                    } label: {
+                        Icon(.more, size: 13)
+                    }
+                    .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.kit(.icon)).fixedSize()
+                    .help("Other fixes for \(variable.key)").accessibilityLabel("Other fixes for \(variable.key)")
+                }
+                .padding(.horizontal, Space.lg).padding(.vertical, Space.sm).hairlineAbove()
+            }
+        }
+        .card()
+    }
+
+    private func scopeName(_ variable: VariableDefinition) -> String {
+        let product = model.product(variable.scope.productID)?.name
+        return variable.scope.title + (product.map { " · \($0)" } ?? "")
+    }
+
+    private func split(_ chosen: [VariableDefinition]) {
+        working = true
+        Task {
+            await model.splitSecrets(chosen)
+            working = false
+        }
     }
 }
 

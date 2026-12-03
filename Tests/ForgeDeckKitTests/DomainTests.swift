@@ -393,6 +393,31 @@ private func project(_ path: String, remote: String? = nil, worktreeOf main: Str
         #expect(warnings[0].contains("KEY") && warnings[0].contains("Production"))
         let clean = [Self.secret("KEY", scope: .product(world.product.id), tiers: [.production]), Self.plain("B", "1", scope: .global)]
         #expect(VariableResolver.warnings(clean).isEmpty)
+        var kept = crossTier[0]
+        kept.sharedWithProduction = true
+        #expect(VariableResolver.warnings([kept]).isEmpty, "kept shared on purpose")
+    }
+
+    @Test func splittingASecretGivesProductionItsOwnKeychainItem() {
+        let world = World()
+        var shared = Self.secret("KEY", scope: .product(world.product.id), tiers: [.development, .staging, .production])
+        shared.credential?.rotationIntervalDays = 90
+        let (other, production) = VariableResolver.split(shared)
+        #expect(other.id == shared.id && other.allowedTiers == [.development, .staging] && other.credential == shared.credential)
+        #expect(production.id != shared.id && production.allowedTiers == [.production] && production.key == "KEY" && production.scope == shared.scope)
+        #expect(production.credential?.origin == .keychain && production.credential?.locator != shared.credential?.locator
+                && production.credential?.rotationIntervalDays == 90)
+        // Both halves resolve to their own copy, and the pair is not a duplicate.
+        #expect(VariableResolver.warnings([other, production]).isEmpty)
+        let dev = VariableResolver.resolve([other, production], context: world.context(), now: fixedNow).first
+        #expect(dev?.winner?.id == other.id)
+
+        var op = shared
+        op.credential = CredentialReference()
+        op.credential?.origin = .onePassword
+        op.credential?.locator = "op://Vault/Item/key"
+        let opSplit = VariableResolver.split(op)
+        #expect(opSplit.production.credential?.locator == "op://Vault/Item/key" && opSplit.production.credential?.id != op.credential?.id)
     }
 
     @Test func keyValidation() {
