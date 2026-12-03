@@ -345,6 +345,60 @@ private func makeFakeCheckout(_ url: URL, remote: String? = nil) throws {
         #expect(portfolio.products[0].components.first?.kind == .plugin)
     }
 
+    @Test func aWordPressThemeWithToolsInsideIsOneProduct() async throws {
+        let root = try makeTempDir("theme")
+        defer { removeTemp(root) }
+        let theme = root.appending(path: "agentpress")
+        try write("/*\nTheme Name: AgentPress\nVersion: 1.0\n*/\n", to: theme.appending(path: "style.css"))
+        try write(#"{"name":"promo"}"#, to: theme.appending(path: "Showcase/promo/package.json"))
+        try write(#"{"name":"browser","scripts":{"dev":"vite"}}"#, to: theme.appending(path: "_tools/browser/package.json"))
+        try write("requests\n", to: theme.appending(path: "_tools/client/requirements.txt"))
+
+        let found = await ProjectDiscovery().scan(root: theme).projects
+        #expect(found.count == 4)
+        #expect(found.first?.metadata.wordpressThemeName == "AgentPress")
+        var portfolio = Portfolio()
+        var proposals = ImportPlanner.plan(found, portfolio: portfolio)
+        #expect(proposals.filter { ImportPlanner.owner(of: $0, in: proposals) != nil }.count == 3)
+        ImportPlanner.apply(proposals, to: &portfolio)
+        #expect(portfolio.products.count == 1)
+        #expect(portfolio.products[0].name == "AgentPress")
+        #expect(portfolio.products[0].checkouts.count == 4)
+        #expect(portfolio.products[0].components.count == 4)
+        #expect(IntegrityChecker.problems(in: portfolio).isEmpty)
+
+        // Leaving the theme out adds its parts as products of their own.
+        var separate = Portfolio()
+        proposals[0].isSelected = false
+        #expect(ImportPlanner.owner(of: proposals[1], in: proposals) == nil)
+        ImportPlanner.apply(proposals, to: &separate)
+        #expect(separate.products.count == 3)
+
+        // A later scan of the theme adds nothing twice.
+        let again = ImportPlanner.plan(found, portfolio: portfolio)
+        ImportPlanner.apply(again, to: &portfolio)
+        #expect(portfolio.products.count == 1)
+        #expect(portfolio.products[0].checkouts.count == 4)
+    }
+
+    @Test func aPlainFolderHoldingSeveralCanBeOneProduct() async throws {
+        let root = try makeTempDir("wrap")
+        defer { removeTemp(root) }
+        try write("{}", to: root.appending(path: "web/package.json"))
+        try write("fastapi\n", to: root.appending(path: "api/requirements.txt"))
+        let found = await ProjectDiscovery().scan(root: root).projects
+        let wrappers = ProjectDiscovery.wrappingFolders(roots: [root], found: found)
+        #expect(wrappers.count == 1)
+        #expect(ProjectDiscovery.wrappingFolders(roots: [root.appending(path: "web")], found: found).isEmpty)
+
+        let projects = ([ProjectDiscovery().folder(root)] + found).sorted { $0.path < $1.path }
+        var portfolio = Portfolio()
+        ImportPlanner.apply(ImportPlanner.plan(projects, portfolio: portfolio), to: &portfolio)
+        #expect(portfolio.products.count == 1)
+        #expect(portfolio.products[0].name == root.lastPathComponent)
+        #expect(portfolio.products[0].checkouts.count == 3)
+    }
+
     @Test func readmeGivesTheDescription() throws {
         let root = try makeTempDir("meta")
         defer { removeTemp(root) }

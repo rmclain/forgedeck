@@ -95,7 +95,9 @@ public struct ProjectDiscovery: Sendable {
                 guard !name.hasPrefix("."), !Self.skipped.contains(name) else { continue }
                 guard let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
                       values.isDirectory == true, values.isSymbolicLink != true else { continue }
-                queue.append((child, depth + 1))
+                // Built from the parent's path, so a folder's path always starts with its parent's
+                // (contentsOfDirectory may answer /private/var for /var).
+                queue.append((directory.appending(path: name, directoryHint: .isDirectory), depth + 1))
             }
             await Task.yield()
         }
@@ -144,6 +146,22 @@ public struct ProjectDiscovery: Sendable {
         return DiscoveredProject(path: path, name: directory.lastPathComponent, isGitRepository: hasGit, isWorktree: isWorktree,
                                  mainWorktreePath: mainWorktree, remoteURL: safeRemote, repository: repository,
                                  metadata: metadata, description: Self.readmeSummary(in: directory))
+    }
+
+    /// A chosen folder as a project of its own, even without project markers, so the
+    /// projects found inside it can be added as parts of one product.
+    public func folder(_ directory: URL) -> DiscoveredProject {
+        let directory = directory.standardizedFileURL
+        return inspect(directory) ?? DiscoveredProject(path: directory.path, name: directory.lastPathComponent, isGitRepository: false,
+                                                       isWorktree: false, mainWorktreePath: nil, remoteURL: nil, repository: nil,
+                                                       metadata: Self.detectMetadata(in: directory), description: Self.readmeSummary(in: directory))
+    }
+
+    /// Chosen folders that are not projects themselves but hold two or more: each can be added as one product.
+    public static func wrappingFolders(roots: [URL], found: [DiscoveredProject]) -> [URL] {
+        roots.map(\.standardizedFileURL).filter { root in
+            !found.contains { $0.path == root.path } && found.filter { ImportPlanner.isInside($0.path, root.path) }.count >= 2
+        }
     }
 
     public static func originURL(inGitConfig config: String) -> String? {
@@ -224,6 +242,16 @@ public struct ProjectDiscovery: Sendable {
                 stack.append("Xcode")
                 meta.suggestedKind = .mobile
             }
+            // A WordPress theme: style.css with a "Theme Name:" header.
+            if entries.contains("style.css"), let head = read("style.css", in: directory, maxBytes: 8_192),
+               let line = head.split(separator: "\n").first(where: { $0.range(of: "Theme Name:", options: .caseInsensitive) != nil }),
+               let colon = line.firstIndex(of: ":") {
+                let theme = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                meta.wordpressThemeName = theme.isEmpty ? directory.lastPathComponent : theme
+                stack.append("WordPress")
+                if !stack.contains("PHP") { stack.append("PHP") }
+                meta.suggestedKind = .site
+            }
             // A WordPress plugin: a top-level PHP file with a "Plugin Name:" header.
             for entry in entries where entry.hasSuffix(".php") && meta.wordpressPluginName == nil {
                 if let head = read(entry, in: directory, maxBytes: 8_192),
@@ -300,6 +328,9 @@ public struct ImportProposal: Sendable, Identifiable, Hashable {
         case addCheckout(productID: UUID)
         /// This exact folder is already registered: only its metadata is refreshed.
         case refresh(productID: UUID, checkoutID: UUID)
+        /// The folder sits inside another project of this import and joins that product as a part.
+        /// If the outer project is not added, this one becomes a product of its own.
+        case partOf(parentPath: String)
     }
 
     public var id: String { project.path }
@@ -338,7 +369,31 @@ public enum ImportPlanner {
             if let repo = project.repository { plannedByRepo[repo.webURL, default: 0] += 1 }
             proposals.append(ImportProposal(project: project, action: .createProduct))
         }
+        // A project inside another project of this import (a theme's build tools, a plugin's
+        // client) is part of the outer one: one product with several parts, not several products.
+        let planned = proposals
+        for index in proposals.indices where proposals[index].action == .createProduct {
+            let path = proposals[index].project.path
+            guard let outer = planned.filter({ isInside(path, $0.project.path) }).min(by: { $0.project.path.count < $1.project.path.count }) else { continue }
+            switch outer.action {
+            case .createProduct, .partOf: proposals[index].action = .partOf(parentPath: outer.project.path)
+            case .addCheckout(let productID), .refresh(let productID, _): proposals[index].action = .addCheckout(productID: productID)
+            }
+        }
         return proposals
+    }
+
+    /// True when `path` is a folder below `ancestor`.
+    public static func isInside(_ path: String, _ ancestor: String) -> Bool {
+        let parent = ancestor.hasSuffix("/") ? ancestor : ancestor + "/"
+        return path.count > parent.count && path.hasPrefix(parent)
+    }
+
+    /// The selected proposal a `.partOf` proposal joins, or nil when it becomes a product of its own.
+    public static func owner(of proposal: ImportProposal, in proposals: [ImportProposal]) -> ImportProposal? {
+        guard case .partOf = proposal.action else { return nil }
+        return proposals.filter { $0.isSelected && isInside(proposal.project.path, $0.project.path) }
+            .min { $0.project.path.count < $1.project.path.count }
     }
 
     static func existing(path: String, in portfolio: Portfolio) -> (Product, LocalCheckout)? {
@@ -361,9 +416,23 @@ public enum ImportPlanner {
         var touched: [UUID] = []
         // Several checkouts of one repository in the same import become one product.
         var createdByRepo: [String: UUID] = [:]
-        for proposal in proposals where proposal.isSelected {
+        // Products created in this import, by folder, so the folders inside them join them.
+        var createdByPath: [String: UUID] = [:]
+        // Outer folders sort before the folders inside them.
+        for proposal in proposals.sorted(by: { $0.project.path < $1.project.path }) where proposal.isSelected {
             let project = proposal.project
-            switch proposal.action {
+            var action = proposal.action
+            if case .partOf = action {
+                if let owner = createdByPath.filter({ isInside(project.path, $0.key) }).min(by: { $0.key.count < $1.key.count })?.value,
+                   let p = portfolio.products.firstIndex(where: { $0.id == owner }) {
+                    addCheckout(project, to: &portfolio.products[p])
+                    continue
+                }
+                action = .createProduct
+            }
+            switch action {
+            case .partOf:
+                continue
             case .refresh(let productID, let checkoutID):
                 guard let p = portfolio.products.firstIndex(where: { $0.id == productID }),
                       let c = portfolio.products[p].checkouts.firstIndex(where: { $0.id == checkoutID }) else { continue }
@@ -391,6 +460,7 @@ public enum ImportPlanner {
                 product.environments = [development]
                 addCheckout(project, to: &product)
                 portfolio.products.append(product)
+                createdByPath[project.path] = product.id
                 if let key = project.repository?.webURL { createdByRepo[key] = product.id }
                 touched.append(product.id)
             }
@@ -398,8 +468,9 @@ public enum ImportPlanner {
         return touched
     }
 
-    static func displayName(_ project: DiscoveredProject) -> String {
+    public static func displayName(_ project: DiscoveredProject) -> String {
         if let plugin = project.metadata.wordpressPluginName, !plugin.isEmpty { return plugin }
+        if let theme = project.metadata.wordpressThemeName, !theme.isEmpty { return theme }
         return project.repository?.name ?? project.name
     }
 
@@ -427,7 +498,7 @@ public enum ImportPlanner {
         if let repositoryID, let linked = product.repositories.first(where: { $0.id == repositoryID })?.componentID {
             componentID = linked
         } else if project.metadata.suggestedKind != .other || product.components.isEmpty {
-            let component = Component(name: project.metadata.wordpressPluginName ?? project.name,
+            let component = Component(name: project.metadata.wordpressPluginName ?? project.metadata.wordpressThemeName ?? project.name,
                                       kind: project.metadata.suggestedKind, stack: project.metadata.stack)
             product.components.append(component)
             componentID = component.id

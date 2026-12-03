@@ -193,6 +193,21 @@ enum Snapshot {
                 model.sheet = nil
                 DispatchQueue.main.async { model.sheet = .addProduct }
             },
+            Shot(name: "sheet-add-product-theme") { model in
+                // A WordPress theme with tools inside: one product, the folders inside as its parts.
+                let theme = FileManager.default.temporaryDirectory.appending(path: "forgedeck-snapshot/agentpress", directoryHint: .isDirectory)
+                let files = ["style.css": "/*\nTheme Name: AgentPress\n*/\n", "Showcase/ayvo-promo/package.json": "{}",
+                             "_agentpress/browser/package.json": "{}", "_agentpress/client/requirements.txt": "requests\n"]
+                for (name, text) in files {
+                    let url = theme.appending(path: name)
+                    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? text.write(to: url, atomically: true, encoding: .utf8)
+                }
+                AddProductState.shared.pendingFolders = [theme]
+                model.paletteOpen = false
+                model.sheet = nil
+                DispatchQueue.main.async { model.sheet = .addProduct }
+            },
             Shot(name: "sheet-new-project") { $0.paletteOpen = false; NewProjectSheet.preset = nil; $0.sheet = .newProject },
             Shot(name: "sheet-new-project-filled") { model in
                 NewProjectSheet.preset = .agent
