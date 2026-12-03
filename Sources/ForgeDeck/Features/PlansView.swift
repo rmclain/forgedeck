@@ -48,9 +48,11 @@ extension AppModel {
         let run: UUID
         do { run = try PlanWorkspace.prepareTask(current, step: step, folder: checkout.path, note: note, base: GitHead.read(checkout.path), agent: program) }
         catch { return show("Could not start task: \(error.localizedDescription)", isError: true) }
+        // Read before the update: the closure runs while `portfolio` is being written, and reading it there traps.
+        let productAgent = portfolio.agentProgram(for: product)
         updatePlan(current.id, in: product.id) { plan in
             guard let index = plan.steps.firstIndex(where: { $0.id == step.id }) else { return }
-            plan.steps[index].agent = program == portfolio.agentProgram(for: product) && plan.steps[index].agent == nil ? nil : program
+            plan.steps[index].agent = program == productAgent && plan.steps[index].agent == nil ? nil : program
             plan.steps[index].waitUntil = nil
         }
         if inOpenTerminal, let open {
