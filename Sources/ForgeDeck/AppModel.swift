@@ -5,7 +5,7 @@ import Observation
 import SwiftUI
 
 enum Route: Hashable {
-    case overview, projects, deployments, leads, infrastructure, git, terminals, toolbox, secrets, activity
+    case overview, projects, deployments, leads, infrastructure, git, terminals, toolbox, secrets, activity, forgemaster
     case product(UUID)
 
     var title: String {
@@ -20,6 +20,7 @@ enum Route: Hashable {
         case .toolbox: "Toolbox"
         case .secrets: "Secrets Vault"
         case .activity: "Activity"
+        case .forgemaster: "ForgeMaster"
         case .product: "Product"
         }
     }
@@ -36,11 +37,12 @@ enum Route: Hashable {
         case .toolbox: .wrench
         case .secrets: .secrets
         case .activity: .activity
+        case .forgemaster: .forgemaster
         }
     }
 
     /// Pages in the sidebar, in order.
-    static let primary: [Route] = [.overview, .projects, .deployments, .leads, .infrastructure, .git, .terminals, .toolbox, .secrets, .activity]
+    static let primary: [Route] = [.overview, .forgemaster, .projects, .deployments, .leads, .infrastructure, .git, .terminals, .toolbox, .secrets, .activity]
 
     var key: String {
         switch self {
