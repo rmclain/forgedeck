@@ -541,6 +541,19 @@ enum SelfTest {
             let marked = model.plan(running.id, in: product.id)
             check("the person can mark a blocked task done", marked?.phase == .done && marked?.steps.first?.summary?.hasPrefix("Marked done by you") == true)
         } catch { check("manual check round trip", false, error.localizedDescription) }
+
+        // Starting a task records its agent on the step. This trapped (reading the portfolio while writing it) in 0.18.1.
+        model.importFeaturePlan(brief: "Start a task", json: "{\"title\":\"Start me\",\"steps\":[{\"id\":\"1\",\"title\":\"Build\"}]}",
+                                product: model.product(product.id) ?? product)
+        guard let startable = model.product(product.id)?.plans?.last,
+              let started = model.recordExecution(startable.id, in: model.product(product.id) ?? product, skipped: [], notes: [:]) else {
+            return check("a plan to start", false)
+        }
+        // An agent that is not installed: the step is updated, then the launch stops without opening a terminal.
+        let missing = "forgedeck-selftest-no-such-agent"
+        model.startNextPlanTask(started, in: model.product(product.id) ?? product, program: missing)
+        check("starting a task records its agent without crashing", model.plan(started.id, in: product.id)?.steps.first?.agent == missing,
+              model.toast?.text ?? "")
     }
 
     /// The overseer on a real project, without starting a real agent: a session stopped at its usage limit, the
