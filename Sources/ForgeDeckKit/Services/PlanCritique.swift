@@ -140,6 +140,95 @@ extension Product {
     public var kindIsSet: Bool { productType.flatMap(ProductKind.init(rawValue:)) != nil }
 }
 
+/// What a plan review looks at. The person picks one or more when they ask for a review.
+public enum PlanReviewFocus: String, CaseIterable, Codable, Sendable, Identifiable {
+    case experience, gameplay, security, bestPractices
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .experience: "UI/UX"
+        case .gameplay: "Gameplay"
+        case .security: "Security"
+        case .bestPractices: "Best practices"
+        }
+    }
+
+    /// One line for the picker's help.
+    public func help(_ kind: ProductKind) -> String {
+        switch self {
+        case .experience: "Reads the plan as \(kind.audience) would: first use, the main task, errors, accessibility, and words"
+        case .gameplay: "Is it fun: the core loop, the first session, feel, progression, fairness, and reasons to come back"
+        case .security: "Permissions, secrets, input handling, data exposure, abuse, and dependencies"
+        case .bestPractices: "Fits the code that exists, step size and order, tests, rollback, errors, performance, and docs"
+        }
+    }
+
+    /// Who the reviewer is for this focus.
+    public func role(_ kind: ProductKind) -> String {
+        switch self {
+        case .experience: "the plan's \(kind.audience), and a UI/UX designer who speaks for them"
+        case .gameplay: "a game designer and a player: is it fun, and will players come back"
+        case .security: "a security reviewer"
+        case .bestPractices: "a senior engineer who knows this codebase's conventions"
+        }
+    }
+
+    /// What the reviewer checks the plan against for this focus.
+    public func checklist(_ kind: ProductKind) -> [String] {
+        switch self {
+        case .experience:
+            if kind == .game {
+                return ["Menus, HUD, and readability on small screens and from a distance",
+                        "The first session: what the player understands without text, and the first win",
+                        "Controls on touch, gamepad, and keyboard, and feedback for every input",
+                        "Accessibility: color, text size, motion, and audio cues",
+                        "Words: labels and prompts a new player understands"]
+            }
+            return kind.focus
+        case .gameplay:
+            return ProductKind.game.focus
+        case .security:
+            var list = ["Who may do each new thing: authentication, roles, and permission checks on every action",
+                        "Secrets: tokens, keys, and passwords never in code, logs, URLs, or client-side code",
+                        "Input from people, files, and other services is validated, and output is escaped",
+                        "Data exposure: what each person can read, privacy, and what is logged",
+                        "Abuse: rate limits, replay, and automated misuse",
+                        "Dependencies and anything downloaded or run at install"]
+            switch kind {
+            case .plugin: list.append("WordPress: nonces, capability checks, sanitizing on save, escaping on output, and prepared SQL")
+            case .game: list.append("Cheating: the server decides outcomes, and nothing the client sends is trusted")
+            case .api, .saas, .webApp: list.append("Sessions, CSRF, CORS, and tenant isolation")
+            case .mobileApp, .macApp: list.append("Keychain for secrets, and permissions asked only when needed")
+            case .aiTool: list.append("Prompt injection from content the tool reads, and approval before actions with side effects")
+            default: break
+            }
+            return list
+        case .bestPractices:
+            return ["Fits the code that exists: its patterns, layers, and naming, instead of a parallel way",
+                    "Step size and order: each step leaves the product working and can be checked on its own",
+                    "Tests: what each step proves, and how",
+                    "Data changes: migrations, old data, and a way back",
+                    "Errors, timeouts, and retries, and what the person sees when something fails",
+                    "Performance and cost at the size the product will reach",
+                    "Docs, configuration, and what someone deploying it needs to know"]
+        }
+    }
+
+    /// The reviews offered first for a product: gameplay and UI/UX for a game, UI/UX for anything else.
+    public static func defaults(for kind: ProductKind) -> [PlanReviewFocus] {
+        kind == .game ? [.gameplay, .experience] : [.experience]
+    }
+
+    /// Joins titles in words: "Security and UI/UX".
+    public static func names(_ focuses: [PlanReviewFocus]) -> String {
+        let titles = focuses.map(\.title)
+        guard titles.count > 1 else { return titles.first ?? "" }
+        return titles.dropLast().joined(separator: ", ") + " and " + titles.last!
+    }
+}
+
 /// The critic's look at one plan, kept on the plan.
 public struct PlanCritique: Codable, Hashable, Sendable {
     public enum Status: String, Codable, Sendable { case running, done, skipped }
@@ -153,15 +242,19 @@ public struct PlanCritique: Codable, Hashable, Sendable {
         public var step: String?
         /// Set once the person added it to the plan (as a step or a note) or set it aside.
         public var used: Bool?
+        /// The review it came from, a `PlanReviewFocus`.
+        public var focus: String?
 
-        public init(severity: String, title: String, detail: String, step: String? = nil) {
+        public init(severity: String, title: String, detail: String, step: String? = nil, focus: PlanReviewFocus? = nil) {
             self.severity = severity
             self.title = title
             self.detail = detail
             self.step = step
+            self.focus = focus?.rawValue
         }
 
         public var isImportant: Bool { severity.lowercased() == "important" }
+        public var reviewFocus: PlanReviewFocus? { focus.flatMap(PlanReviewFocus.init(rawValue:)) }
     }
 
     public var status: Status
@@ -172,28 +265,36 @@ public struct PlanCritique: Codable, Hashable, Sendable {
     public var started: Date
     public var summary: String?
     public var findings: [Finding]?
+    /// The reviews asked for, as `PlanReviewFocus` values. Missing on a critique from 0.18: UI/UX.
+    public var focuses: [String]?
 
-    public init(status: Status, critic: String, lens: ProductKind, started: Date = .now) {
+    public init(status: Status, critic: String, lens: ProductKind, started: Date = .now, focuses: [PlanReviewFocus] = [.experience]) {
         self.status = status
         self.critic = critic
         self.lens = lens.rawValue
         self.started = started
+        self.focuses = focuses.map(\.rawValue)
     }
 
     public var kind: ProductKind { ProductKind(rawValue: lens) ?? .other }
+    public var focusList: [PlanReviewFocus] {
+        let list = (focuses ?? []).compactMap(PlanReviewFocus.init(rawValue:))
+        return list.isEmpty ? [.experience] : list
+    }
     public var open: [Finding] { (findings ?? []).filter { $0.used != true } }
 
     /// One line for the plan sheet.
     public var line: String {
         let name = AgentCatalog.name(critic)
+        let reviews = PlanReviewFocus.names(focusList)
         switch status {
-        case .running: return "\(name) is reading the plan as \(kind.audience) would"
-        case .skipped: return summary ?? "Not critiqued"
+        case .running: return "\(name) is reviewing the plan for \(reviews)"
+        case .skipped: return summary ?? "Not reviewed"
         case .done:
             let all = findings ?? []
             let important = all.filter(\.isImportant).count
-            if all.isEmpty { return "\(name) found nothing missing for \(kind.audience)" }
-            return "\(name) found \(all.count) thing\(all.count == 1 ? "" : "s") for \(kind.audience)" + (important > 0 ? ", \(important) important" : "")
+            if all.isEmpty { return "\(name) suggests no changes for \(reviews)" }
+            return "\(name) suggests \(all.count) change\(all.count == 1 ? "" : "s") for \(reviews)" + (important > 0 ? ", \(important) important" : "")
         }
     }
 }
@@ -213,27 +314,36 @@ public enum PlanCritiques {
     }
 
     /// The critic's first message. It reads the plan and the code, and writes one file; it changes nothing else.
-    public static func prompt(_ plan: FeaturePlan, product: Product, kind: ProductKind) -> String {
+    public static func prompt(_ plan: FeaturePlan, product: Product, kind: ProductKind, focuses: [PlanReviewFocus] = [.experience]) -> String {
         let folder = PlanWorkspace.path(plan)
+        let focuses = focuses.isEmpty ? [.experience] : focuses
         let steps = plan.steps.filter { !$0.isSkipped }.map { "\($0.id). \($0.title)" }.joined(separator: "\n")
+        let reviews = focuses.map { focus in
+            "\(focus.title) (focus \"\(focus.rawValue)\"), as \(focus.role(kind)). Check the plan against:\n"
+                + focus.checklist(kind).map { "- " + $0 }.joined(separator: "\n")
+        }.joined(separator: "\n\n")
+        let experienceOnly = Set(focuses).isSubset(of: [.experience, .gameplay])
+        let scope = experienceOnly
+            ? "Another agent already reviews the code of every task, so skip bugs, architecture, tests, and naming. Look only at what these reviews cover."
+            : "Look only at what these reviews cover. Review the plan, not code that is not written yet; read the existing code to know what the plan builds on."
         return """
-        Critique ONE plan for \(product.name), a \(kind.title.lowercased()), as its \(kind.audience) would experience the result. \
-        Change no code and no other file; you only write the critique file below.
+        Review ONE plan for \(product.name), a \(kind.title.lowercased()), before anyone builds it: \(PlanReviewFocus.names(focuses)). \
+        Change no code and no other file; you only write the review file below.
         The plan: \u{201C}\(plan.name)\u{201D}. Read the brief at `\(folder)/brief.md` if it exists, the plan at `\(folder)/proposal.json` \
-        (or `\(folder)/plan.json`), and as much of the code as you need to know what \(kind.audience) see today.
+        (or `\(folder)/plan.json`), and as much of the code as you need.
         Its steps:
         \(steps)
 
-        Another agent already reviews the code of every task, so skip bugs, architecture, tests, and naming. Look only at the \
-        experience of \(kind.audience). Check the plan against:
-        \(kind.focus.map { "- " + $0 }.joined(separator: "\n"))
+        \(scope)
 
-        Report what the plan leaves out or gets wrong for \(kind.audience), each as one finding a person can act on: \
-        a missing step, or something a step should also do. Severity "important" when \(kind.audience) would clearly notice or be stuck; \
-        otherwise "minor". At most \(maxFindings) findings, most important first; fewer is fine, and none is fine when the plan covers it. \
-        Set "step" to the id of the step a finding belongs to, or leave it out for something that needs a step of its own.
+        \(reviews)
+
+        Report each thing the plan leaves out or gets wrong as one suggested edit a person can accept: a missing step, or something \
+        a step should also do. Severity "important" when it would clearly hurt \(kind.audience) or the product; otherwise "minor". \
+        At most \(maxFindings) findings in all, most important first; fewer is fine, and none is fine when the plan covers it. \
+        Set "focus" to the review it belongs to. Set "step" to the id of the step it changes, or leave it out for something that needs a step of its own.
         Write `\(path(plan))` as JSON, without Markdown fences:
-        {"plan":"\(plan.id.uuidString)","summary":"One or two sentences: how the plan serves \(kind.audience).","findings":[{"severity":"important","title":"Short, like a step title","detail":"What is missing, why \(kind.audience) would notice, and how to check it is done","step":"2"}]}
+        {"plan":"\(plan.id.uuidString)","summary":"One or two sentences: how ready the plan is, for these reviews.","findings":[{"focus":"\(focuses[0].rawValue)","severity":"important","title":"Short, like a step title","detail":"What is missing or wrong, why it matters, and how to check it is done","step":"2"}]}
         Then stop. Do not push, deploy, or touch GitHub issues.
         """
     }
@@ -245,7 +355,7 @@ public enum PlanCritiques {
     }
 
     /// The critique file, checked like a review: a small regular file written since `since`, for this plan, with no secrets.
-    public static func read(_ plan: FeaturePlan, folder: String, since: Date) -> Outcome {
+    public static func read(_ plan: FeaturePlan, folder: String, since: Date, focuses: [PlanReviewFocus] = PlanReviewFocus.allCases) -> Outcome {
         guard let url = try? PlanWorkspace.safeURL(folder: folder, relative: path(plan)),
               let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let written = attrs[.modificationDate] as? Date, written >= since else { return .none }
@@ -259,15 +369,17 @@ public enum PlanCritiques {
             let title = finding.title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !title.isEmpty else { return nil }
             let severity = finding.severity.lowercased() == "important" ? "important" : "minor"
+            // A focus that was not asked for, or none, goes to the first review asked for.
+            let focus = finding.reviewFocus.flatMap { focuses.contains($0) ? $0 : nil } ?? focuses.first
             return PlanCritique.Finding(severity: severity, title: String(title.prefix(FeaturePlans.maxTitle)),
                                         detail: String(finding.detail.prefix(FeaturePlans.maxDetail)),
-                                        step: finding.step.flatMap { ids.contains($0) ? $0 : nil })
+                                        step: finding.step.flatMap { ids.contains($0) ? $0 : nil }, focus: focus)
         }
         return .critique(summary: file.summary.map { String($0.prefix(FeaturePlans.maxSummary)) }, findings: findings)
     }
 
     /// A finding as a note on its step, or for the whole plan.
     public static func note(_ finding: PlanCritique.Finding, critic: String) -> String {
-        "\(AgentCatalog.name(critic))'s critique: \(finding.title). \(finding.detail)".trimmingCharacters(in: .whitespaces)
+        "\(AgentCatalog.name(critic))'s \(finding.reviewFocus?.title ?? "plan") review: \(finding.title). \(finding.detail)".trimmingCharacters(in: .whitespaces)
     }
 }

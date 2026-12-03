@@ -787,24 +787,28 @@ extension AppModel {
 
     /// Has another agent read a ready plan as the product's players, users, or developers would, and list what it leaves
     /// out for them. The critic writes one file; findings become steps or notes only when the person adds them.
-    func startCritique(_ plan: FeaturePlan, in product: Product) {
+    /// - focuses: the reviews to run; the product type's defaults when nil.
+    /// - critic: the agent that reviews; another agent than the plan's own when nil.
+    func startCritique(_ plan: FeaturePlan, in product: Product, focuses chosenFocuses: [PlanReviewFocus]? = nil, critic chosen: String? = nil) {
         guard !product.isDemo, let current = self.plan(plan.id, in: product.id), current.phase == .ready else { return }
-        guard let checkout = product.primaryCheckout else { return show("\(product.name) has no folder for a critic to read.", isError: true) }
+        guard let checkout = product.primaryCheckout else { return show("\(product.name) has no folder for a reviewer to read.", isError: true) }
         let kind = product.kind
+        let focuses = (chosenFocuses ?? []).isEmpty ? PlanReviewFocus.defaults(for: kind) : chosenFocuses!
         let author = current.startedWith ?? portfolio.agentProgram(for: product)
-        // Test runs never start a real agent: the critique waits for a file the test writes.
+        // Test runs never start a real agent: the review waits for a file the test writes.
         if Runtime.isAutomated {
-            updatePlan(plan.id, in: product.id) { $0.critique = PlanCritique(status: .running, critic: "codex", lens: kind) }
+            updatePlan(plan.id, in: product.id) { $0.critique = PlanCritique(status: .running, critic: chosen ?? "codex", lens: kind, focuses: focuses) }
+            record("plan.critique", product: product, detail: "focus=\(focuses.map(\.rawValue).joined(separator: ","))")
             return
         }
         let installed = Set(AgentCatalog.installed().map(\.program))
         let other = AgentHeadroom.pick(order: overseerSettings.order, excluding: [author], installed: installed, usage: usage,
                                        minimumLeft: overseerSettings.minimumLeft)?.program
         // With no other agent, a fresh session of the same one still reads the plan with new eyes.
-        guard let critic = other ?? (installed.contains(author) ? author : nil) else {
+        guard let critic = chosen.flatMap({ installed.contains($0) ? $0 : nil }) ?? other ?? (installed.contains(author) ? author : nil) else {
             updatePlan(plan.id, in: product.id) { plan in
-                var skipped = PlanCritique(status: .skipped, critic: author, lens: kind)
-                skipped.summary = "Not critiqued: no agent is installed"
+                var skipped = PlanCritique(status: .skipped, critic: author, lens: kind, focuses: focuses)
+                skipped.summary = "Not reviewed: no agent is installed"
                 plan.critique = skipped
             }
             return
@@ -813,18 +817,18 @@ extension AppModel {
             if let session = terminals.sessions.first(where: { $0.id == id }) { terminals.close(session) }
             critiqueSessions[id] = nil
         }
-        updatePlan(plan.id, in: product.id) { $0.critique = PlanCritique(status: .running, critic: critic, lens: kind) }
+        updatePlan(plan.id, in: product.id) { $0.critique = PlanCritique(status: .running, critic: critic, lens: kind, focuses: focuses) }
         guard let latest = self.plan(plan.id, in: product.id), savePlanWorkspace(latest, checkout: checkout) else { return }
         let title = latest.name.count > 24 ? String(latest.name.prefix(23)) + "…" : latest.name
         let selected = terminals.selected
-        let session = startSetupAgent(product, checkout: checkout, prompt: PlanCritiques.prompt(latest, product: product, kind: kind),
-                                      title: "Critique: " + title, audit: "plan.critique", program: critic)
+        let session = startSetupAgent(product, checkout: checkout, prompt: PlanCritiques.prompt(latest, product: product, kind: kind, focuses: focuses),
+                                      title: "Plan review: " + title, audit: "plan.critique", program: critic)
         if let session {
             critiqueSessions[session.id] = plan.id
             // The critic works in the background; the person stays on the terminal they were reading.
             if let selected, selected.id != session.id { terminals.select(selected) }
         }
-        overseerNote("\(AgentCatalog.name(critic)) is critiquing \u{201C}\(latest.name)\u{201D} in \(product.name) for its \(kind.audience).", product: product)
+        overseerNote("\(AgentCatalog.name(critic)) is reviewing \u{201C}\(latest.name)\u{201D} in \(product.name) for \(PlanReviewFocus.names(focuses)).", product: product)
     }
 
     /// The running critic's terminal for a plan, if it is still open.
@@ -844,7 +848,7 @@ extension AppModel {
     /// Stops a running critique and closes its terminal. The plan can be critiqued again.
     func stopCritique(_ plan: FeaturePlan, in product: Product) {
         guard !product.isDemo, plan.critique?.status == .running else { return }
-        endCritique(product, plan: plan, status: .skipped, summary: "Stopped by you. Critique Again to start over.", findings: nil)
+        endCritique(product, plan: plan, status: .skipped, summary: "Stopped by you. Review the plan again to start over.", findings: nil)
     }
 
     private func checkCritiques(_ now: Date) {
@@ -853,7 +857,7 @@ extension AppModel {
                 guard let critique = plan.critique, critique.status == .running else { continue }
                 var found: PlanCritiques.Outcome = .none
                 for checkout in product.checkouts {
-                    found = PlanCritiques.read(plan, folder: checkout.path, since: critique.started)
+                    found = PlanCritiques.read(plan, folder: checkout.path, since: critique.started, focuses: critique.focusList)
                     if case .none = found { continue }
                     break
                 }
@@ -872,7 +876,7 @@ extension AppModel {
                     if ended || age > PlanCritiques.timeout {
                         let why = orphaned ? "its terminal closed when \(Brand.name) quit" : age > PlanCritiques.timeout ? "it wrote nothing in 30 minutes" : "it stopped without writing one"
                         endCritique(product, plan: plan, status: .skipped,
-                                    summary: "Not critiqued: \(AgentCatalog.name(critique.critic)) \(why). Critique Again to start over.", findings: nil)
+                                    summary: "Not reviewed: \(AgentCatalog.name(critique.critic)) \(why). Review the plan again to start over.", findings: nil)
                     }
                 }
             }
@@ -891,7 +895,7 @@ extension AppModel {
         }
         guard let critique = self.plan(plan.id, in: product.id)?.critique else { return }
         record("plan.critique.done", product: product, detail: "result=\(status.rawValue) findings=\(findings?.count ?? 0) lens=\(critique.lens)")
-        overseerNote("\(critique.kind.criticTitle) critique of \u{201C}\(plan.name)\u{201D} in \(product.name): \(critique.line).", product: product)
+        overseerNote("Plan review of \u{201C}\(plan.name)\u{201D} in \(product.name): \(critique.line).", product: product)
         if status == .done, !(findings ?? []).isEmpty { show("\(critique.line) in \u{201C}\(plan.name)\u{201D}. See the plan before you approve it.") }
     }
 

@@ -787,6 +787,11 @@ struct PlanSheet: View {
     @State private var adding = false
     @State private var newTitle = ""
     @State private var newDetail = ""
+    /// The reviews picked for Review Plan; nil means the last review's, or the product type's defaults.
+    @State private var reviewFocuses: Set<PlanReviewFocus>?
+    /// The agent picked to review; empty means another agent than the plan's own.
+    @State private var reviewer = ""
+    @State private var agents: [String] = []
 
     var body: some View {
         let product = model.product(productID)
@@ -887,8 +892,8 @@ struct PlanSheet: View {
                 }
             }
             if let summary = plan.summary { Text(summary).kitType(.body, Ink.text).fixedSize(horizontal: false, vertical: true) }
-            // Open findings come before the steps while reviewing: they are what to settle before approving.
-            let critiqueFirst = reviewing && (!(plan.critique?.open.isEmpty ?? true) || plan.critique?.status == .running)
+            // While reviewing, the plan review comes before the steps: it is what to settle before approving.
+            let critiqueFirst = reviewing
             if critiqueFirst { critiqueSection(plan, product: product, reviewing: reviewing) }
             group(reviewing ? "Steps · \(plan.steps.count - skipped.count) of \(plan.steps.count) ticked" + questionsLabel(plan) : "Steps") {
                 VStack(spacing: 0) {
@@ -911,15 +916,16 @@ struct PlanSheet: View {
         }
     }
 
-    /// The experience critic: another agent's read of the plan as the product's players, users, or developers would
-    /// see the result. Each finding can become a step or a note; nothing is added on its own.
+    /// Review Plan: another agent reviews the plan for the chosen reviews (UI/UX, gameplay, security, best practices) and
+    /// suggests edits. Each suggestion can become a step or a note; nothing is added on its own.
     @ViewBuilder private func critiqueSection(_ plan: FeaturePlan, product: Product, reviewing: Bool) -> some View {
         let critique = plan.critique
         let kind = critique?.kind ?? product.kind
+        let picked = reviewFocuses ?? Set(critique?.focusList ?? PlanReviewFocus.defaults(for: kind))
         VStack(alignment: .leading, spacing: Space.sm) {
             HStack(spacing: Space.sm) {
-                Text("\(kind.criticTitle) critique").kitType(.section).accessibilityAddTraits(.isHeader)
-                TagBadge(kind.title)
+                Text("Plan review").kitType(.section).accessibilityAddTraits(.isHeader)
+                if let critique { ForEach(critique.focusList) { TagBadge($0.title) } }
                 Spacer()
                 if critique?.status == .running, let critique {
                     if model.critiqueSession(for: plan.id) != nil {
@@ -929,12 +935,11 @@ struct PlanSheet: View {
                     }
                     Button("Stop") { model.stopCritique(plan, in: product) }
                         .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo)
-                        .help("Stop the critique and close its terminal. The plan is not changed.")
-                } else if reviewing {
-                    Button(critique == nil ? "Ask a Critic" : "Critique Again") { model.startCritique(plan, in: product) }
-                        .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo)
-                        .help("Have another agent read the plan as \(kind.audience) would and list what it leaves out for them. The product type in Settings picks the lens.")
+                        .help("Stop the review and close its terminal. The plan is not changed.")
                 }
+            }
+            if reviewing, critique?.status != .running {
+                reviewPicker(plan, product: product, kind: kind, picked: picked, again: critique != nil)
             }
             if let critique {
                 HStack(spacing: Space.sm) {
@@ -946,7 +951,7 @@ struct PlanSheet: View {
                     }
                 }
                 if critique.status == .running {
-                    Text("It reads the plan and the code in a terminal of its own, then writes its findings here. Nothing in the plan changes until you add a finding.")
+                    Text("It reads the plan and the code in a terminal of its own, then lists suggested edits here. Nothing in the plan changes until you accept one.")
                         .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
                 }
                 if let summary = critique.summary, critique.status == .done {
@@ -956,25 +961,64 @@ struct PlanSheet: View {
                 if !findings.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(Array(findings.enumerated()), id: \.offset) { index, finding in
-                            critiqueRow(finding, index: index, critic: critique.critic, plan: plan, product: product, reviewing: reviewing)
+                            critiqueRow(finding, index: index, critic: critique.critic, plan: plan, product: product, reviewing: reviewing,
+                                        showFocus: critique.focusList.count > 1)
                         }
                     }
                     .background(Ink.panel, in: RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous).strokeBorder(Ink.line, lineWidth: Metric.hairline))
                 }
-            } else {
-                Text("Not critiqued. Ask a Critic to have another agent read the plan as \(kind.audience) would: it catches what a technical plan leaves out for them. It takes a few minutes.")
-                    .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
+            } else if !reviewing {
+                Text("Not reviewed.").kitType(.meta, Ink.text3)
+            }
+        }
+        .task { if agents.isEmpty { agents = await Task.detached { AgentCatalog.installed().map(\.program) }.value } }
+    }
+
+    /// The reviews to run, the agent that runs them, and Review Plan.
+    private func reviewPicker(_ plan: FeaturePlan, product: Product, kind: ProductKind, picked: Set<PlanReviewFocus>, again: Bool) -> some View {
+        let author = plan.startedWith ?? model.portfolio.agentProgram(for: product)
+        return VStack(alignment: .leading, spacing: Space.sm) {
+            Text("Have another agent review the plan before you approve it. Pick what it looks at; its suggestions become steps or notes only when you accept them.")
+                .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: Space.xs) {
+                Text("Review for").kitType(.label, Ink.text2)
+                ForEach(PlanReviewFocus.allCases) { focus in
+                    FilterChip(label: focus.title, selected: picked.contains(focus)) {
+                        var next = picked
+                        if next.contains(focus) { next.remove(focus) } else { next.insert(focus) }
+                        reviewFocuses = next
+                    }
+                    .help(focus.help(kind))
+                    .accessibilityAddTraits(picked.contains(focus) ? .isSelected : [])
+                }
+            }
+            HStack(spacing: Space.sm) {
+                Text("Reviewer").kitType(.label, Ink.text2)
+                Picker("Reviewer", selection: $reviewer) {
+                    Text("Another agent than \(AgentCatalog.name(author))").tag("")
+                    ForEach(agents, id: \.self) { Text(AgentCatalog.name($0)).tag($0) }
+                }
+                .labelsHidden().fixedSize()
+                Spacer()
+                Button(again ? "Review Again" : "Review Plan") {
+                    let order = PlanReviewFocus.allCases.filter { picked.contains($0) }
+                    model.startCritique(plan, in: product, focuses: order, critic: reviewer.isEmpty ? nil : reviewer)
+                }
+                .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo || picked.isEmpty)
+                .help(picked.isEmpty ? "Pick at least one review" : "Review the plan for \(PlanReviewFocus.names(PlanReviewFocus.allCases.filter { picked.contains($0) }))")
             }
         }
     }
 
-    private func critiqueRow(_ finding: PlanCritique.Finding, index: Int, critic: String, plan: FeaturePlan, product: Product, reviewing: Bool) -> some View {
+    private func critiqueRow(_ finding: PlanCritique.Finding, index: Int, critic: String, plan: FeaturePlan, product: Product, reviewing: Bool,
+                             showFocus: Bool) -> some View {
         let used = finding.used == true
         return HStack(alignment: .top, spacing: Space.md) {
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
                     StatusPill(finding.isImportant ? "Important" : "Minor", tone: finding.isImportant ? .warn : .muted)
+                    if showFocus, let focus = finding.reviewFocus { TagBadge(focus.title) }
                     Text(finding.title).kitType(.labelMedium, used ? Ink.text3 : Ink.text).fixedSize(horizontal: false, vertical: true)
                     if let step = finding.step { Text("Step \(step)").kitType(.monoSmall, Ink.text3) }
                 }

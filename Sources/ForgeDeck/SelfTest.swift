@@ -468,7 +468,10 @@ enum SelfTest {
                   && model.plan(plan.id, in: product.id)?.steps.count == steps)
             check("automatic critiques are off unless the person turns them on", !OverseerSettings().critiquePlans)
             if let again = model.plan(plan.id, in: product.id) {
-                model.startCritique(again, in: model.product(product.id) ?? product)
+                model.startCritique(again, in: model.product(product.id) ?? product, focuses: [.security, .bestPractices], critic: "claude")
+                let picked = model.plan(plan.id, in: product.id)?.critique
+                check("Review Plan runs the reviews and the agent the person picked", picked?.status == .running
+                      && picked?.focusList == [.security, .bestPractices] && picked?.critic == "claude")
                 if let running = model.plan(plan.id, in: product.id) { model.stopCritique(running, in: model.product(product.id) ?? product) }
                 let stopped = model.plan(plan.id, in: product.id)?.critique
                 check("a running critique can be stopped, and says so", stopped?.status == .skipped

@@ -268,14 +268,14 @@ enum Snapshot {
                 // A plan under review with the experience critic's findings: one used, two open.
                 guard let lumen = model.products.first(where: { $0.slug == "lumen" }),
                       var plan = lumen.plans?.first(where: { $0.phase == .ready }) else { return }
-                var critique = PlanCritique(status: .done, critic: "codex", lens: .webApp)
+                var critique = PlanCritique(status: .done, critic: "codex", lens: .webApp, focuses: [.experience, .security])
                 critique.summary = "The theme work is thorough, but people never see a theme before it is applied, and the switch is hard to find."
                 critique.findings = [
                     .init(severity: "important", title: "Preview a theme before applying it",
-                          detail: "People pick a palette blind; show the page in the theme on hover or focus.", step: plan.steps.dropFirst().first?.id),
-                    .init(severity: "minor", title: "Remember the chosen theme on every device",
-                          detail: "Returning people lose their choice on a second device."),
-                    .init(severity: "minor", title: "Announce the change to screen readers", detail: "Say the new theme's name when it switches."),
+                          detail: "People pick a palette blind; show the page in the theme on hover or focus.", step: plan.steps.dropFirst().first?.id, focus: .experience),
+                    .init(severity: "important", title: "Escape the data-theme attribute",
+                          detail: "The embed reads it from the host page; only light, dark, and auto may reach the stylesheet.", focus: .security),
+                    .init(severity: "minor", title: "Announce the change to screen readers", detail: "Say the new theme's name when it switches.", focus: .experience),
                 ]
                 critique.findings?[2].used = true
                 plan.critique = critique
@@ -286,11 +286,21 @@ enum Snapshot {
                 model.productTab = .plans
                 model.sheet = .plan(productID: lumen.id, planID: plan.id)
             },
+            Shot(name: "sheet-plan-review") { model in
+                // A plan nobody has reviewed yet: pick the reviews and the agent, then Review Plan.
+                guard let lumen = model.products.first(where: { $0.slug == "lumen" }),
+                      let plan = lumen.plans?.first(where: { $0.phase == .ready }) else { return }
+                model.update(lumen.id) { p in
+                    if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i].critique = nil }
+                }
+                model.sheet = nil
+                DispatchQueue.main.async { model.sheet = .plan(productID: lumen.id, planID: plan.id) }
+            },
             Shot(name: "sheet-plan-critique-running") { model in
                 // A critique under way: when it started, and Stop.
                 guard let lumen = model.products.first(where: { $0.slug == "lumen" }),
                       var plan = lumen.plans?.first(where: { $0.phase == .ready }) else { return }
-                plan.critique = PlanCritique(status: .running, critic: "agy", lens: .plugin, started: model.now.addingTimeInterval(-180))
+                plan.critique = PlanCritique(status: .running, critic: "agy", lens: .plugin, started: model.now.addingTimeInterval(-180), focuses: [.security, .experience])
                 model.update(lumen.id) { p in
                     if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i] = plan }
                 }

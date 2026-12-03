@@ -74,9 +74,38 @@ import Testing
     @Test func theCriticPromptUsesTheProductsLensAndWritesOneFile() {
         var plan = FeaturePlan(request: "Trading")
         plan.steps = [FeaturePlan.Step(id: "1", title: "Trade UI")]
-        let prompt = PlanCritiques.prompt(plan, product: Product(name: "Wild Islands"), kind: .game)
+        let prompt = PlanCritiques.prompt(plan, product: Product(name: "Wild Islands"), kind: .game, focuses: PlanReviewFocus.defaults(for: .game))
         #expect(prompt.contains("players") && prompt.contains("core loop") && prompt.contains(PlanCritiques.path(plan)))
         #expect(prompt.contains("Change no code") && prompt.contains("skip bugs"))
+    }
+
+    @Test func eachReviewHasItsOwnChecklistAndTheirFindingsSayWhichReview() throws {
+        #expect(PlanReviewFocus.defaults(for: .game) == [.gameplay, .experience])
+        #expect(PlanReviewFocus.defaults(for: .plugin) == [.experience])
+        #expect(PlanReviewFocus.security.checklist(.plugin).contains { $0.contains("nonces") })
+        #expect(PlanReviewFocus.gameplay.checklist(.webApp).contains { $0.contains("core loop") })
+        #expect(PlanReviewFocus.names([.security, .experience, .bestPractices]) == "Security, UI/UX and Best practices")
+        for focus in PlanReviewFocus.allCases { #expect(!focus.checklist(.other).isEmpty && !focus.help(.other).isEmpty) }
+
+        var plan = FeaturePlan(request: "Connect")
+        plan.steps = [FeaturePlan.Step(id: "1", title: "Store the token")]
+        let prompt = PlanCritiques.prompt(plan, product: Product(name: "AgentPress"), kind: .plugin, focuses: [.security, .bestPractices])
+        #expect(prompt.contains("a security reviewer") && prompt.contains("capability checks") && prompt.contains("a way back"))
+        #expect(!prompt.contains("skip bugs"), "a security or best-practices review looks at engineering")
+        #expect(prompt.contains(#""focus":"security""#))
+
+        let dir = try makeTempDir("review")
+        defer { removeTemp(dir) }
+        try write("""
+        {"plan":"\(plan.id.uuidString)","findings":[
+         {"focus":"security","severity":"important","title":"Check capabilities","detail":"Any logged-in user can connect.","step":"1"},
+         {"focus":"gameplay","severity":"minor","title":"Not asked for","detail":"Goes to the first review."},
+         {"severity":"minor","title":"No focus","detail":"Goes to the first review."}]}
+        """, to: dir.appending(path: PlanCritiques.path(plan)))
+        guard case .critique(_, let findings) = PlanCritiques.read(plan, folder: dir.path, since: .distantPast, focuses: [.security, .bestPractices]) else {
+            Issue.record("not read"); return
+        }
+        #expect(findings.map(\.reviewFocus) == [.security, .security, .security])
     }
 
     @Test func aCritiqueFileIsCheckedBeforeItCounts() throws {
@@ -108,14 +137,19 @@ import Testing
     }
 
     @Test func theCritiqueSaysWhatItFoundInWords() {
-        var critique = PlanCritique(status: .running, critic: "codex", lens: .game)
-        #expect(critique.line == "Codex is reading the plan as players would")
+        var critique = PlanCritique(status: .running, critic: "codex", lens: .game, focuses: [.gameplay, .security])
+        #expect(critique.line == "Codex is reviewing the plan for Gameplay and Security")
         critique.status = .done
-        critique.findings = [.init(severity: "important", title: "A", detail: ""), .init(severity: "minor", title: "B", detail: "")]
-        #expect(critique.line == "Codex found 2 things for players, 1 important")
+        critique.findings = [.init(severity: "important", title: "A", detail: "", focus: .gameplay),
+                             .init(severity: "minor", title: "B", detail: "", focus: .security)]
+        #expect(critique.line == "Codex suggests 2 changes for Gameplay and Security, 1 important")
         critique.findings?[0].used = true
         #expect(critique.open.count == 1)
-        #expect(PlanCritiques.note(critique.findings![1], critic: "codex").hasPrefix("Codex's critique: B."))
+        #expect(PlanCritiques.note(critique.findings![1], critic: "codex").hasPrefix("Codex's Security review: B."))
+        // A critique saved by 0.18 has no focuses: it was a UI/UX review.
+        var old = critique
+        old.focuses = nil
+        #expect(old.focusList == [.experience])
     }
 
     @Test func automaticCritiquesAreOffByDefaultAndTheOldAlwaysOnSettingIsIgnored() throws {
