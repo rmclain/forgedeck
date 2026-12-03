@@ -48,7 +48,7 @@ public enum CLIExit {
 
 public struct CLI: Sendable {
     public static let version = "0.18.2"
-    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "ci", "usage", "agents", "request", "help", "version"]
+    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "help", "version"]
 
     public var store: PortfolioStore
     public var io: CLIOutput
@@ -103,6 +103,9 @@ public struct CLI: Sendable {
       \(Brand.cliName) memory apply <product> <file | ->  ({"add": [...], "edit": [...], "remove": [...]}, as in .forgedeck/memory.json)
       \(Brand.cliName) issue add <product> <text> [--notes <text>] [--json]  (adds to the product's Issues list; text "-" reads stdin)
       \(Brand.cliName) issue list <product> [--all] [--json]  (open items, any still waiting for the app, and open GitHub issues not in the list)
+      \(Brand.cliName) plan add <product> <file | -> [--brief <text>] [--agent <name>] [--json]  (a plan you wrote, ready to review in Plans)
+      \(Brand.cliName) plan check <product> <file | ->  (checks a plan file and queues nothing)
+      \(Brand.cliName) plan list <product> [--json]  (the product's plans, their state and progress)
       \(Brand.cliName) pack <product> [--related] [--checkout <name>]
       \(Brand.cliName) agent <product> [--agent claude|codex|opencode|gemini|agy] [--model <name>] [--print]
       \(Brand.cliName) usage                      (AI tool usage and limits on this Mac)
@@ -138,6 +141,13 @@ public struct CLI: Sendable {
       `issue add` queues the item in the data folder's inbox; \(Brand.name) moves it into the product's Issues list
       within a few seconds while it is open, or when it next starts. The first line of the text is the title, the
       rest (and --notes) the notes. Nothing goes to GitHub.
+
+    ADDING PLANS
+      `plan add` checks the plan like one written for \(Brand.name), then queues it in the data folder's inbox;
+      \(Brand.name) adds it to the product's Plans, ready to review, within a few seconds while it is open, or when
+      it next starts. Nothing runs until the person approves it there. The file is JSON in this form (no plan ID):
+    \(PlanInbox.format.split(separator: "\n").map { "    " + $0 }.joined(separator: "\n"))
+      --brief is what the person asked for, kept with the plan; without it, the title and summary stand in.
 
     CHANGING MEMORY
       Memory changes are queued in the data folder's inbox like `issue add`; \(Brand.name) applies them within a few
@@ -252,7 +262,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -278,6 +288,7 @@ public struct CLI: Sendable {
         case "links": return links(args)
         case "memory": return memory(args)
         case "issue": return issue(args)
+        case "plan": return plan(args)
         case "ci": return await ci(args)
         case "usage": return await usage()
         case "agents": return agents(args)
@@ -1063,6 +1074,103 @@ public struct CLI: Sendable {
         } else {
             io.out("Added \u{201C}\(issue.title)\u{201D} to \(product.name)'s Issues.")
             io.err("\(Brand.name) puts it in the list within a few seconds while it is open, or when it next starts.")
+        }
+        return CLIExit.ok
+    }
+
+    private struct PlanRow: Encodable {
+        var id: UUID
+        var name: String
+        var state: String
+        var done: Int
+        var steps: Int
+        var createdAt: Date
+    }
+
+    /// Plans from the terminal: `add` queues one for the app, the only writer of portfolio.json; `check` only checks.
+    private func plan(_ args: Arguments) -> Int32 {
+        var positional = args.positional
+        let action = ["add", "check", "list"].contains(positional.first ?? "") ? positional.removeFirst() : "list"
+        guard let portfolio = loadPortfolio(), let product = product(positional.first, in: portfolio) else { return CLIExit.failure }
+        positional.removeFirst()
+        let queued = PlanInbox.pending(store.location).items.filter { $0.entry.productID == product.id }.map(\.entry.plan)
+        if action == "list" {
+            let rows = queued.map { PlanRow(id: $0.id, name: $0.name, state: "queued", done: 0, steps: $0.chosenSteps.count, createdAt: $0.createdAt) }
+                + (product.plans ?? []).map { plan in
+                    let state = switch plan.phase {
+                    case .planning: "planning"
+                    case .ready: "ready to review"
+                    case .executing: "building"
+                    case .done: "done"
+                    }
+                    return PlanRow(id: plan.id, name: plan.name, state: state, done: plan.progress.done, steps: plan.progress.total, createdAt: plan.createdAt)
+                }
+            if args.switches.contains("json") {
+                io.out(json(rows))
+            } else if rows.isEmpty {
+                io.out("\(product.name) has no plans yet.")
+            } else {
+                for row in rows {
+                    io.out("\(row.state.padding(toLength: 15, withPad: " ", startingAt: 0))  \(row.name)  (\(row.done) of \(row.steps) steps)")
+                }
+            }
+            return CLIExit.ok
+        }
+        let usage = "usage: \(Brand.cliName) plan \(action) <product> <file | ->" + (action == "add" ? " [--brief <text>] [--agent <name>]" : "")
+        guard let source = positional.first else {
+            io.err(usage)
+            return CLIExit.usage
+        }
+        guard !product.isDemo else {
+            io.err("error: \(product.name) is a demo product. Its plans are a fixture.")
+            return CLIExit.failure
+        }
+        guard !product.checkouts.isEmpty else {
+            io.err("error: \(product.name) has no local folder. A plan's tasks run in one; add it in \(Brand.name) first.")
+            return CLIExit.failure
+        }
+        let data = source == "-" ? FileHandle.standardInput.readDataToEndOfFile() : (try? Data(contentsOf: URL(fileURLWithPath: source)))
+        guard let data else {
+            io.err("error: could not read \(source).")
+            return CLIExit.failure
+        }
+        // An agent running inside Claude Code need not say which agent it is.
+        let agent = args.flags["agent"] ?? (ProcessInfo.processInfo.environment["CLAUDECODE"] == "1" ? "claude" : nil)
+        if let agent, AgentCatalog.spec(agent) == nil {
+            io.err("error: --agent is one of \(AgentCatalog.all.map(\.program).joined(separator: ", ")).")
+            return CLIExit.usage
+        }
+        let made: FeaturePlan
+        switch PlanInbox.make(json: data, brief: args.flags["brief"], agent: agent) {
+        case .failure(let refusal):
+            io.err("The plan cannot be used yet. Fix these and run it again:")
+            for problem in refusal.problems { io.err("- " + problem) }
+            return CLIExit.failure
+        case .success(let plan):
+            made = plan
+        }
+        if let same = PlanInbox.repeated(made, product: product, queued: queued) {
+            io.err("\(product.name) already has a plan \u{201C}\(same.name)\u{201D} that is not done. Nothing was added; "
+                   + "give this one another title, or change that plan in \(Brand.name).")
+            return CLIExit.failure
+        }
+        if action == "check" {
+            io.out("The plan is usable: \u{201C}\(made.name)\u{201D}, \(made.steps.count) step\(made.steps.count == 1 ? "" : "s"). Nothing was queued.")
+            return CLIExit.ok
+        }
+        do {
+            try PlanInbox.add(made, to: product, location: store.location)
+        } catch {
+            io.err("error: could not queue the plan: \(error.localizedDescription)")
+            return CLIExit.failure
+        }
+        exec.audit.record(AuditEvent(actor: "cli", action: "plan.add", product: product.slug, detail: "steps=\(made.steps.count)"))
+        if args.switches.contains("json") {
+            io.out(json(PlanRow(id: made.id, name: made.name, state: "queued", done: 0, steps: made.steps.count, createdAt: made.createdAt)))
+        } else {
+            io.out("Added the plan \u{201C}\(made.name)\u{201D} (\(made.steps.count) step\(made.steps.count == 1 ? "" : "s")) to \(product.name)'s Plans, ready to review.")
+            io.err("\(Brand.name) shows it under \(product.name) › Plans within a few seconds while it is open, or when it next starts. "
+                   + "Nothing is built until the person approves it there.")
         }
         return CLIExit.ok
     }

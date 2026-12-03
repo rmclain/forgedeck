@@ -649,6 +649,105 @@ private struct CLIHarness {
     }
 }
 
+@Suite struct CLIPlanTests {
+    static let planJSON = """
+    {"title": "Dark mode for the widget", "summary": "Colors move to CSS variables.",
+     "steps": [{"id": "1", "title": "Move colors to variables", "detail": "No visual change.", "files": ["src/widget.css"]},
+               {"id": "2", "title": "Add the dark palette", "questions": [{"question": "Which wins in auto?", "prediction": "The host page", "choices": ["The system"]}]}],
+     "risks": ["Embeds that set their own colors"]}
+    """
+
+    @Test func planAddQueuesAReadyPlanForTheAppAndChangesNoPortfolioFile() async throws {
+        let harness = try CLIHarness()
+        defer { harness.cleanUp() }
+        let location = harness.cli.store.location
+        let file = harness.directory.appending(path: "plan.json")
+        try Data(Self.planJSON.utf8).write(to: file)
+        let before = try Data(contentsOf: location.portfolioURL)
+
+        #expect(await harness.cli.run(["plan", "check", harness.slug, file.path]) == CLIExit.ok)
+        #expect(harness.captured.stdout.contains("The plan is usable") && PlanInbox.pending(location).items.isEmpty)
+
+        #expect(await harness.cli.run(["plan", "add", harness.slug, file.path, "--brief", "plan dark mode out", "--agent", "codex"]) == CLIExit.ok)
+        #expect(harness.captured.stdout.contains("Added the plan \u{201C}Dark mode for the widget\u{201D} (2 steps)"))
+        #expect(try Data(contentsOf: location.portfolioURL) == before, "the app is the only writer")
+        let queued = try #require(PlanInbox.pending(location).items.first?.entry)
+        #expect(queued.productID == harness.world.product.id && queued.plan.phase == .ready && queued.plan.request == "plan dark mode out")
+        #expect(queued.plan.startedWith == "codex" && queued.plan.steps.count == 2 && queued.plan.steps[1].questions?.first?.prediction == "The host page")
+        #expect(harness.auditLog.read().contains { $0.actor == "cli" && $0.action == "plan.add" && $0.product == harness.slug })
+
+        // The same plan again is a repeat; the list shows the queued one.
+        #expect(await harness.cli.run(["plan", "add", harness.slug, file.path]) == CLIExit.failure)
+        #expect(harness.captured.stderr.contains("already has a plan"))
+        #expect(PlanInbox.pending(location).items.count == 1)
+        #expect(await harness.cli.run(["plan", "list", harness.slug]) == CLIExit.ok)
+        #expect(harness.captured.stdout.contains("queued") && harness.captured.stdout.contains("Dark mode for the widget  (0 of 2 steps)"))
+    }
+
+    @Test func aPlanWithProblemsIsRefusedWithEachProblem() async throws {
+        let harness = try CLIHarness()
+        defer { harness.cleanUp() }
+        let file = harness.directory.appending(path: "plan.json")
+        try Data(#"{"title": "No steps", "steps": [{"id": "../1", "title": ""}]}"#.utf8).write(to: file)
+        #expect(await harness.cli.run(["plan", "add", harness.slug, file.path]) == CLIExit.failure)
+        #expect(harness.captured.stderr.contains("needs a short id") && harness.captured.stderr.contains("has no title"))
+        #expect(!harness.captured.stderr.contains(".forgedeck/plan.json"))
+        try Data("not json".utf8).write(to: file)
+        #expect(await harness.cli.run(["plan", "add", harness.slug, file.path]) == CLIExit.failure)
+        #expect(harness.captured.stderr.contains("not a JSON object"))
+        #expect(await harness.cli.run(["plan", "add", harness.slug]) == CLIExit.usage)
+        #expect(await harness.cli.run(["plan", "add", harness.slug, file.path, "--agent", "nobody"]) == CLIExit.usage)
+        #expect(PlanInbox.pending(harness.cli.store.location).items.isEmpty)
+    }
+
+    @Test func theAppAddsQueuedPlansOnceAsReadyAndDropsTheRest() throws {
+        let directory = try makeTempDir("plan-inbox")
+        defer { removeTemp(directory) }
+        let location = StoreLocation(directory: directory)
+        var portfolio = Portfolio()
+        var product = Product(name: "Lumen")
+        product.slug = "lumen"
+        var checkout = LocalCheckout()
+        checkout.path = directory.path
+        product.checkouts = [checkout]
+        var demo = Product(name: "Demo")
+        demo.slug = "demo"
+        demo.isDemo = true
+        demo.checkouts = product.checkouts
+        portfolio.products = [product, demo]
+
+        guard case .success(var plan) = PlanInbox.make(json: Data(CLIPlanTests.planJSON.utf8), brief: nil, agent: "claude") else {
+            Issue.record("the plan should be usable"); return
+        }
+        #expect(plan.request == "Dark mode for the widget\n\nColors move to CSS variables.")
+        // Whatever the file claims about progress, the app adds it as a plan the person has not looked at.
+        plan.phase = .executing
+        plan.steps[0].doneAt = .now
+        try PlanInbox.add(plan, to: product, location: location)
+        try PlanInbox.add(plan, to: demo, location: location)
+        try Data("not json".utf8).write(to: PlanInbox.directory(location).appending(path: "broken.json"))
+
+        let (pending, unreadable) = PlanInbox.pending(location)
+        #expect(pending.count == 2 && unreadable.count == 1)
+        let outcome = PlanInbox.apply(pending, to: &portfolio)
+        #expect(outcome.count == 1 && outcome.dropped.map(\.productSlug) == ["demo"])
+        let added = try #require(portfolio.products[0].plans?.first)
+        #expect(added.id == plan.id && added.phase == .ready && added.steps.allSatisfy { !$0.isDone } && added.startedWith == "claude")
+        #expect(portfolio.products[1].plans == nil)
+        #expect(PlanInbox.apply(pending, to: &portfolio).count == 0, "applied twice, added once")
+        PlanInbox.remove(pending.map(\.url) + unreadable)
+        #expect(PlanInbox.pending(location).items.isEmpty && PlanInbox.pending(location).unreadable.isEmpty)
+    }
+
+    @Test func theSkillTellsAgentsToPlanThroughForgeDeck() {
+        let text = ForgeDeckSkill.text(cli: "forgedeck")
+        #expect(text.contains("## Plan a feature in ForgeDeck") && text.contains("forgedeck plan add <slug> <file> --brief"))
+        #expect(ForgeDeckSkill.description.contains("plan a feature"))
+        #expect(ForgeDeckSkill.allowedCommands(cli: "forgedeck").contains("forgedeck plan check *"))
+        #expect(!ForgeDeckSkill.allowedCommands(cli: "forgedeck").contains { $0.contains("plan add") }, "adding asks the person")
+    }
+}
+
 @Suite struct CLIMemoryTests {
     private func harness(with notes: [MemoryNote]) throws -> (CLIHarness, StoreLocation) {
         let harness = try CLIHarness()

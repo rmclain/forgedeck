@@ -1313,6 +1313,27 @@ struct PlansTab: View {
 }
 
 extension AppModel {
+    /// Adds plans an agent wrote with `forgedeck plan add` to their products' Plans, ready to review, saves, writes
+    /// each plan's task files, then deletes the queued files.
+    func importPlanInbox() {
+        guard loadError == nil else { return }
+        let (pending, unreadable) = PlanInbox.pending(store.location)
+        guard !pending.isEmpty || !unreadable.isEmpty else { return }
+        let outcome = PlanInbox.apply(pending, to: &portfolio)
+        if outcome.count > 0 { saveNow() }
+        PlanInbox.remove(pending.map(\.url) + unreadable)
+        for (id, plan) in outcome.added {
+            guard let product = product(id) else { continue }
+            if let checkout = checkout(for: product) { _ = savePlanWorkspace(plan, checkout: checkout) }
+            record("plan.add", product: product, detail: "from=cli steps=\(plan.steps.count)" + (plan.startedWith.map { " agent=\($0)" } ?? ""))
+        }
+        for entry in outcome.dropped { record("plan.add", detail: "from=cli product=\(entry.productSlug)", outcome: "dropped") }
+        if !unreadable.isEmpty { record("plan.add", detail: "from=cli unreadable=\(unreadable.count)", outcome: "failed") }
+        guard let first = outcome.added.first, let product = product(first.productID) else { return }
+        show(outcome.count == 1 ? "New plan \u{201C}\(first.plan.name)\u{201D} in \(product.name) from the terminal. Review it under Plans."
+                                : "\(outcome.count) new plans from the terminal. Review them under Plans.")
+    }
+
     func importFeaturePlan(brief: String, json: String, product: Product) {
         guard !product.isDemo, let checkout = checkout(for: product) else { return }
         let text = brief.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -11,7 +11,7 @@ public enum ForgeDeckSkill {
 
     public static let description = "Find a ForgeDeck product and the context a task needs: its folder, CONTEXT.md, related products, "
         + "what is deployed, CI failures, links, and variable names. Use when the person names a product or project, asks to work on one, "
-        + "asks what is deployed or broken, asks how to run or set up a product, asks whether leads or sales come in, or needs a secret or environment variable."
+        + "asks what is deployed or broken, asks how to run or set up a product, asks whether leads or sales come in, asks to plan a feature or plan work out (in ForgeDeck), or needs a secret or environment variable."
 
     /// The SKILL.md text. `cli` is the command to run: the installed link or the app's own binary.
     public static func text(cli: String) -> String {
@@ -47,6 +47,24 @@ public enum ForgeDeckSkill {
         | Touches another product | The context file's related products. Read their real files; change them only when asked. |
 
         Do not read the context file for a question that `status`, `ci`, or `links` answers.
+
+        ## Plan a feature in ForgeDeck
+
+        When the person says "plan this", "plan that feature out", "make a plan for …", or asks for a plan in \(Brand.name), \
+        the plan goes into \(Brand.name)'s Plans, where they review it and approve each task. Plan only: change no code.
+
+        1. Find the product (step 1), unless the session is already on it. Read the code the work touches.
+        2. If something important is unclear, ask up to four short numbered questions in one message and wait. Skip what the code answers.
+        3. Write the plan as JSON to a file outside the project (a temporary file), in this form:
+           `\(PlanInbox.format.replacingOccurrences(of: "\n", with: " "))`
+           Steps go in the order you would do them, usually 3 to 12, ids "1", "2", and so on. Each step is one agent session: one area \
+        of the code and a handful of files, finished and tested on its own, with acceptance criteria and dependencies in its detail. \
+        Files are relative to the product's folder. Mark a step optional when the feature works without it. Each step runs later with \
+        no one watching, so give it 0 to \(FeaturePlans.maxStepQuestions) questions it will have to decide, each with your prediction.
+        4. Run `\(tool) plan check <slug> <file>` and fix every problem it prints.
+        5. Run `\(tool) plan add <slug> <file> --brief "<what the person asked for, in their words>"`.
+        6. Tell the person the plan is in \(Brand.name) under the product's Plans, ready to review, and stop. They can audit it there, \
+        untick steps, add notes, and approve; \(Brand.name) then runs one task at a time.
 
         ## Set up production or another environment
 
@@ -142,7 +160,7 @@ public enum ForgeDeckSkill {
     public static func allowedCommands(cli: String) -> [String] {
         let tool = cli.contains(" ") ? "\"\(cli)\"" : cli
         let bare = ["find", "list", "usage", "agents"].map { "\(tool) \($0)" }
-        let withArguments = ["find", "list", "context", "memory", "status", "links", "leads", "skills", "issue list", "env check", "run check", "blueprint check",
+        let withArguments = ["find", "list", "context", "memory", "status", "links", "leads", "skills", "issue list", "plan list", "plan check", "env check", "run check", "blueprint check",
                              "agents"]
             .map { "\(tool) \($0) *" }
         return (bare + withArguments + ["\(tool) ci * --brief"]).sorted()

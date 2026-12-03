@@ -826,6 +826,23 @@ enum SelfTest {
             check("a toast says it came from the command line", model.toast?.text.contains("from the command line") == true, model.toast?.text ?? "")
         }
 
+        // forgedeck plan add: an agent in a terminal plans a feature; the app adds it to Plans, ready to review.
+        let terminalPlan = #"{"title": "Selftest plan from a terminal", "summary": "Two small steps.", "steps": [{"id": "1", "title": "First"}, {"id": "2", "title": "Second"}]}"#
+        if case .success(let queued) = PlanInbox.make(json: Data(terminalPlan.utf8), brief: "plan this out", agent: "codex"),
+           current.hasLocal, let checkout = model.checkout(for: current) {
+            _ = try? PlanInbox.add(queued, to: current, location: model.store.location)
+            model.importPlanInbox()
+            let saved = model.plan(queued.id, in: product.id)
+            let tasks = URL(fileURLWithPath: checkout.path).appending(path: PlanWorkspace.path(queued) + "/tasks/task-1.md")
+            check("a plan an agent adds from a terminal lands in Plans, ready to review", saved?.phase == .ready && saved?.steps.count == 2
+                  && saved?.request == "plan this out" && saved?.startedWith == "codex" && PlanInbox.pending(model.store.location).items.isEmpty,
+                  model.toast?.text ?? "")
+            check("its task files are written and a toast says where to review it",
+                  FileManager.default.fileExists(atPath: tasks.path) && model.toast?.text.contains("Review it under Plans") == true, model.toast?.text ?? "")
+        } else {
+            check("a plan an agent adds from a terminal lands in Plans, ready to review", false, "no usable plan or no folder")
+        }
+
         // GitHub issues of the product's repository show beside the list and can be added to it once.
         var repo = Repository()
         repo.provider = "github"
