@@ -354,6 +354,23 @@ struct ProductMenu: View {
             Divider()
             Button("New Group…") { model.sheet = .rename(.newGroup(productID: product.id)) }
         }
+        Menu("Icon Color") {
+            ForEach(Monogram.colors, id: \.name) { color in
+                Toggle(color.name, isOn: Binding(get: { Monogram.colorName(product.hue) == color.name && abs(product.hue - color.hue) < 0.5 },
+                                                 set: { _ in model.setIconHue(color.hue, for: product) }))
+            }
+            Divider()
+            Button("From the Name") { model.setIconHue(nil, for: product) }
+        }
+        .disabled(product.isDemo)
+        Menu("Product Type") {
+            ForEach(ProductKind.allCases, id: \.self) { kind in
+                Toggle(kind.title, isOn: Binding(get: { product.kindIsSet && product.kind == kind }, set: { _ in model.setProductType(kind, for: product) }))
+            }
+            Divider()
+            Button("Guess from the Stack (\(ProductKind.guess(product).title))") { model.setProductType(nil, for: product) }
+        }
+        .disabled(product.isDemo)
         Button(product.isFavorite ? "Remove from Favorites" : "Add to Favorites") { model.update(product.id) { $0.isFavorite.toggle() } }
         Divider()
         Button("Refresh") { Task { await model.refresh(product) } }.disabled(product.isDemo)

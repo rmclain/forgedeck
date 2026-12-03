@@ -335,6 +335,9 @@ public struct Product: Codable, Identifiable, Hashable, Sendable {
     /// The approved local action the overseer runs to check a plan task an agent reports done. nil: one whose
     /// name says test or check, if there is one. Optional so older files load.
     public var checkRecipeID: UUID?
+    /// What kind of product it is, by `ProductKind` raw value, as the person set it. nil: guessed from its stack.
+    /// A string, so a kind a newer build adds never stops an older one from loading the portfolio.
+    public var productType: String?
 
     public init() {}
 
@@ -402,6 +405,19 @@ public enum Monogram {
         var hash: UInt32 = 2_166_136_261
         for byte in name.utf8 { hash = (hash ^ UInt32(byte)) &* 16_777_619 }
         return Double(hash % 360)
+    }
+
+    /// Icon colors the person can pick, by name, as hues for the icon gradient (OKLCH degrees).
+    public static let colors: [(name: String, hue: Double)] = [
+        ("Red", 25), ("Orange", 55), ("Amber", 80), ("Yellow", 100), ("Lime", 125), ("Green", 150),
+        ("Teal", 180), ("Cyan", 210), ("Blue", 245), ("Indigo", 275), ("Purple", 300), ("Pink", 340),
+    ]
+
+    /// The name of the preset nearest a hue, for labels and menus. nil when no preset is within 10°.
+    public static func colorName(_ hue: Double) -> String? {
+        func distance(_ a: Double) -> Double { let d = abs(a - hue).truncatingRemainder(dividingBy: 360); return min(d, 360 - d) }
+        guard let best = colors.min(by: { distance($0.hue) < distance($1.hue) }), distance(best.hue) <= 10 else { return nil }
+        return best.name
     }
 }
 

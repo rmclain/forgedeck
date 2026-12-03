@@ -366,6 +366,8 @@ public enum RepoBrief {
         if !product.tagline.isEmpty { lines += [product.tagline, ""] }
         if let genesis = product.genesis, isPrimary { lines += GenesisPrompt.contextLines(genesis) + [""] }
         var facts: [String] = []
+        // Only a type the person chose: a guess could steer the agent wrong.
+        if product.kindIsSet { facts.append("Product type: \(product.kind.title), built for its \(product.kind.audience)") }
         if !product.stack.isEmpty { facts.append("Stack: \(product.stack.joined(separator: ", "))") }
         facts.append("Lifecycle: \(product.lifecycle.title)")
         if !product.components.isEmpty { facts.append("Components: " + product.components.map { "\($0.name) (\($0.kind.title))" }.joined(separator: ", ")) }

@@ -197,6 +197,10 @@ extension AppModel {
         }
         let plan = result.ready[0]
         show("The plan \u{201C}\(plan.name)\u{201D} is ready: \(plan.steps.count) steps. Review it in \(product.name)'s Plans.")
+        // A plan's first version gets the experience critic; a revision keeps its critique until the person asks again.
+        if overseerSettings.critiquePlans {
+            for ready in result.ready where ready.critique == nil { startCritique(ready, in: self.product(productID) ?? product) }
+        }
     }
 
     /// Ticks off the steps the agent reported. A finished plan moves to Done, with the issue it came from.
@@ -876,6 +880,9 @@ struct PlanSheet: View {
                 }
             }
             if let summary = plan.summary { Text(summary).kitType(.body, Ink.text).fixedSize(horizontal: false, vertical: true) }
+            // Open findings come before the steps while reviewing: they are what to settle before approving.
+            let critiqueFirst = reviewing && !(plan.critique?.open.isEmpty ?? true)
+            if critiqueFirst { critiqueSection(plan, product: product, reviewing: reviewing) }
             group(reviewing ? "Steps · \(plan.steps.count - skipped.count) of \(plan.steps.count) ticked" + questionsLabel(plan) : "Steps") {
                 VStack(spacing: 0) {
                     ForEach(plan.steps) { step in
@@ -888,11 +895,98 @@ struct PlanSheet: View {
             }
             if let questions = plan.questions, !questions.isEmpty { list("Open questions", questions) }
             if let risks = plan.risks, !risks.isEmpty { list("Risks", risks) }
+            if !critiqueFirst, plan.critique != nil || reviewing { critiqueSection(plan, product: product, reviewing: reviewing) }
             if reviewing {
                 group("Note for the agent") {
                     KitField(placeholder: "Optional. Sent with Execute or Revise.", text: $note).disabled(product.isDemo)
                 }
             }
+        }
+    }
+
+    /// The experience critic: another agent's read of the plan as the product's players, users, or developers would
+    /// see the result. Each finding can become a step or a note; nothing is added on its own.
+    @ViewBuilder private func critiqueSection(_ plan: FeaturePlan, product: Product, reviewing: Bool) -> some View {
+        let critique = plan.critique
+        let kind = critique?.kind ?? product.kind
+        VStack(alignment: .leading, spacing: Space.sm) {
+            HStack(spacing: Space.sm) {
+                Text("\(kind.criticTitle) critique").kitType(.section).accessibilityAddTraits(.isHeader)
+                TagBadge(kind.title)
+                Spacer()
+                if reviewing, critique?.status != .running {
+                    Button(critique == nil ? "Ask a Critic" : "Critique Again") { model.startCritique(plan, in: product) }
+                        .buttonStyle(.kit(.ghost, compact: true)).disabled(product.isDemo)
+                        .help("Have another agent read the plan as \(kind.audience) would and list what it leaves out for them. The product type in Settings picks the lens.")
+                }
+            }
+            if let critique {
+                HStack(spacing: Space.sm) {
+                    if critique.status == .running { ProgressView().controlSize(.mini) }
+                    Text(critique.line).kitType(.meta, critique.status == .skipped ? Ink.text3 : Ink.text2)
+                }
+                if let summary = critique.summary, critique.status == .done {
+                    Text(summary).kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
+                }
+                let findings = critique.findings ?? []
+                if !findings.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(findings.enumerated()), id: \.offset) { index, finding in
+                            critiqueRow(finding, index: index, critic: critique.critic, plan: plan, product: product, reviewing: reviewing)
+                        }
+                    }
+                    .background(Ink.panel, in: RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous).strokeBorder(Ink.line, lineWidth: Metric.hairline))
+                }
+            } else {
+                Text("Not critiqued yet. A critic reads the plan as \(kind.audience) would: it catches what a technical plan leaves out for them.")
+                    .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func critiqueRow(_ finding: PlanCritique.Finding, index: Int, critic: String, plan: FeaturePlan, product: Product, reviewing: Bool) -> some View {
+        let used = finding.used == true
+        return HStack(alignment: .top, spacing: Space.md) {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                    StatusPill(finding.isImportant ? "Important" : "Minor", tone: finding.isImportant ? .warn : .muted)
+                    Text(finding.title).kitType(.labelMedium, used ? Ink.text3 : Ink.text).fixedSize(horizontal: false, vertical: true)
+                    if let step = finding.step { Text("Step \(step)").kitType(.monoSmall, Ink.text3) }
+                }
+                Text(finding.detail).kitType(.meta, used ? Ink.text3 : Ink.text2).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if used {
+                Text("Used").kitType(.meta, Ink.text3)
+            } else if reviewing || plan.phase == .executing {
+                Button("Add Step") { model.addCritiqueStep(plan, finding: index, in: product) }
+                    .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo || plan.steps.count >= FeaturePlans.maxSteps)
+                    .help("Add it to the plan as a step of its own, at the end. Move it up from its menu.")
+                if reviewing {
+                    Button("Add to Note") { addToNote(finding, critic: critic); model.markCritique(plan, finding: index, in: product, audit: "note") }
+                        .buttonStyle(.kit(.ghost, compact: true)).disabled(product.isDemo)
+                        .help(finding.step.map { "Add it to step \($0)'s note, sent with Approve or Revise" } ?? "Add it to the note for the agent, sent with Approve or Revise")
+                }
+                IconButton(.xmark, label: "Set aside \u{201C}\(finding.title)\u{201D}") { model.markCritique(plan, finding: index, in: product, audit: "dismiss") }
+                    .disabled(product.isDemo)
+            }
+        }
+        .padding(Space.md)
+        .hairlineAbove()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(finding.isImportant ? "Important" : "Minor"): \(finding.title)")
+    }
+
+    private func addToNote(_ finding: PlanCritique.Finding, critic: String) {
+        let line = PlanCritiques.note(finding, critic: critic)
+        if let step = finding.step {
+            let current = (notes[step] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            notes[step] = current.isEmpty ? line : current + " " + line
+            noting.insert(step)
+        } else {
+            let current = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            note = current.isEmpty ? line : current + " " + line
         }
     }
 

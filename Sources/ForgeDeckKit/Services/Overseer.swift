@@ -44,6 +44,8 @@ public struct OverseerSettings: Codable, Hashable, Sendable {
     public var reviewTasks = true
     /// Let ForgeMaster answer a stopped task's question from decisions already made.
     public var answerFromMemory = true
+    /// When a plan is ready, have another agent critique it for the people who will use it: players, users, developers.
+    public var critiquePlans = true
     /// ForgeMaster's cheap model.
     public var forgeMasterProgram = "claude"
     public var forgeMasterModel = "haiku"
@@ -62,7 +64,7 @@ public struct OverseerSettings: Codable, Hashable, Sendable {
     public var limitAction: OnLimit { OnLimit(rawValue: onLimit) ?? .switchAgent }
 
     enum CodingKeys: String, CodingKey {
-        case onLimit, failoverOrder, minimumLeft, maxSwitches, verifyTasks, reviewTasks, answerFromMemory, forgeMasterProgram,
+        case onLimit, failoverOrder, minimumLeft, maxSwitches, verifyTasks, reviewTasks, answerFromMemory, critiquePlans, forgeMasterProgram,
              forgeMasterModel, dailyWakeLimit, queue, queueStartsAt, queueActive, queueParallel
     }
 
@@ -77,6 +79,7 @@ public struct OverseerSettings: Codable, Hashable, Sendable {
         verifyTasks = try c.decodeIfPresent(Bool.self, forKey: .verifyTasks) ?? d.verifyTasks
         reviewTasks = try c.decodeIfPresent(Bool.self, forKey: .reviewTasks) ?? d.reviewTasks
         answerFromMemory = try c.decodeIfPresent(Bool.self, forKey: .answerFromMemory) ?? d.answerFromMemory
+        critiquePlans = try c.decodeIfPresent(Bool.self, forKey: .critiquePlans) ?? d.critiquePlans
         forgeMasterProgram = try c.decodeIfPresent(String.self, forKey: .forgeMasterProgram) ?? d.forgeMasterProgram
         forgeMasterModel = try c.decodeIfPresent(String.self, forKey: .forgeMasterModel) ?? d.forgeMasterModel
         dailyWakeLimit = min(500, max(0, try c.decodeIfPresent(Int.self, forKey: .dailyWakeLimit) ?? d.dailyWakeLimit))
@@ -120,6 +123,8 @@ public enum AgentState: Hashable, Sendable {
     case waitingOnYou(String)
     /// Running and idle at its prompt with no report: it may have finished a turn without writing its checkpoint.
     case idle
+    /// A session outside a plan, idle at its prompt: it finished its turn and the next message is the person's.
+    case yourTurn
     /// The process ended without a report.
     case stopped(String)
 
@@ -132,6 +137,7 @@ public enum AgentState: Hashable, Sendable {
         case .outOfUsage: "Out of usage"
         case .waitingOnYou: "Waiting on you"
         case .idle: "Idle, no report"
+        case .yourTurn: "Your turn"
         case .stopped: "Stopped"
         }
     }
@@ -140,7 +146,7 @@ public enum AgentState: Hashable, Sendable {
         switch self {
         case .working: .accent
         case .completed: .ok
-        case .paused, .idle: .muted
+        case .paused, .idle, .yourTurn: .muted
         case .blocked, .waitingOnYou, .outOfUsage: .warn
         case .stopped: .err
         }
@@ -149,7 +155,7 @@ public enum AgentState: Hashable, Sendable {
     /// The person is the next step.
     public var needsPerson: Bool {
         switch self {
-        case .blocked, .waitingOnYou, .idle, .stopped: true
+        case .blocked, .waitingOnYou, .idle, .stopped, .yourTurn: true
         default: false
         }
     }
@@ -166,6 +172,7 @@ public enum AgentState: Hashable, Sendable {
             return reset > now ? "Stopped at its usage limit; resets \(RelativeTime.short(reset, now: now))" : "Stopped at its usage limit; it has reset since"
         case .waitingOnYou(let line): return line.isEmpty ? "Idle at its prompt with a question" : "Asks: " + line
         case .idle: return "Idle at its prompt with no checkpoint since it started"
+        case .yourTurn: return "Finished its turn; waiting at its prompt"
         case .stopped(let why): return why
         }
     }
@@ -286,6 +293,34 @@ public enum StopClassifier {
         guard (0...23).contains(hour), (0...59).contains(minute),
               let today = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: now) else { return nil }
         return today > now ? today : calendar.date(byAdding: .day, value: 1, to: today)
+    }
+}
+
+// MARK: Agent sessions outside a plan
+
+/// Every agent running in one of ForgeDeck's terminals, whoever started it: Start Agent, a setup agent, Forge Remote,
+/// or `claude` typed into a shell tab. ForgeDeck reads the terminal itself (its process and the text on screen), so
+/// nothing depends on the agent reporting in.
+public enum SessionWatch {
+    /// The agent program a terminal runs: the command it started, or the program in its foreground. nil for anything else.
+    public static func program(executable: String, foreground: String?) -> String? {
+        let names = [foreground, (executable as NSString).lastPathComponent].compactMap { $0?.lowercased() }
+        for name in names {
+            if let spec = AgentCatalog.all.first(where: { $0.program == name }) { return spec.program }
+        }
+        return nil
+    }
+
+    /// The state of a session that is not a plan task. It writes no checkpoint, so idle at its prompt is the end of
+    /// its turn, not a missing report. nil when the agent ended normally: the person quit it, and there is nothing to watch.
+    public static func classify(_ o: SessionObservation, now: Date = .now) -> AgentState? {
+        var plain = o
+        plain.checkpoint = nil
+        switch StopClassifier.classify(plain, now: now) {
+        case .idle: return .yourTurn
+        case .stopped: return nil
+        case let state: return state
+        }
     }
 }
 

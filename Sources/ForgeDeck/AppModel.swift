@@ -355,6 +355,9 @@ final class AppModel {
     var now = Date.now
     // Overseer: the plan tasks running in terminals here, what each is doing, and what the overseer did about it.
     var taskRuns: [UUID: TaskRun] = [:]
+    /// Every other agent running in a terminal here (Start Agent, setup agents, Forge Remote, an agent typed into a
+    /// shell), by session, with its program. The overseer reads these terminals itself.
+    var agentSessions: [UUID: String] = [:]
     var agentStates: [UUID: AgentStatus] = [:]
     /// What the overseer suggests for a task whose plan does not continue on its own, by session.
     var overseerSuggestions: [UUID: Failover.Decision] = [:]
@@ -367,6 +370,8 @@ final class AppModel {
     @ObservationIgnored var overseerHandled: Set<String> = []
     @ObservationIgnored var tailStamps: [UUID: (hash: Int, changed: Date)] = [:]
     @ObservationIgnored var reviewSessions: [UUID: ReviewRun] = [:]
+    /// Critic sessions, by session, with the plan each critiques.
+    @ObservationIgnored var critiqueSessions: [UUID: UUID] = [:]
     @ObservationIgnored var lastStatusData: Data?
     @ObservationIgnored var overseerUsageAt: Date?
     /// The last check command result for each task run, for the agent that fixes a failure.

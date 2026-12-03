@@ -438,6 +438,36 @@ enum SelfTest {
         check("the agent's plan becomes a checklist to review", model.plan(plan.id, in: product.id)?.phase == .ready
               && model.plan(plan.id, in: product.id)?.steps.count == 3 && model.toast?.text.contains("is ready: 3 steps") == true, model.toast?.text ?? "")
 
+        // The experience critic: a new plan is critiqued through its product type's lens; findings wait for the person.
+        model.setProductType(.game, for: model.product(product.id) ?? product)
+        model.setIconHue(245, for: model.product(product.id) ?? product)
+        check("a product's type and icon color are saved", model.product(product.id)?.kind == .game && model.product(product.id)?.hue == 245
+              && Monogram.colorName(model.product(product.id)?.hue ?? 0) == "Blue")
+        if let ready = model.plan(plan.id, in: product.id) {
+            model.startCritique(ready, in: model.product(product.id) ?? product)
+            let started = model.plan(plan.id, in: product.id)?.critique
+            check("a ready plan's critique starts with the product type's lens", started?.status == .running && started?.kind == .game)
+            let critique = """
+            {"plan":"\(plan.id.uuidString)","summary":"Good palette work; players never see a preview.","findings":[
+             {"severity":"important","title":"Preview the theme before saving","detail":"Players can't tell what they picked.","step":"2"},
+             {"severity":"minor","title":"Remember the last theme","detail":"Returning players lose their choice."}]}
+            """
+            try? Data(critique.utf8).write(to: folder.appending(path: PlanCritiques.path(ready)))
+            await model.superviseTick()
+            let done = model.plan(plan.id, in: product.id)?.critique
+            check("the critic's findings arrive on the plan, unused", done?.status == .done && done?.findings?.count == 2 && done?.open.count == 2
+                  && done?.findings?.first?.step == "2", done.map { "\($0.status) \($0.findings?.count ?? 0)" } ?? "none")
+            let steps = model.plan(plan.id, in: product.id)?.steps.count ?? 0
+            model.addCritiqueStep(ready, finding: 1, in: model.product(product.id) ?? product)
+            let added = model.plan(plan.id, in: product.id)
+            check("a finding becomes a step of its own, and counts as used", added?.steps.count == steps + 1
+                  && added?.steps.last?.title == "Remember the last theme" && added?.critique?.open.count == 1)
+            if let extra = added?.steps.last { model.removePlanStep(added!, step: extra.id, in: model.product(product.id) ?? product) }
+            model.markCritique(ready, finding: 0, in: model.product(product.id) ?? product, audit: "dismiss")
+            check("a finding set aside leaves nothing open", model.plan(plan.id, in: product.id)?.critique?.open.isEmpty == true
+                  && model.plan(plan.id, in: product.id)?.steps.count == steps)
+        }
+
         let current = model.product(product.id) ?? product
         check("a step's question arrives with the agent's prediction", current.plans?.first { $0.id == plan.id }?.steps[1].questions?.first?.prediction == "WCAG AA")
         let executed = model.recordExecution(plan.id, in: current, skipped: ["3"], notes: ["1": "keep aliases"],
@@ -557,6 +587,30 @@ enum SelfTest {
         check("a plan that doesn't continue on its own gets a suggestion, and nothing starts",
               model.agentBoard.contains { $0.sessionID == stopped.id && $0.suggestion != nil } && model.taskRuns.count == 1)
         check("the overseer writes what the agents are doing for the CLI", OverseerStatus.read(model.store.location)?.rows.contains { $0.state == "Out of usage" } == true)
+
+        // Any agent in a terminal here is watched, not only plan tasks: a stand-in named like an agent, started as Start Agent would.
+        let standIn = folder.appending(path: ".selftest-bin/codex")
+        try? FileManager.default.createDirectory(at: standIn.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data("#!/bin/sh\necho 'Do you want to make this edit to Shop.luau?'\nsleep 30\n".utf8).write(to: standIn)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: standIn.path)
+        if let free = TerminalLaunch.command([standIn.path], kind: .agent, title: "Codex · \(product.name)", in: folder.path) {
+            let session = model.terminals.open(free, productID: product.id, checkoutID: product.primaryCheckout?.id)
+            _ = await wait(3) { session.text.contains("Do you want") }
+            await model.superviseTick()
+            let row = model.agentBoard.first { $0.sessionID == session.id }
+            check("an agent started outside a plan shows on the ForgeMaster board", row?.isSession == true && row?.program == "codex"
+                  && row?.stepTitle == "Codex" && model.agentSessions[session.id] == "codex", row.map { "\($0)" } ?? "no row")
+            // Quiet for two minutes at a permission prompt: read from the terminal, with no report from the agent.
+            model.tailStamps[session.id] = (model.tailStamps[session.id]?.hash ?? 0, Date.now.addingTimeInterval(-120))
+            await model.superviseTick()
+            check("a quiet agent at a question is waiting on you, read from its terminal",
+                  model.agentStates[session.id]?.state.title == "Waiting on you", model.agentStates[session.id].map { "\($0.state)" } ?? "no state")
+            model.terminals.close(session)
+            await model.superviseTick()
+            check("a closed agent session leaves the board", !model.agentBoard.contains { $0.sessionID == session.id } && model.agentSessions[session.id] == nil)
+        } else {
+            check("a stand-in agent session starts", false)
+        }
 
         // Set to wait, continuing on its own: the task waits for the reset the agent printed.
         model.terminals.close(stopped)

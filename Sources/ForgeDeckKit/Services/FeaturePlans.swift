@@ -114,6 +114,8 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
     public var onLimit: String?
     /// Have another agent review each task. nil: the overseer's setting.
     public var review: Bool?
+    /// The experience critic's look at the plan before it is approved. Optional, so older plans load unchanged.
+    public var critique: PlanCritique?
 
     public init(id: UUID = UUID(), request: String, issueID: UUID? = nil, createdAt: Date = .now) {
         self.id = id

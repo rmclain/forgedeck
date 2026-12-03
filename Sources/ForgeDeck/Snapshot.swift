@@ -26,6 +26,10 @@ enum Snapshot {
                           program: "claude", state: .waitingOnYou("Keep the old index while the new one builds?"), since: .now.addingTimeInterval(-120), left: 41, isDemo: true),
             AgentBoardRow(id: "c", productID: products[2].id, productName: products[2].name, planName: "Billing", stepID: "3", stepTitle: "Invoice emails",
                           program: "agy", state: .working, since: .now.addingTimeInterval(-1_500), left: 72, isDemo: true),
+            AgentBoardRow(id: "d", productID: products[0].id, productName: products[0].name, planName: "", stepID: "", stepTitle: "Claude Code",
+                          program: "claude", state: .yourTurn, since: .now.addingTimeInterval(-300), left: 41, isDemo: true, isSession: true),
+            AgentBoardRow(id: "e", productID: nil, productName: "Forge Remote", planName: "", stepID: "", stepTitle: "",
+                          program: "claude", state: .working, since: .now.addingTimeInterval(-3_600), left: 41, isSession: true),
         ]
     }
 
@@ -239,6 +243,28 @@ enum Snapshot {
                       let plan = lumen.plans?.first(where: { $0.phase == .ready }) else { return }
                 model.route = .product(lumen.id)
                 model.productTab = .issues
+                model.sheet = .plan(productID: lumen.id, planID: plan.id)
+            },
+            Shot(name: "sheet-plan-critique") { model in
+                // A plan under review with the experience critic's findings: one used, two open.
+                guard let lumen = model.products.first(where: { $0.slug == "lumen" }),
+                      var plan = lumen.plans?.first(where: { $0.phase == .ready }) else { return }
+                var critique = PlanCritique(status: .done, critic: "codex", lens: .webApp)
+                critique.summary = "The theme work is thorough, but people never see a theme before it is applied, and the switch is hard to find."
+                critique.findings = [
+                    .init(severity: "important", title: "Preview a theme before applying it",
+                          detail: "People pick a palette blind; show the page in the theme on hover or focus.", step: plan.steps.dropFirst().first?.id),
+                    .init(severity: "minor", title: "Remember the chosen theme on every device",
+                          detail: "Returning people lose their choice on a second device."),
+                    .init(severity: "minor", title: "Announce the change to screen readers", detail: "Say the new theme's name when it switches."),
+                ]
+                critique.findings?[2].used = true
+                plan.critique = critique
+                model.update(lumen.id) { p in
+                    if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i] = plan }
+                }
+                model.route = .product(lumen.id)
+                model.productTab = .plans
                 model.sheet = .plan(productID: lumen.id, planID: plan.id)
             },
             Shot(name: "sheet-plan-added-step") { model in

@@ -43,7 +43,8 @@ struct OverseerEvent: Identifiable, Hashable {
 /// One row on the Agents board.
 struct AgentBoardRow: Identifiable, Hashable {
     var id: String
-    var productID: UUID
+    /// nil for an agent session started outside any product, like Forge Remote.
+    var productID: UUID?
     var productName: String
     var planName: String
     var stepID: String
@@ -56,6 +57,8 @@ struct AgentBoardRow: Identifiable, Hashable {
     var suggestion: Failover.Decision?
     var isReview = false
     var isDemo = false
+    /// An agent session outside a plan: started with Start Agent, a setup action, Forge Remote, or typed into a shell.
+    var isSession = false
 
     /// Rows that need the person first, then out of usage, then the rest by age.
     var rank: Int { state.needsPerson ? 0 : (state.title == AgentState.outOfUsage(resetsAt: nil).title ? 1 : 2) }
@@ -90,8 +93,10 @@ extension AppModel {
     func superviseTick(now: Date = .now) async {
         refreshUsageForOverseer(now)
         observeTaskSessions(now)
+        observeAgentSessions(now)
         await reactToStates(now)
         checkReviews(now)
+        checkCritiques(now)
         resumeWaitingTasks(now)
         runQueue(now)
         writeOverseerStatus(now)
@@ -103,7 +108,7 @@ extension AppModel {
     }
 
     private func refreshUsageForOverseer(_ now: Date) {
-        guard !Runtime.isAutomated, !taskRuns.isEmpty || overseerSettings.queueActive else { return }
+        guard !Runtime.isAutomated, !taskRuns.isEmpty || !agentSessions.isEmpty || overseerSettings.queueActive else { return }
         if let last = overseerUsageAt, now.timeIntervalSince(last) < 300 { return }
         overseerUsageAt = now
         refreshUsage()
@@ -140,6 +145,41 @@ extension AppModel {
                     overseerNote("\(AgentCatalog.name(run.program)) on task \(run.stepID) of \(product.name): \(state.title.lowercased()). \(state.detail(now: now)).", product: product)
                 }
             }
+        }
+    }
+
+    /// Every agent in a terminal here that is not a plan task or a review: whatever started it, the overseer reads the
+    /// terminal itself (its foreground program and the text on screen), so the agent never has to report in.
+    private func observeAgentSessions(_ now: Date) {
+        var seen = Set<UUID>()
+        for session in terminals.sessions where taskRuns[session.id] == nil && reviewSessions[session.id] == nil {
+            let id = session.id
+            guard let program = SessionWatch.program(executable: session.launch.executable, foreground: session.isRunning ? session.foreground : nil) else { continue }
+            let tail = String(session.text.suffix(4_000))
+            let hash = tail.hashValue
+            if tailStamps[id]?.hash != hash { tailStamps[id] = (hash, now) }
+            let idle = now.timeIntervalSince(tailStamps[id]?.changed ?? now)
+            var exit: Int32?
+            if case .exited(let code) = session.state { exit = code }
+            let observation = SessionObservation(isRunning: session.isRunning, exitCode: exit, tail: tail, idleSeconds: idle,
+                                                 windows: AgentHeadroom.windows(program, usage: usage))
+            guard let state = SessionWatch.classify(observation, now: now) else { continue }
+            seen.insert(id)
+            if agentSessions[id] != program { agentSessions[id] = program }
+            if agentStates[id]?.state != state {
+                agentStates[id] = AgentStatus(state: state, since: now)
+                switch state {
+                case .outOfUsage, .waitingOnYou:
+                    overseerNote("\(AgentCatalog.name(program)) in \u{201C}\(session.title)\u{201D}: \(state.title.lowercased()). \(state.detail(now: now)).",
+                                 product: session.productID.flatMap(product))
+                default: break
+                }
+            }
+        }
+        for id in agentSessions.keys where !seen.contains(id) {
+            agentSessions[id] = nil
+            agentStates[id] = nil
+            tailStamps[id] = nil
         }
     }
 
@@ -246,7 +286,7 @@ extension AppModel {
 
     func showSession(_ row: AgentBoardRow) {
         guard let id = row.sessionID, let session = terminals.sessions.first(where: { $0.id == id }) else {
-            if let product = product(row.productID) { open(product, tab: .plans) }
+            if let product = row.productID.flatMap(product) { open(product, tab: .plans) }
             return
         }
         terminals.select(session)
@@ -722,6 +762,112 @@ extension AppModel {
         show("Moved \(changed) product\(changed == 1 ? "" : "s") to new groups.")
     }
 
+    // MARK: Experience critic
+
+    /// Has another agent read a ready plan as the product's players, users, or developers would, and list what it leaves
+    /// out for them. The critic writes one file; findings become steps or notes only when the person adds them.
+    func startCritique(_ plan: FeaturePlan, in product: Product) {
+        guard !product.isDemo, let current = self.plan(plan.id, in: product.id), current.phase == .ready else { return }
+        guard let checkout = product.primaryCheckout else { return show("\(product.name) has no folder for a critic to read.", isError: true) }
+        let kind = product.kind
+        let author = current.startedWith ?? portfolio.agentProgram(for: product)
+        // Test runs never start a real agent: the critique waits for a file the test writes.
+        if Runtime.isAutomated {
+            updatePlan(plan.id, in: product.id) { $0.critique = PlanCritique(status: .running, critic: "codex", lens: kind) }
+            return
+        }
+        let installed = Set(AgentCatalog.installed().map(\.program))
+        let other = AgentHeadroom.pick(order: overseerSettings.order, excluding: [author], installed: installed, usage: usage,
+                                       minimumLeft: overseerSettings.minimumLeft)?.program
+        // With no other agent, a fresh session of the same one still reads the plan with new eyes.
+        guard let critic = other ?? (installed.contains(author) ? author : nil) else {
+            updatePlan(plan.id, in: product.id) { plan in
+                var skipped = PlanCritique(status: .skipped, critic: author, lens: kind)
+                skipped.summary = "Not critiqued: no agent is installed"
+                plan.critique = skipped
+            }
+            return
+        }
+        for (id, planID) in critiqueSessions where planID == plan.id {
+            if let session = terminals.sessions.first(where: { $0.id == id }) { terminals.close(session) }
+            critiqueSessions[id] = nil
+        }
+        updatePlan(plan.id, in: product.id) { $0.critique = PlanCritique(status: .running, critic: critic, lens: kind) }
+        guard let latest = self.plan(plan.id, in: product.id), savePlanWorkspace(latest, checkout: checkout) else { return }
+        let title = latest.name.count > 24 ? String(latest.name.prefix(23)) + "…" : latest.name
+        let selected = terminals.selected
+        let session = startSetupAgent(product, checkout: checkout, prompt: PlanCritiques.prompt(latest, product: product, kind: kind),
+                                      title: "Critique: " + title, audit: "plan.critique", program: critic)
+        if let session {
+            critiqueSessions[session.id] = plan.id
+            // The critic works in the background; the person stays on the terminal they were reading.
+            if let selected, selected.id != session.id { terminals.select(selected) }
+        }
+        overseerNote("\(AgentCatalog.name(critic)) is critiquing \u{201C}\(latest.name)\u{201D} in \(product.name) for its \(kind.audience).", product: product)
+    }
+
+    private func checkCritiques(_ now: Date) {
+        for product in activeProducts where !product.isDemo {
+            for plan in product.plans ?? [] {
+                guard let critique = plan.critique, critique.status == .running else { continue }
+                var found: PlanCritiques.Outcome = .none
+                for checkout in product.checkouts {
+                    found = PlanCritiques.read(plan, folder: checkout.path, since: critique.started)
+                    if case .none = found { continue }
+                    break
+                }
+                let session = critiqueSessions.first { $0.value == plan.id }
+                let live = session.flatMap { entry in terminals.sessions.first { $0.id == entry.key } }
+                let age = now.timeIntervalSince(critique.started)
+                switch found {
+                case .critique(let summary, let findings):
+                    endCritique(product, plan: plan, status: .done, summary: summary, findings: findings)
+                case .problem(let why):
+                    endCritique(product, plan: plan, status: .skipped, summary: "Critique not used: " + why, findings: nil)
+                case .none:
+                    let ended = session != nil && (live == nil || live?.isRunning == false) && age > 20
+                    if ended || age > PlanCritiques.timeout {
+                        endCritique(product, plan: plan, status: .skipped, summary: "Not critiqued: \(AgentCatalog.name(critique.critic)) wrote no critique", findings: nil)
+                    }
+                }
+            }
+        }
+    }
+
+    private func endCritique(_ product: Product, plan: FeaturePlan, status: PlanCritique.Status, summary: String?, findings: [PlanCritique.Finding]?) {
+        updatePlan(plan.id, in: product.id) { plan in
+            plan.critique?.status = status
+            plan.critique?.summary = summary
+            plan.critique?.findings = findings
+        }
+        for (id, planID) in critiqueSessions where planID == plan.id {
+            if let session = terminals.sessions.first(where: { $0.id == id }) { terminals.close(session) }
+            critiqueSessions[id] = nil
+        }
+        guard let critique = self.plan(plan.id, in: product.id)?.critique else { return }
+        record("plan.critique.done", product: product, detail: "result=\(status.rawValue) findings=\(findings?.count ?? 0) lens=\(critique.lens)")
+        overseerNote("\(critique.kind.criticTitle) critique of \u{201C}\(plan.name)\u{201D} in \(product.name): \(critique.line).", product: product)
+        if status == .done, !(findings ?? []).isEmpty { show("\(critique.line) in \u{201C}\(plan.name)\u{201D}. See the plan before you approve it.") }
+    }
+
+    /// Adds a finding to the plan as a step of its own, and marks it used.
+    func addCritiqueStep(_ plan: FeaturePlan, finding index: Int, in product: Product) {
+        guard let findings = self.plan(plan.id, in: product.id)?.critique?.findings, findings.indices.contains(index) else { return }
+        let finding = findings[index]
+        guard addPlanStep(plan, title: finding.title, detail: finding.detail, in: product) else { return }
+        markCritique(plan, finding: index, in: product, audit: "step")
+    }
+
+    /// Marks a finding used: added to a note, or set aside.
+    func markCritique(_ plan: FeaturePlan, finding index: Int, in product: Product, audit: String) {
+        guard !product.isDemo else { return }
+        updatePlan(plan.id, in: product.id) { plan in
+            guard let count = plan.critique?.findings?.count, index < count else { return }
+            plan.critique?.findings?[index].used = true
+        }
+        record("plan.critique.use", product: product, detail: "as=\(audit)")
+    }
+
     // MARK: The board and the status file
 
     var agentBoard: [AgentBoardRow] {
@@ -743,6 +889,17 @@ extension AppModel {
                                       state: session.isRunning ? .working : .stopped("The review session ended"), since: session.startedAt,
                                       left: AgentHeadroom.left(review.reviewer, usage: usage, now: now), sessionID: id, isReview: true))
         }
+        for (id, program) in agentSessions {
+            guard let session = terminals.sessions.first(where: { $0.id == id }) else { continue }
+            let owner = session.productID.flatMap { self.product($0) }
+            let status = agentStates[id] ?? AgentStatus(state: .working, since: session.startedAt)
+            // "Claude Code · Wild Islands" reads as "Claude Code" next to the product's name.
+            let suffix = owner.map { " · " + $0.name } ?? ""
+            let title = !suffix.isEmpty && session.title.hasSuffix(suffix) ? String(session.title.dropLast(suffix.count)) : session.title
+            rows.append(AgentBoardRow(id: id.uuidString, productID: owner?.id, productName: owner?.name ?? title, planName: "", stepID: "",
+                                      stepTitle: owner == nil ? "" : title, program: program, state: status.state, since: status.since,
+                                      left: AgentHeadroom.left(program, usage: usage, now: now), sessionID: id, isDemo: owner?.isDemo == true, isSession: true))
+        }
         for product in activeProducts where !product.isDemo {
             for plan in product.plans ?? [] where plan.phase == .executing && !taskRuns.values.contains(where: { $0.planID == plan.id }) {
                 guard let step = plan.chosenSteps.first(where: { !$0.isDone }), let until = step.waitUntil else { continue }
@@ -758,7 +915,8 @@ extension AppModel {
     private func writeOverseerStatus(_ now: Date) {
         guard !Runtime.isSnapshot else { return }
         let rows = agentBoard.map { row in
-            OverseerStatus.Row(product: row.productName, slug: product(row.productID)?.slug ?? "", plan: row.planName, task: "\(row.stepID) — \(row.stepTitle)",
+            OverseerStatus.Row(product: row.productName, slug: row.productID.flatMap(product)?.slug ?? "", plan: row.planName,
+                               task: row.isSession ? row.stepTitle : "\(row.stepID) — \(row.stepTitle)",
                                agent: row.program, state: row.state.title, detail: row.state.detail(now: now), since: row.since, agentLeft: row.left)
         }
         let agents = AgentCatalog.installed().map(\.program)

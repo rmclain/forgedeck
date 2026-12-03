@@ -23,6 +23,23 @@ extension AppModel {
         show("Renamed the group to \(name)")
     }
 
+    /// The icon's color in the sidebar and everywhere else. nil goes back to the color from the name.
+    func setIconHue(_ hue: Double?, for product: Product) {
+        guard !product.isDemo else { return }
+        let value = hue ?? Monogram.hue(product.name)
+        guard product.hue != value else { return }
+        update(product.id) { $0.hue = value }
+        record("product.icon", product: product, detail: "color=\(hue.flatMap(Monogram.colorName) ?? (hue == nil ? "auto" : "custom"))")
+    }
+
+    /// What kind of product it is: it picks the plan critic's lens. nil goes back to the guess from the stack.
+    func setProductType(_ kind: ProductKind?, for product: Product) {
+        guard !product.isDemo, product.productType != kind?.rawValue else { return }
+        update(product.id) { $0.productType = kind?.rawValue }
+        record("product.type", product: product, detail: "type=\(kind?.rawValue ?? "guess")")
+        rewriteContext(product)
+    }
+
     func move(_ productID: UUID, toGroup group: String) {
         guard portfolio.move(productID, toGroup: group), let product = product(productID) else { return }
         collapsedGroups.remove(product.group)
