@@ -806,6 +806,26 @@ extension AppModel {
         overseerNote("\(AgentCatalog.name(critic)) is critiquing \u{201C}\(latest.name)\u{201D} in \(product.name) for its \(kind.audience).", product: product)
     }
 
+    /// The running critic's terminal for a plan, if it is still open.
+    func critiqueSession(for planID: UUID) -> TerminalSession? {
+        guard let id = critiqueSessions.first(where: { $0.value == planID })?.key else { return nil }
+        return terminals.sessions.first { $0.id == id && $0.isRunning }
+    }
+
+    /// Shows the critic's terminal, so the person can see what it is doing.
+    func showCritique(_ plan: FeaturePlan) {
+        guard let session = critiqueSession(for: plan.id) else { return }
+        sheet = nil
+        terminals.isVisible = true
+        terminals.select(session)
+    }
+
+    /// Stops a running critique and closes its terminal. The plan can be critiqued again.
+    func stopCritique(_ plan: FeaturePlan, in product: Product) {
+        guard !product.isDemo, plan.critique?.status == .running else { return }
+        endCritique(product, plan: plan, status: .skipped, summary: "Stopped by you. Critique Again to start over.", findings: nil)
+    }
+
     private func checkCritiques(_ now: Date) {
         for product in activeProducts where !product.isDemo {
             for plan in product.plans ?? [] {
@@ -825,9 +845,13 @@ extension AppModel {
                 case .problem(let why):
                     endCritique(product, plan: plan, status: .skipped, summary: "Critique not used: " + why, findings: nil)
                 case .none:
-                    let ended = session != nil && (live == nil || live?.isRunning == false) && age > 20
+                    // No terminal on record means ForgeDeck restarted since it began: nothing will write the file.
+                    let orphaned = session == nil && !Runtime.isAutomated
+                    let ended = (orphaned || live == nil || live?.isRunning == false) && age > 20
                     if ended || age > PlanCritiques.timeout {
-                        endCritique(product, plan: plan, status: .skipped, summary: "Not critiqued: \(AgentCatalog.name(critique.critic)) wrote no critique", findings: nil)
+                        let why = orphaned ? "its terminal closed when \(Brand.name) quit" : age > PlanCritiques.timeout ? "it wrote nothing in 30 minutes" : "it stopped without writing one"
+                        endCritique(product, plan: plan, status: .skipped,
+                                    summary: "Not critiqued: \(AgentCatalog.name(critique.critic)) \(why). Critique Again to start over.", findings: nil)
                     }
                 }
             }

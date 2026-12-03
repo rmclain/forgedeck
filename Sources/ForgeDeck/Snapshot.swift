@@ -282,6 +282,17 @@ enum Snapshot {
                 model.productTab = .plans
                 model.sheet = .plan(productID: lumen.id, planID: plan.id)
             },
+            Shot(name: "sheet-plan-critique-running") { model in
+                // A critique under way: when it started, and Stop.
+                guard let lumen = model.products.first(where: { $0.slug == "lumen" }),
+                      var plan = lumen.plans?.first(where: { $0.phase == .ready }) else { return }
+                plan.critique = PlanCritique(status: .running, critic: "agy", lens: .plugin, started: model.now.addingTimeInterval(-180))
+                model.update(lumen.id) { p in
+                    if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i] = plan }
+                }
+                model.sheet = nil
+                DispatchQueue.main.async { model.sheet = .plan(productID: lumen.id, planID: plan.id) }
+            },
             Shot(name: "sheet-plan-added-step") { model in
                 // A plan under review with a step the person added (once: the shot runs in both modes).
                 guard let lumen = model.products.first(where: { $0.slug == "lumen" }),

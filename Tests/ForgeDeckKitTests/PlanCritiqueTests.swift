@@ -118,12 +118,12 @@ import Testing
         #expect(PlanCritiques.note(critique.findings![1], critic: "codex").hasPrefix("Codex's critique: B."))
     }
 
-    @Test func theCriticSettingIsOnByDefaultAndOlderSettingsLoad() throws {
-        let decoded = try JSONDecoder().decode(OverseerSettings.self, from: Data(#"{"reviewTasks":false}"#.utf8))
-        #expect(decoded.critiquePlans && !decoded.reviewTasks)
+    @Test func automaticCritiquesAreOffByDefaultAndTheOldAlwaysOnSettingIsIgnored() throws {
+        let decoded = try JSONDecoder().decode(OverseerSettings.self, from: Data(#"{"reviewTasks":false,"critiquePlans":true}"#.utf8))
+        #expect(!decoded.critiquePlans && !decoded.reviewTasks)
         var settings = OverseerSettings()
-        settings.critiquePlans = false
+        settings.critiquePlans = true
         let again = try JSONDecoder().decode(OverseerSettings.self, from: JSONEncoder().encode(settings))
-        #expect(!again.critiquePlans)
+        #expect(again.critiquePlans)
     }
 }

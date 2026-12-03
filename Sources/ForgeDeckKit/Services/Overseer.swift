@@ -45,7 +45,9 @@ public struct OverseerSettings: Codable, Hashable, Sendable {
     /// Let ForgeMaster answer a stopped task's question from decisions already made.
     public var answerFromMemory = true
     /// When a plan is ready, have another agent critique it for the people who will use it: players, users, developers.
-    public var critiquePlans = true
+    /// Off by default: the person asks for a critique from the plan. Stored under a new key, so the old always-on
+    /// `critiquePlans` does not carry over.
+    public var critiquePlans = false
     /// ForgeMaster's cheap model.
     public var forgeMasterProgram = "claude"
     public var forgeMasterModel = "haiku"
@@ -64,7 +66,7 @@ public struct OverseerSettings: Codable, Hashable, Sendable {
     public var limitAction: OnLimit { OnLimit(rawValue: onLimit) ?? .switchAgent }
 
     enum CodingKeys: String, CodingKey {
-        case onLimit, failoverOrder, minimumLeft, maxSwitches, verifyTasks, reviewTasks, answerFromMemory, critiquePlans, forgeMasterProgram,
+        case onLimit, failoverOrder, minimumLeft, maxSwitches, verifyTasks, reviewTasks, answerFromMemory, critiquePlans = "autoCritiquePlans", forgeMasterProgram,
              forgeMasterModel, dailyWakeLimit, queue, queueStartsAt, queueActive, queueParallel
     }
 

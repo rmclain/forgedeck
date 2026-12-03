@@ -466,6 +466,14 @@ enum SelfTest {
             model.markCritique(ready, finding: 0, in: model.product(product.id) ?? product, audit: "dismiss")
             check("a finding set aside leaves nothing open", model.plan(plan.id, in: product.id)?.critique?.open.isEmpty == true
                   && model.plan(plan.id, in: product.id)?.steps.count == steps)
+            check("automatic critiques are off unless the person turns them on", !OverseerSettings().critiquePlans)
+            if let again = model.plan(plan.id, in: product.id) {
+                model.startCritique(again, in: model.product(product.id) ?? product)
+                if let running = model.plan(plan.id, in: product.id) { model.stopCritique(running, in: model.product(product.id) ?? product) }
+                let stopped = model.plan(plan.id, in: product.id)?.critique
+                check("a running critique can be stopped, and says so", stopped?.status == .skipped
+                      && stopped?.summary?.hasPrefix("Stopped by you") == true && model.critiqueSession(for: plan.id) == nil)
+            }
         }
 
         let current = model.product(product.id) ?? product

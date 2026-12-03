@@ -883,7 +883,7 @@ struct PlanSheet: View {
             }
             if let summary = plan.summary { Text(summary).kitType(.body, Ink.text).fixedSize(horizontal: false, vertical: true) }
             // Open findings come before the steps while reviewing: they are what to settle before approving.
-            let critiqueFirst = reviewing && !(plan.critique?.open.isEmpty ?? true)
+            let critiqueFirst = reviewing && (!(plan.critique?.open.isEmpty ?? true) || plan.critique?.status == .running)
             if critiqueFirst { critiqueSection(plan, product: product, reviewing: reviewing) }
             group(reviewing ? "Steps · \(plan.steps.count - skipped.count) of \(plan.steps.count) ticked" + questionsLabel(plan) : "Steps") {
                 VStack(spacing: 0) {
@@ -916,9 +916,18 @@ struct PlanSheet: View {
                 Text("\(kind.criticTitle) critique").kitType(.section).accessibilityAddTraits(.isHeader)
                 TagBadge(kind.title)
                 Spacer()
-                if reviewing, critique?.status != .running {
+                if critique?.status == .running, let critique {
+                    if model.critiqueSession(for: plan.id) != nil {
+                        Button("Show Terminal") { model.showCritique(plan) }
+                            .buttonStyle(.kit(.ghost, compact: true))
+                            .help("See what \(AgentCatalog.name(critique.critic)) is doing in its terminal")
+                    }
+                    Button("Stop") { model.stopCritique(plan, in: product) }
+                        .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo)
+                        .help("Stop the critique and close its terminal. The plan is not changed.")
+                } else if reviewing {
                     Button(critique == nil ? "Ask a Critic" : "Critique Again") { model.startCritique(plan, in: product) }
-                        .buttonStyle(.kit(.ghost, compact: true)).disabled(product.isDemo)
+                        .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo)
                         .help("Have another agent read the plan as \(kind.audience) would and list what it leaves out for them. The product type in Settings picks the lens.")
                 }
             }
@@ -926,6 +935,14 @@ struct PlanSheet: View {
                 HStack(spacing: Space.sm) {
                     if critique.status == .running { ProgressView().controlSize(.mini) }
                     Text(critique.line).kitType(.meta, critique.status == .skipped ? Ink.text3 : Ink.text2)
+                    if critique.status == .running {
+                        Text("· started \(RelativeTime.short(critique.started, now: model.now)), usually a few minutes")
+                            .kitType(.meta, Ink.text3)
+                    }
+                }
+                if critique.status == .running {
+                    Text("It reads the plan and the code in a terminal of its own, then writes its findings here. Nothing in the plan changes until you add a finding.")
+                        .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
                 }
                 if let summary = critique.summary, critique.status == .done {
                     Text(summary).kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
@@ -941,7 +958,7 @@ struct PlanSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous).strokeBorder(Ink.line, lineWidth: Metric.hairline))
                 }
             } else {
-                Text("Not critiqued yet. A critic reads the plan as \(kind.audience) would: it catches what a technical plan leaves out for them.")
+                Text("Not critiqued. Ask a Critic to have another agent read the plan as \(kind.audience) would: it catches what a technical plan leaves out for them. It takes a few minutes.")
                     .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
             }
         }
