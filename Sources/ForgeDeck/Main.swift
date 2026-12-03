@@ -186,6 +186,7 @@ struct AppCommands: Commands {
             Button("Refresh") { model.refreshCurrentPage() }.keyboardShortcut("r")
             Divider()
             Button("Overview") { model.go(.overview) }.keyboardShortcut("1")
+            Button("ForgeMaster") { model.go(.forgemaster) }.keyboardShortcut("0")
             Button("Products") { model.go(.projects) }.keyboardShortcut("2")
             Button("Deployments") { model.go(.deployments) }.keyboardShortcut("3")
             Button("Leads & Metrics") { model.go(.leads) }.keyboardShortcut("4")

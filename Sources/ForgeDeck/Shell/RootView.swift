@@ -62,6 +62,7 @@ struct RootView: View {
             case .toolbox: ToolboxPage()
             case .secrets: SecretsPage()
             case .activity: ActivityPage()
+            case .forgemaster: ForgeMasterPage()
             case .product(let id):
                 if let product = model.product(id) { ProductPage(product: product) } else {
                     EmptyState(icon: .projects, title: "This product is gone", message: "It was removed.", cta: "All Products") { model.go(.projects) }
@@ -121,6 +122,9 @@ struct Sidebar: View {
             return drift > 0 ? "\(drift)" : nil
         case .activity:
             return model.attentionIncidents.isEmpty ? nil : "\(model.attentionIncidents.count)"
+        case .forgemaster:
+            let waiting = model.agentBoard.filter(\.state.needsPerson).count
+            return waiting > 0 ? "\(waiting)" : nil
         case .leads:
             let fresh = model.cache.leads.filter { $0.state == .new && $0.kind.isRevenue }.count
             return fresh > 0 ? "\(fresh)" : nil
@@ -388,6 +392,9 @@ struct TopBar: View {
         case .toolbox: return ("Toolbox", "Tools that save tokens or check repositories")
         case .secrets: return ("Secrets Vault", "\(model.portfolio.variables.count) variables")
         case .activity: return ("Activity", "\(model.attentionIncidents.count) need attention")
+        case .forgemaster:
+            let rows = model.agentBoard
+            return ("ForgeMaster", rows.isEmpty ? "No agents working" : "\(rows.count) task\(rows.count == 1 ? "" : "s") · \(rows.filter(\.state.needsPerson).count) waiting on you")
         case .product: return ("Product", "")
         }
     }
@@ -511,6 +518,16 @@ struct TopBar: View {
         } else if [.deployments, .git, .infrastructure, .leads, .activity].contains(model.route) {
             Button { model.refreshCurrentPage() } label: { Label { Text("Refresh") } icon: { Icon(.sync, size: 12) } }
                 .buttonStyle(.kit(.primary)).help("Refresh this page (⌘R)")
+        } else if model.route == .forgemaster {
+            let settings = model.overseerSettings
+            if settings.queueActive {
+                Button { model.stopQueue() } label: { Label { Text("Stop the Queue") } icon: { Icon(.queue, size: 12) } }
+                    .buttonStyle(.kit(.primary)).help("Stop starting queued plans (⌥⌘Q). Running tasks keep going.")
+            } else {
+                Button { model.startQueue() } label: { Label { Text("Start the Queue") } icon: { Icon(.queue, size: 12) } }
+                    .buttonStyle(.kit(.primary)).disabled(settings.queue.isEmpty)
+                    .help(settings.queue.isEmpty ? "Add plans to the queue first" : "Start the queued plans now (⌥⌘Q)")
+            }
         } else if model.route == .secrets {
             Button { model.sheet = .variable(VariableDraft()) } label: { Label { Text("Add Variable") } icon: { Icon(.plus, size: 12) } }
                 .buttonStyle(.kit(.primary))

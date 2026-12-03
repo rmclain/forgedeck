@@ -274,7 +274,7 @@ Before `exec` can run anything you need a terminal profile: product > Actions > 
 
 ## The overseer: agents on Overview
 
-The **Agents** card on Overview lists every plan task an agent is working on, in every product, with its state in words: Working, Waiting on you, Out of usage, Blocked, Checking, In review. The sidebar has two live views, **Waiting on you** and **Agents working**. Settings › Overseer sets how it behaves.
+**ForgeMaster** in the sidebar (⌘0) is its home: the agents on plan tasks, the queue and the plans ready to join it, usage left per agent, how it is set to behave, and what it did lately. The **Agents** card on Overview lists every plan task an agent is working on, in every product, with its state in words: Working, Waiting on you, Out of usage, Blocked, Checking, In review. The sidebar has two live views, **Waiting on you** and **Agents working**. Settings › Overseer sets how it behaves.
 
 - **Out of usage.** When an agent stops at its usage limit, ForgeDeck commits the work so far as a WIP commit on the plan's own branch (`forgedeck/<plan>-<id>`, never the default branch, never pushed, never files that look private) and continues the task with the next agent in your order that has at least the minimum usage left. Plans set to Continue automatically and queued plans do this on their own. For other plans the card suggests it: press **Continue with …** or **Wait for Reset**. You can choose per plan (Plan › More › When the Agent Runs Out) to switch, wait for the reset, or ask.
 - **Check before done.** When a task reports done, ForgeDeck runs the product's check command (Product › Settings › Check Command, or an approved action named test or check). A failed check keeps the task open; **Send Back** gives the agent the output.

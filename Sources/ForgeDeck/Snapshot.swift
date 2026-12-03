@@ -33,6 +33,7 @@ enum Snapshot {
         let lumen = model.products.first { $0.slug == "lumen" } ?? model.products.first
         var shots: [Shot] = [
             Shot(name: "overview") { $0.route = .overview },
+            Shot(name: "forgemaster") { $0.route = .forgemaster },
             Shot(name: "projects") { $0.route = .projects },
             Shot(name: "overview-agents") { model in
                 model.route = .overview
@@ -48,6 +49,7 @@ enum Snapshot {
                 }
                 model.overseerSettings = settings
             },
+            Shot(name: "forgemaster-busy") { $0.route = .forgemaster },
             Shot(name: "sheet-group-proposals") { model in
                 model.boardSample = nil
                 model.overseerSettings = OverseerSettings()
