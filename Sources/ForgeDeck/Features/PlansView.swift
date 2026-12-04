@@ -339,7 +339,7 @@ extension AppModel {
     }
 
     /// Stores an edited plan and rewrites its task files, so the next task dispatched sees the change.
-    private func savePlanEdit(_ edited: FeaturePlan, in product: Product, audit: String) {
+    func savePlanEdit(_ edited: FeaturePlan, in product: Product, audit: String) {
         updatePlan(edited.id, in: product.id) { $0 = edited }
         if let checkout = checkout(for: product) { _ = savePlanWorkspace(edited, checkout: checkout) }
         record(audit, product: product, detail: "steps=\(edited.steps.count)")
@@ -791,7 +791,8 @@ struct PlanSheet: View {
     @State private var reviewFocuses: Set<PlanReviewFocus>?
     /// The agent picked to review; empty means another agent than the plan's own.
     @State private var reviewer = ""
-    @State private var agents: [String] = []
+    /// Installed agents, by program name; nil until looked up.
+    @State private var agents: [String]? = nil
 
     var body: some View {
         let product = model.product(productID)
@@ -958,6 +959,17 @@ struct PlanSheet: View {
                     Text(summary).kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
                 }
                 let findings = critique.findings ?? []
+                let acceptable = findings.indices.filter { findings[$0].used != true && (findings[$0].change != .note || reviewing) }
+                if acceptable.count > 1, reviewing || plan.phase == .executing {
+                    HStack(spacing: Space.sm) {
+                        Text("Accept each change you agree with; \(Brand.name) makes it to the plan. Nothing changes until you do.")
+                            .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Accept All") { acceptAll(acceptable, findings: findings, critic: critique.critic, plan: plan, product: product) }
+                            .buttonStyle(.kit(.ghost, compact: true)).disabled(product.isDemo)
+                            .help("Make all \(acceptable.count) changes, in the order listed")
+                    }
+                }
                 if !findings.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(Array(findings.enumerated()), id: \.offset) { index, finding in
@@ -972,14 +984,14 @@ struct PlanSheet: View {
                 Text("Not audited.").kitType(.meta, Ink.text3)
             }
         }
-        .task { if agents.isEmpty { agents = await Task.detached { AgentCatalog.installed().map(\.program) }.value } }
+        .task { if agents == nil { agents = await Task.detached { AgentCatalog.installed().map(\.program) }.value } }
     }
 
     /// The audits to run, the agent that runs them, and Audit Plan.
     private func reviewPicker(_ plan: FeaturePlan, product: Product, kind: ProductKind, picked: Set<PlanReviewFocus>, again: Bool) -> some View {
         let author = plan.startedWith ?? model.portfolio.agentProgram(for: product)
         return VStack(alignment: .leading, spacing: Space.sm) {
-            Text("Have another agent audit the plan before you approve it. Pick what it looks at; its suggestions become steps or notes only when you accept them.")
+            Text("Have another agent audit the plan before you approve it. Pick what it looks at. It proposes new steps, edits, and removals; the plan changes only for the ones you accept.")
                 .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Space.xs) {
                 Text("Audit for").kitType(.label, Ink.text2)
@@ -995,46 +1007,105 @@ struct PlanSheet: View {
             }
             HStack(spacing: Space.sm) {
                 Text("Auditor").kitType(.label, Ink.text2)
+                let installed = agents.map(Set.init)
+                let automatic = installed.flatMap { model.auditor(for: plan, in: product, installed: $0) }
                 Picker("Auditor", selection: $reviewer) {
-                    Text("Another agent than \(AgentCatalog.name(author))").tag("")
-                    ForEach(agents, id: \.self) { Text(AgentCatalog.name($0)).tag($0) }
+                    Text(automatic.map { "Automatic: \(AgentCatalog.name($0))" + ($0 == author ? "" : " (not \(AgentCatalog.name(author)))") }
+                         ?? "Automatic: another agent than \(AgentCatalog.name(author))").tag("")
+                    Divider()
+                    ForEach(AgentCatalog.all) { spec in
+                        let isInstalled = installed?.contains(spec.program) ?? true
+                        Text(spec.program == author ? "\(spec.name) (wrote the plan)" : isInstalled ? spec.name : "\(spec.name) (not installed)")
+                            .tag(spec.program)
+                            .selectionDisabled(!isInstalled)
+                    }
                 }
                 .labelsHidden().fixedSize()
-                Spacer()
+                .accessibilityLabel("Auditor")
+                .help("The agent that audits the plan. Automatic picks another agent than the one that wrote it, with usage left.")
                 Button(again ? "Audit Again" : "Audit Plan") {
                     let order = PlanReviewFocus.allCases.filter { picked.contains($0) }
                     model.startCritique(plan, in: product, focuses: order, critic: reviewer.isEmpty ? nil : reviewer)
                 }
                 .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo || picked.isEmpty)
                 .help(picked.isEmpty ? "Pick at least one audit" : "Audit the plan for \(PlanReviewFocus.names(PlanReviewFocus.allCases.filter { picked.contains($0) }))")
+                Spacer(minLength: 0)
             }
+        }
+    }
+
+    private func acceptAll(_ indices: [Int], findings: [PlanCritique.Finding], critic: String, plan: FeaturePlan, product: Product) {
+        for index in indices {
+            if findings[index].change == .note {
+                addToNote(findings[index], critic: critic)
+                model.markCritique(plan, finding: index, in: product, audit: "note")
+            } else if !model.acceptCritique(plan, finding: index, in: product) {
+                return
+            }
+        }
+    }
+
+    /// What accepting a finding does, in words: "New step, after step 2", "Edit step 3".
+    private func changeLabel(_ finding: PlanCritique.Finding, plan: FeaturePlan) -> String {
+        switch finding.change {
+        case .add: "New step, " + PlanCritiques.placement(finding, in: plan)
+        case .edit: "Edit step \(finding.step ?? "")"
+        case .remove: "Remove step \(finding.step ?? "")"
+        case .note: finding.step.map { "Note on step \($0)" } ?? "Note for the plan"
         }
     }
 
     private func critiqueRow(_ finding: PlanCritique.Finding, index: Int, critic: String, plan: FeaturePlan, product: Product, reviewing: Bool,
                              showFocus: Bool) -> some View {
         let used = finding.used == true
+        let target = finding.step.flatMap { id in plan.steps.first { $0.id == id } }
         return HStack(alignment: .top, spacing: Space.md) {
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
                     StatusPill(finding.isImportant ? "Important" : "Minor", tone: finding.isImportant ? .warn : .muted)
                     if showFocus, let focus = finding.reviewFocus { TagBadge(focus.title) }
                     Text(finding.title).kitType(.labelMedium, used ? Ink.text3 : Ink.text).fixedSize(horizontal: false, vertical: true)
-                    if let step = finding.step { Text("Step \(step)").kitType(.monoSmall, Ink.text3) }
                 }
                 Text(finding.detail).kitType(.meta, used ? Ink.text3 : Ink.text2).fixedSize(horizontal: false, vertical: true)
+                // The change itself, as it would stand in the plan.
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text(changeLabel(finding, plan: plan)).kitType(.monoSmall, Ink.text3)
+                    switch finding.change {
+                    case .add, .edit:
+                        Text(finding.change == .edit ? (finding.newTitle ?? target?.title ?? finding.title) : finding.stepTitle)
+                            .kitType(.label, used ? Ink.text3 : Ink.text).fixedSize(horizontal: false, vertical: true)
+                        if finding.change == .add || finding.newDetail != nil {
+                            Text(finding.stepDetail).kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
+                        }
+                    case .remove:
+                        if let target { Text(target.title).kitType(.label, Ink.text3).strikethrough(!used) }
+                    case .note:
+                        EmptyView()
+                    }
+                }
+                .padding(.leading, Space.sm)
+                .overlay(alignment: .leading) { Rectangle().fill(Ink.line).frame(width: Metric.hairline * 2) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if used {
                 Text("Used").kitType(.meta, Ink.text3)
             } else if reviewing || plan.phase == .executing {
-                Button("Add Step") { model.addCritiqueStep(plan, finding: index, in: product) }
-                    .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo || plan.steps.count >= FeaturePlans.maxSteps)
-                    .help("Add it to the plan as a step of its own, at the end. Move it up from its menu.")
-                if reviewing {
-                    Button("Add to Note") { addToNote(finding, critic: critic); model.markCritique(plan, finding: index, in: product, audit: "note") }
-                        .buttonStyle(.kit(.ghost, compact: true)).disabled(product.isDemo)
-                        .help(finding.step.map { "Add it to step \($0)'s note, sent with Approve or Revise" } ?? "Add it to the note for the agent, sent with Approve or Revise")
+                switch finding.change {
+                case .note:
+                    if reviewing {
+                        Button("Add to Note") { addToNote(finding, critic: critic); model.markCritique(plan, finding: index, in: product, audit: "note") }
+                            .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo)
+                            .help(finding.step.map { "Add it to step \($0)'s note, sent with Approve or Revise" } ?? "Add it to the note for the agent, sent with Approve or Revise")
+                    }
+                case .add, .edit, .remove:
+                    Button(finding.change == .add ? "Add Step" : finding.change == .edit ? "Apply Edit" : "Remove Step") {
+                        model.acceptCritique(plan, finding: index, in: product)
+                    }
+                    .buttonStyle(.kit(.secondary, compact: true))
+                    .disabled(product.isDemo || (finding.change == .add && plan.steps.count >= FeaturePlans.maxSteps) || (finding.change != .add && target == nil))
+                    .help(finding.change == .add ? "Add the step \(PlanCritiques.placement(finding, in: plan))"
+                          : target == nil ? "That step is no longer in the plan"
+                          : finding.change == .edit ? "Replace step \(target!.id) with this" : "Take step \(target!.id) out of the plan")
                 }
                 IconButton(.xmark, label: "Set aside \u{201C}\(finding.title)\u{201D}") { model.markCritique(plan, finding: index, in: product, audit: "dismiss") }
                     .disabled(product.isDemo)
@@ -1043,7 +1114,7 @@ struct PlanSheet: View {
         .padding(Space.md)
         .hairlineAbove()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(finding.isImportant ? "Important" : "Minor"): \(finding.title)")
+        .accessibilityLabel("\(finding.isImportant ? "Important" : "Minor"): \(finding.title). \(changeLabel(finding, plan: plan))")
     }
 
     private func addToNote(_ finding: PlanCritique.Finding, critic: String) {

@@ -233,28 +233,58 @@ public enum PlanReviewFocus: String, CaseIterable, Codable, Sendable, Identifiab
 public struct PlanCritique: Codable, Hashable, Sendable {
     public enum Status: String, Codable, Sendable { case running, done, skipped }
 
+    /// What accepting a finding does to the plan.
+    public enum Change: String, Codable, Sendable, CaseIterable {
+        /// A new step, placed after `after` ("0": first; none: last).
+        case add
+        /// Replaces step `step`'s title and detail with `newTitle` and `newDetail`.
+        case edit
+        /// Takes step `step` out of the plan.
+        case remove
+        /// Adds the detail to step `step`'s note for the agent, or to the plan's note.
+        case note
+    }
+
     public struct Finding: Codable, Hashable, Sendable {
         /// "important" or "minor".
         public var severity: String
+        /// A short name for the change, as a person reads it in the list.
         public var title: String
+        /// Why: what is missing or wrong, and why it matters. For a note, the text of the note.
         public var detail: String
-        /// The step it belongs to, when it belongs to one.
+        /// The step it changes, when it changes one.
         public var step: String?
-        /// Set once the person added it to the plan (as a step or a note) or set it aside.
+        /// Set once the person accepted it or set it aside.
         public var used: Bool?
         /// The review it came from, a `PlanReviewFocus`.
         public var focus: String?
+        /// A `Change`. Missing on an audit from 0.18: a note on its step, or a new step at the end.
+        public var action: String?
+        /// For add: the step the new one comes after. "0" puts it first.
+        public var after: String?
+        /// For add and edit: the step's title and detail as they will stand in the plan.
+        public var newTitle: String?
+        public var newDetail: String?
 
-        public init(severity: String, title: String, detail: String, step: String? = nil, focus: PlanReviewFocus? = nil) {
+        public init(severity: String, title: String, detail: String, step: String? = nil, focus: PlanReviewFocus? = nil,
+                    change: Change? = nil, after: String? = nil, newTitle: String? = nil, newDetail: String? = nil) {
             self.severity = severity
             self.title = title
             self.detail = detail
             self.step = step
             self.focus = focus?.rawValue
+            self.action = change?.rawValue
+            self.after = after
+            self.newTitle = newTitle
+            self.newDetail = newDetail
         }
 
         public var isImportant: Bool { severity.lowercased() == "important" }
         public var reviewFocus: PlanReviewFocus? { focus.flatMap(PlanReviewFocus.init(rawValue:)) }
+        public var change: Change { action.flatMap(Change.init(rawValue:)) ?? (step == nil ? .add : .note) }
+        /// The step's title once accepted: the proposed one, else the finding's.
+        public var stepTitle: String { newTitle.flatMap { $0.isEmpty ? nil : $0 } ?? title }
+        public var stepDetail: String { newDetail.flatMap { $0.isEmpty ? nil : $0 } ?? detail }
     }
 
     public var status: Status
@@ -313,38 +343,66 @@ public enum PlanCritiques {
         var findings: [PlanCritique.Finding]
     }
 
-    /// The critic's first message. It reads the plan and the code, and writes one file; it changes nothing else.
+    /// The auditor's first message. It reads the plan and the code, and writes one file of proposed edits; it changes
+    /// nothing else. The person accepts each edit in ForgeDeck, which then makes the change to the plan.
     public static func prompt(_ plan: FeaturePlan, product: Product, kind: ProductKind, focuses: [PlanReviewFocus] = [.experience]) -> String {
         let folder = PlanWorkspace.path(plan)
         let focuses = focuses.isEmpty ? [.experience] : focuses
-        let steps = plan.steps.filter { !$0.isSkipped }.map { "\($0.id). \($0.title)" }.joined(separator: "\n")
+        let steps = plan.steps.filter { !$0.isSkipped }.map { step in
+            "\(step.id). \(step.title)" + (step.isDone ? " (done: leave it alone)" : "")
+                + (step.detail.map { "\n   " + String($0.prefix(400)).replacingOccurrences(of: "\n", with: " ") } ?? "")
+        }.joined(separator: "\n")
         let reviews = focuses.map { focus in
             "\(focus.title) (focus \"\(focus.rawValue)\"), as \(focus.role(kind)). Check the plan against:\n"
                 + focus.checklist(kind).map { "- " + $0 }.joined(separator: "\n")
         }.joined(separator: "\n\n")
         let experienceOnly = Set(focuses).isSubset(of: [.experience, .gameplay])
         let scope = experienceOnly
-            ? "Another agent already reviews the code of every task, so skip bugs, architecture, tests, and naming. Look only at what these reviews cover."
-            : "Look only at what these reviews cover. Review the plan, not code that is not written yet; read the existing code to know what the plan builds on."
+            ? "Another agent already reviews the code of every task, so skip bugs, architecture, tests, and naming. Look only at what these audits cover."
+            : "Look only at what these audits cover. Audit the plan, not code that is not written yet; read the existing code to know what the plan builds on."
         return """
-        Review ONE plan for \(product.name), a \(kind.title.lowercased()), before anyone builds it: \(PlanReviewFocus.names(focuses)). \
-        Change no code and no other file; you only write the review file below.
-        The plan: \u{201C}\(plan.name)\u{201D}. Read the brief at `\(folder)/brief.md` if it exists, the plan at `\(folder)/proposal.json` \
-        (or `\(folder)/plan.json`), and as much of the code as you need.
-        Its steps:
+        You are auditing ONE plan for \(product.name), a \(kind.title.lowercased()), before anyone builds it: \(PlanReviewFocus.names(focuses)).
+        You propose edits to the plan. You do not make them: the person reads each one in \(Brand.name) and accepts it or sets it aside, \
+        and \(Brand.name) changes the plan for the ones they accept. Change no code and no file other than the audit file below.
+
+        ## Read first
+        - The brief: `\(folder)/brief.md`, if it exists. It is what the person asked for; the plan must keep all of it.
+        - The plan: `\(folder)/plan.json` (or `\(folder)/proposal.json`).
+        - The code the plan touches, as much as you need to judge it.
+
+        The plan \u{201C}\(plan.name)\u{201D}, in order (each step runs later as one agent session, with no one watching):
         \(steps)
 
+        ## What to look for
         \(scope)
 
         \(reviews)
 
-        Report each thing the plan leaves out or gets wrong as one suggested edit a person can accept: a missing step, or something \
-        a step should also do. Severity "important" when it would clearly hurt \(kind.audience) or the product; otherwise "minor". \
-        At most \(maxFindings) findings in all, most important first; fewer is fine, and none is fine when the plan covers it. \
-        Set "focus" to the review it belongs to. Set "step" to the id of the step it changes, or leave it out for something that needs a step of its own.
+        ## How to propose an edit
+        Each finding is one edit. Pick the smallest one that fixes the problem:
+        - "edit": a step is close but misses something or gets it wrong. Give "step" and the step's full new "newTitle" and "newDetail" \
+        (the whole detail as it should read, with acceptance criteria, not only what you add). Prefer this over adding a step.
+        - "add": the plan needs work no step covers. Give "newTitle" and "newDetail" for the new step, and "after": the id of the step \
+        it comes after, so it lands where it belongs in the order: after the steps it needs, before the steps that need it. \
+        Use "0" to put it first. Leave "after" out only when it truly belongs at the end. Keep it to one session's work.
+        - "remove": a step is out of scope for the brief, repeats another, or would hurt \(kind.audience) or the product. Give "step" and say why.
+        - "note": guidance for the agent that runs a step, too small to change the step. Give "step" (or leave it out for the whole plan); \
+        "detail" is the note.
+        Never edit or remove a step marked done. Use only step ids from the list above. Do not reword a step that is fine.
+
+        For every finding: "title" names the change in a few words ("Add a settings screen", "Step 3: also handle errors"). \
+        "detail" says what is missing or wrong and why it matters (for a note, the note itself). "focus" is the audit it belongs to. \
+        "severity" is "important" when leaving it out would clearly hurt \(kind.audience) or the product, otherwise "minor".
+        At most \(maxFindings) findings, most important first. Fewer is fine, and none is right when the plan already covers it.
+
+        ## Write the audit
         Write `\(path(plan))` as JSON, without Markdown fences:
-        {"plan":"\(plan.id.uuidString)","summary":"One or two sentences: how ready the plan is, for these reviews.","findings":[{"focus":"\(focuses[0].rawValue)","severity":"important","title":"Short, like a step title","detail":"What is missing or wrong, why it matters, and how to check it is done","step":"2"}]}
-        Then stop. Do not push, deploy, or touch GitHub issues.
+        {"plan":"\(plan.id.uuidString)","summary":"One or two sentences: how ready the plan is, for these audits.","findings":[
+         {"focus":"\(focuses[0].rawValue)","severity":"important","action":"add","after":"2","title":"Add …","detail":"Why it is needed","newTitle":"The new step's title","newDetail":"What it changes and how to check it is done"},
+         {"focus":"\(focuses[0].rawValue)","severity":"minor","action":"edit","step":"3","title":"Step 3: also …","detail":"What step 3 misses","newTitle":"Step 3's title","newDetail":"Step 3's full new detail"},
+         {"focus":"\(focuses[0].rawValue)","severity":"minor","action":"remove","step":"4","title":"Drop …","detail":"Why it does not belong"},
+         {"focus":"\(focuses[0].rawValue)","severity":"minor","action":"note","step":"1","title":"…","detail":"The note for the agent running step 1"}]}
+        Then say the audit is ready in \(Brand.name) and stop. Do not push, deploy, or touch GitHub issues.
         """
     }
 
@@ -365,17 +423,67 @@ public enum PlanCritiques {
         guard file.plan == plan.id else { return .problem("The audit file is for another plan.") }
         guard !Redactor.looksLikeSecret(String(decoding: data, as: UTF8.self)) else { return .problem("The audit file holds text that looks like a secret.") }
         let ids = Set(plan.steps.map(\.id))
+        let open = Set(plan.steps.filter { !$0.isDone }.map(\.id))
+        let clip = { (text: String?, limit: Int) -> String? in
+            let trimmed = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : String(trimmed.prefix(limit))
+        }
         let findings = file.findings.prefix(maxFindings).compactMap { finding -> PlanCritique.Finding? in
-            let title = finding.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !title.isEmpty else { return nil }
+            guard let title = clip(finding.title, FeaturePlans.maxTitle) else { return nil }
             let severity = finding.severity.lowercased() == "important" ? "important" : "minor"
-            // A focus that was not asked for, or none, goes to the first review asked for.
+            // A focus that was not asked for, or none, goes to the first audit asked for.
             let focus = finding.reviewFocus.flatMap { focuses.contains($0) ? $0 : nil } ?? focuses.first
-            return PlanCritique.Finding(severity: severity, title: String(title.prefix(FeaturePlans.maxTitle)),
-                                        detail: String(finding.detail.prefix(FeaturePlans.maxDetail)),
-                                        step: finding.step.flatMap { ids.contains($0) ? $0 : nil }, focus: focus)
+            let step = finding.step.flatMap { ids.contains($0) ? $0 : nil }
+            var change = finding.change
+            // An edit or removal must name a step that is still open. An edit of a step that isn't there is a new step;
+            // a removal of one is nothing.
+            if change == .edit, step.map(open.contains) != true { change = .add }
+            if change == .remove, step.map(open.contains) != true { return nil }
+            let after = change == .add ? finding.after.flatMap { $0 == "0" || ids.contains($0) ? $0 : nil } : nil
+            let newTitle = change == .add || change == .edit
+                ? clip(finding.newTitle, FeaturePlans.maxTitle).map { $0.split(whereSeparator: \.isNewline).joined(separator: " ") } : nil
+            let newDetail = change == .add || change == .edit ? clip(finding.newDetail, FeaturePlans.maxDetail) : nil
+            if change == .edit, newTitle == nil, newDetail == nil { change = .note }
+            return PlanCritique.Finding(severity: severity, title: title, detail: clip(finding.detail, FeaturePlans.maxDetail) ?? "",
+                                        step: change == .add ? nil : step, focus: focus, change: change, after: after,
+                                        newTitle: newTitle, newDetail: newDetail)
         }
         return .critique(summary: file.summary.map { String($0.prefix(FeaturePlans.maxSummary)) }, findings: findings)
+    }
+
+    /// The plan with an accepted finding's edit made. A note is not made here: it goes into the note sent with Approve.
+    public static func apply(_ finding: PlanCritique.Finding, to plan: FeaturePlan) -> Result<FeaturePlan, FeaturePlans.EditProblem> {
+        switch finding.change {
+        case .note:
+            return .success(plan)
+        case .add:
+            let first = finding.after == "0"
+            switch FeaturePlans.addStep(to: plan, title: finding.stepTitle, detail: finding.stepDetail, after: first ? nil : finding.after) {
+            case .failure(let problem): return .failure(problem)
+            case .success(var edited):
+                guard first, let added = edited.steps.firstIndex(where: { !plan.steps.map(\.id).contains($0.id) }) else { return .success(edited) }
+                // First among the steps still to do: a step never goes before work already done.
+                let firstOpen = edited.steps.firstIndex { !$0.isDone } ?? 0
+                let step = edited.steps.remove(at: added)
+                edited.steps.insert(step, at: min(firstOpen, edited.steps.endIndex))
+                return .success(edited)
+            }
+        case .edit:
+            guard let id = finding.step else { return .failure(.missing) }
+            return FeaturePlans.editStep(id, title: finding.newTitle, detail: finding.newDetail, in: plan)
+        case .remove:
+            guard let id = finding.step else { return .failure(.missing) }
+            return FeaturePlans.removeStep(id, from: plan)
+        }
+    }
+
+    /// Where an accepted add puts the new step, in words.
+    public static func placement(_ finding: PlanCritique.Finding, in plan: FeaturePlan) -> String {
+        switch finding.after {
+        case "0"?: return "first"
+        case let id?: return plan.steps.contains { $0.id == id } ? "after step \(id)" : "at the end"
+        case nil: return "at the end"
+        }
     }
 
     /// A finding as a note on its step, or for the whole plan.

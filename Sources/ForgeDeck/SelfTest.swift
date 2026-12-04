@@ -449,23 +449,34 @@ enum SelfTest {
             check("a ready plan's audit starts with the product type's lens", started?.status == .running && started?.kind == .game)
             let critique = """
             {"plan":"\(plan.id.uuidString)","summary":"Good palette work; players never see a preview.","findings":[
-             {"severity":"important","title":"Preview the theme before saving","detail":"Players can't tell what they picked.","step":"2"},
-             {"severity":"minor","title":"Remember the last theme","detail":"Returning players lose their choice."}]}
+             {"severity":"important","action":"edit","step":"2","title":"Step 2: preview the theme","detail":"Players can't tell what they picked.","newTitle":"Palette with a live preview","newDetail":"Show the theme before it is saved."},
+             {"severity":"minor","action":"add","after":"1","title":"Remember the last theme","detail":"Returning players lose their choice.","newTitle":"Remember the chosen theme","newDetail":"Saved between launches."},
+             {"severity":"minor","action":"remove","step":"9","title":"Drop a step that isn't there","detail":"Ignored."}]}
             """
             try? Data(critique.utf8).write(to: folder.appending(path: PlanCritiques.path(ready)))
             await model.superviseTick()
             let done = model.plan(plan.id, in: product.id)?.critique
             check("the auditor's findings arrive on the plan, unused", done?.status == .done && done?.findings?.count == 2 && done?.open.count == 2
-                  && done?.findings?.first?.step == "2", done.map { "\($0.status) \($0.findings?.count ?? 0)" } ?? "none")
-            let steps = model.plan(plan.id, in: product.id)?.steps.count ?? 0
-            model.addCritiqueStep(ready, finding: 1, in: model.product(product.id) ?? product)
+                  && done?.findings?.first?.step == "2" && done?.findings?.map(\.change) == [.edit, .add],
+                  done.map { "\($0.status) \($0.findings?.count ?? 0)" } ?? "none")
+            let before = model.plan(plan.id, in: product.id)?.steps ?? []
+            model.acceptCritique(ready, finding: 1, in: model.product(product.id) ?? product)
             let added = model.plan(plan.id, in: product.id)
-            check("a finding becomes a step of its own, and counts as used", added?.steps.count == steps + 1
-                  && added?.steps.last?.title == "Remember the last theme" && added?.critique?.open.count == 1)
-            if let extra = added?.steps.last { model.removePlanStep(added!, step: extra.id, in: model.product(product.id) ?? product) }
+            check("an accepted new step goes where the auditor placed it, and counts as used", added?.steps.count == before.count + 1
+                  && added?.steps[1].title == "Remember the chosen theme" && added?.steps[1].added == true && added?.critique?.open.count == 1,
+                  added?.steps.map(\.title).joined(separator: ", ") ?? "")
+            model.acceptCritique(ready, finding: 0, in: model.product(product.id) ?? product)
+            let edited = model.plan(plan.id, in: product.id)
+            check("an accepted edit changes the step it names", edited?.steps.first { $0.id == "2" }?.title == "Palette with a live preview"
+                  && edited?.steps.first { $0.id == "2" }?.detail == "Show the theme before it is saved." && edited?.critique?.open.isEmpty == true)
+            // Put the plan back for the checks after this one.
+            if var restored = edited {
+                restored.steps = before
+                model.savePlanEdit(restored, in: model.product(product.id) ?? product, audit: "selftest")
+            }
             model.markCritique(ready, finding: 0, in: model.product(product.id) ?? product, audit: "dismiss")
             check("a finding set aside leaves nothing open", model.plan(plan.id, in: product.id)?.critique?.open.isEmpty == true
-                  && model.plan(plan.id, in: product.id)?.steps.count == steps)
+                  && model.plan(plan.id, in: product.id)?.steps.count == before.count)
             check("automatic plan audits are off unless the person turns them on", !OverseerSettings().critiquePlans)
             if let again = model.plan(plan.id, in: product.id) {
                 model.startCritique(again, in: model.product(product.id) ?? product, focuses: [.security, .bestPractices], critic: "claude")

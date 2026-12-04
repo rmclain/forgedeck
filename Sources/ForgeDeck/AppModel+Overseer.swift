@@ -785,6 +785,15 @@ extension AppModel {
 
     // MARK: Experience critic
 
+    /// The agent Automatic audits with: another agent than the plan's, with usage left. With no other agent, a fresh
+    /// session of the same one still reads the plan with new eyes.
+    func auditor(for plan: FeaturePlan, in product: Product, installed: Set<String>) -> String? {
+        let author = plan.startedWith ?? portfolio.agentProgram(for: product)
+        let other = AgentHeadroom.pick(order: overseerSettings.order, excluding: [author], installed: installed, usage: usage,
+                                       minimumLeft: overseerSettings.minimumLeft)?.program
+        return other ?? (installed.contains(author) ? author : nil)
+    }
+
     /// Has another agent read a ready plan as the product's players, users, or developers would, and list what it leaves
     /// out for them. The critic writes one file; findings become steps or notes only when the person adds them.
     /// - focuses: the reviews to run; the product type's defaults when nil.
@@ -802,10 +811,7 @@ extension AppModel {
             return
         }
         let installed = Set(AgentCatalog.installed().map(\.program))
-        let other = AgentHeadroom.pick(order: overseerSettings.order, excluding: [author], installed: installed, usage: usage,
-                                       minimumLeft: overseerSettings.minimumLeft)?.program
-        // With no other agent, a fresh session of the same one still reads the plan with new eyes.
-        guard let critic = chosen.flatMap({ installed.contains($0) ? $0 : nil }) ?? other ?? (installed.contains(author) ? author : nil) else {
+        guard let critic = chosen.flatMap({ installed.contains($0) ? $0 : nil }) ?? auditor(for: current, in: product, installed: installed) else {
             updatePlan(plan.id, in: product.id) { plan in
                 var skipped = PlanCritique(status: .skipped, critic: author, lens: kind, focuses: focuses)
                 skipped.summary = "Not audited: no agent is installed"
@@ -899,12 +905,23 @@ extension AppModel {
         if status == .done, !(findings ?? []).isEmpty { show("\(critique.line) in \u{201C}\(plan.name)\u{201D}. See the plan before you approve it.") }
     }
 
-    /// Adds a finding to the plan as a step of its own, and marks it used.
-    func addCritiqueStep(_ plan: FeaturePlan, finding index: Int, in product: Product) {
-        guard let findings = self.plan(plan.id, in: product.id)?.critique?.findings, findings.indices.contains(index) else { return }
+    /// Makes an accepted finding's edit to the plan (a new step where the auditor placed it, an edited step, or a
+    /// removed one) and marks it used. A note goes into the note sent with Approve; the sheet adds it, then marks it.
+    @discardableResult
+    func acceptCritique(_ plan: FeaturePlan, finding index: Int, in product: Product) -> Bool {
+        guard !product.isDemo, let current = self.plan(plan.id, in: product.id),
+              let findings = current.critique?.findings, findings.indices.contains(index), findings[index].used != true else { return false }
         let finding = findings[index]
-        guard addPlanStep(plan, title: finding.title, detail: finding.detail, in: product) else { return }
-        markCritique(plan, finding: index, in: product, audit: "step")
+        guard finding.change != .note else { return false }
+        switch PlanCritiques.apply(finding, to: current) {
+        case .failure(let problem):
+            show(problem.message, isError: true)
+            return false
+        case .success(let edited):
+            savePlanEdit(edited, in: product, audit: "plan.critique.\(finding.change.rawValue)")
+            markCritique(plan, finding: index, in: product, audit: finding.change.rawValue)
+            return true
+        }
     }
 
     /// Marks a finding used: added to a note, or set aside.

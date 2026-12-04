@@ -270,14 +270,21 @@ enum Snapshot {
                       var plan = lumen.plans?.first(where: { $0.phase == .ready }) else { return }
                 var critique = PlanCritique(status: .done, critic: "codex", lens: .webApp, focuses: [.experience, .security])
                 critique.summary = "The theme work is thorough, but people never see a theme before it is applied, and the switch is hard to find."
+                let second = plan.steps.dropFirst().first?.id
                 critique.findings = [
                     .init(severity: "important", title: "Preview a theme before applying it",
-                          detail: "People pick a palette blind; show the page in the theme on hover or focus.", step: plan.steps.dropFirst().first?.id, focus: .experience),
+                          detail: "People pick a palette blind; show the page in the theme on hover or focus.", focus: .experience,
+                          change: .add, after: second, newTitle: "Preview the theme on hover and focus",
+                          newDetail: "The embed shows the page in a theme before it is applied. Check: hovering Dark previews it; leaving restores the current one."),
                     .init(severity: "important", title: "Escape the data-theme attribute",
-                          detail: "The embed reads it from the host page; only light, dark, and auto may reach the stylesheet.", focus: .security),
-                    .init(severity: "minor", title: "Announce the change to screen readers", detail: "Say the new theme's name when it switches.", focus: .experience),
+                          detail: "The embed reads it from the host page; only light, dark, and auto may reach the stylesheet.", step: plan.steps.dropFirst(2).first?.id,
+                          focus: .security, change: .edit, newDetail: "Read the attribute on mount and accept only light, dark, or auto; anything else falls back to auto. Check with a hostile value."),
+                    .init(severity: "minor", title: "Drop the optional switcher", detail: "The host page already picks the theme; a second control confuses people.",
+                          step: plan.steps.dropFirst(3).first?.id, focus: .experience, change: .remove),
+                    .init(severity: "minor", title: "Announce the change to screen readers", detail: "Say the new theme's name when it switches.",
+                          step: plan.steps.first?.id, focus: .experience, change: .note),
                 ]
-                critique.findings?[2].used = true
+                critique.findings?[3].used = true
                 plan.critique = critique
                 model.update(lumen.id) { p in
                     if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i] = plan }

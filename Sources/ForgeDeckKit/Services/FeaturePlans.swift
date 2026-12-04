@@ -419,7 +419,7 @@ public enum FeaturePlans {
     /// Removes a step that isn't done, or says why not. A running plan whose remaining steps are all done is then finished.
     public static func removeStep(_ id: String, from plan: FeaturePlan, now: Date = .now) -> Result<FeaturePlan, EditProblem> {
         guard plan.phase == .ready || plan.phase == .executing else { return .failure(.notEditable) }
-        guard let index = plan.steps.firstIndex(where: { $0.id == id }) else { return .failure(.notEditable) }
+        guard let index = plan.steps.firstIndex(where: { $0.id == id }) else { return .failure(.missing) }
         guard !plan.steps[index].isDone else { return .failure(.done) }
         guard plan.steps.count > 1 else { return .failure(.last) }
         var plan = plan
@@ -428,6 +428,21 @@ public enum FeaturePlans {
             plan.phase = .done
             plan.doneAt = now
         }
+        return .success(plan)
+    }
+
+    /// Replaces a step's title and detail; nil leaves that part as it is. A finished step stays as it was done.
+    public static func editStep(_ id: String, title: String?, detail: String?, in plan: FeaturePlan) -> Result<FeaturePlan, EditProblem> {
+        guard plan.phase == .ready || plan.phase == .executing else { return .failure(.notEditable) }
+        guard let index = plan.steps.firstIndex(where: { $0.id == id }) else { return .failure(.missing) }
+        guard !plan.steps[index].isDone else { return .failure(.done) }
+        let title = title?.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        let detail = detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let title, title.isEmpty { return .failure(.noTitle) }
+        guard !Redactor.looksLikeSecret(title ?? ""), !Redactor.looksLikeSecret(detail ?? "") else { return .failure(.secret) }
+        var plan = plan
+        if let title { plan.steps[index].title = String(title.prefix(maxTitle)) }
+        if let detail { plan.steps[index].detail = detail.isEmpty ? nil : String(detail.prefix(maxDetail)) }
         return .success(plan)
     }
 
@@ -441,7 +456,7 @@ public enum FeaturePlans {
     }
 
     public enum EditProblem: Error, Equatable {
-        case notEditable, noTitle, tooMany, secret, done, last
+        case notEditable, noTitle, tooMany, secret, done, last, missing
         public var message: String {
             switch self {
             case .notEditable: "Only a plan being reviewed or running can be changed."
@@ -450,6 +465,7 @@ public enum FeaturePlans {
             case .secret: "The step holds text that looks like a secret. Keep secrets in the Secrets tab."
             case .done: "A finished step stays in the plan."
             case .last: "A plan needs at least one step. Delete the plan instead."
+            case .missing: "That step is no longer in the plan."
             }
         }
     }
