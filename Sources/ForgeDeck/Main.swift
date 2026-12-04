@@ -154,6 +154,10 @@ struct AppCommands: Commands {
                 .disabled(model.currentProduct.map { $0.isDemo || !$0.hasLocal } ?? true)
             Button("New Issue") { if let product = model.currentProduct { model.newIssue(product) } }
                 .keyboardShortcut("i", modifiers: [.command, .shift]).disabled(model.currentProduct.map(\.isDemo) ?? true)
+            Button(NotesPanelController.shared.isVisible ? "Hide Issue Notes" : "Issue Notes") {
+                if NotesPanelController.shared.isVisible { NotesPanelController.shared.hide() } else { model.openNotesPanel(for: model.currentProduct) }
+            }
+            .keyboardShortcut("i", modifiers: [.command, .option, .control])
             Button("Add to Memory") { if let product = model.currentProduct { model.newMemory(product) } }
                 .keyboardShortcut("m", modifiers: [.command, .shift]).disabled(model.currentProduct.map(\.isDemo) ?? true)
             Button("Optimize Memory…") { if let product = model.currentProduct { model.optimizeMemory(product) } }

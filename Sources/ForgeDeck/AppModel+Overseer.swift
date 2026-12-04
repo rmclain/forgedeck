@@ -46,6 +46,7 @@ struct AgentBoardRow: Identifiable, Hashable {
     /// nil for an agent session started outside any product, like Forge Remote.
     var productID: UUID?
     var productName: String
+    var planID: UUID?
     var planName: String
     var stepID: String
     var stepTitle: String
@@ -92,6 +93,7 @@ extension AppModel {
     /// One pass of the supervisor. Called every 5 seconds while the app runs, and by the self-test.
     func superviseTick(now: Date = .now) async {
         refreshUsageForOverseer(now)
+        await pollTaskFiles()
         observeTaskSessions(now)
         observeAgentSessions(now)
         await reactToStates(now)
@@ -115,6 +117,42 @@ extension AppModel {
     }
 
     // MARK: Watching
+
+    /// Re-reads the plan files of every product with a task running, when one changed. The per-session watch can end
+    /// early (another agent in the same product replaces it, or 45 quiet minutes pass), and a finished task's
+    /// checkpoint must never wait for a manual refresh.
+    private func pollTaskFiles() async {
+        let active = Set(taskRuns.values.map(\.productID)).union(reviewSessions.values.map(\.productID))
+        for id in taskFileStamps.keys where !active.contains(id) { taskFileStamps[id] = nil }
+        for id in active {
+            guard let product = product(id), !product.isDemo else { continue }
+            let current = await Task.detached { AgentFiles.stamps(product) }.value
+            let before = taskFileStamps[id]
+            taskFileStamps[id] = current
+            if let before, AgentFiles.changed(from: before, to: current).isEmpty { continue }
+            await reloadAgentFiles(product)
+        }
+        fixUnreadableCheckpoints()
+    }
+
+    /// A task that wrote a checkpoint ForgeDeck can't read sits idle while the plan shows it unfinished. For plans
+    /// that continue on their own (or are queued), the agent is told once, in its terminal, what to fix.
+    private func fixUnreadableCheckpoints() {
+        for (id, run) in taskRuns {
+            guard let session = terminals.sessions.first(where: { $0.id == id }), session.isRunning,
+                  let product = product(run.productID), let plan = plan(run.planID, in: run.productID),
+                  plan.autoContinue == true || isQueued(plan.id),
+                  let problem = planCheckpointProblems[run.productID]?.last(where: { $0.plan == run.planID && $0.task == run.stepID }),
+                  overseerHandled.insert("fix-\(run.run)-\(problem.written.timeIntervalSince1970)").inserted else { continue }
+            session.view.pasteText(PlanWorkspace.fixMessage(plan, problem: problem))
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                session.send("\r")
+            }
+            record("plan.checkpoint.fix", product: product, detail: "task=\(run.stepID) by=overseer")
+            overseerNote("Task \(run.stepID) of \(product.name) wrote a checkpoint \(Brand.name) can't read. Asked its agent to fix it.", product: product)
+        }
+    }
 
     private func observeTaskSessions(_ now: Date) {
         for (id, run) in taskRuns {
@@ -943,14 +981,14 @@ extension AppModel {
             guard let product = product(run.productID), let plan = plan(run.planID, in: product.id),
                   let step = plan.steps.first(where: { $0.id == run.stepID }) else { continue }
             let status = agentStates[id] ?? AgentStatus(state: .working, since: run.started)
-            rows.append(AgentBoardRow(id: id.uuidString, productID: product.id, productName: product.name, planName: plan.name, stepID: step.id,
+            rows.append(AgentBoardRow(id: id.uuidString, productID: product.id, productName: product.name, planID: plan.id, planName: plan.name, stepID: step.id,
                                       stepTitle: step.title, program: run.program, state: status.state, since: status.since,
                                       left: AgentHeadroom.left(run.program, usage: usage, now: now), sessionID: id, suggestion: overseerSuggestions[id]))
         }
         for (id, review) in reviewSessions {
             guard let session = terminals.sessions.first(where: { $0.id == id }), let product = product(review.productID),
                   let plan = plan(review.planID, in: product.id), let step = plan.steps.first(where: { $0.id == review.stepID }) else { continue }
-            rows.append(AgentBoardRow(id: id.uuidString, productID: product.id, productName: product.name, planName: plan.name, stepID: step.id,
+            rows.append(AgentBoardRow(id: id.uuidString, productID: product.id, productName: product.name, planID: plan.id, planName: plan.name, stepID: step.id,
                                       stepTitle: "Review of " + step.title, program: review.reviewer,
                                       state: session.isRunning ? .working : .stopped("The review session ended"), since: session.startedAt,
                                       left: AgentHeadroom.left(review.reviewer, usage: usage, now: now), sessionID: id, isReview: true))
@@ -970,7 +1008,7 @@ extension AppModel {
             for plan in product.plans ?? [] where plan.phase == .executing && !taskRuns.values.contains(where: { $0.planID == plan.id }) {
                 guard let step = plan.chosenSteps.first(where: { !$0.isDone }), let until = step.waitUntil else { continue }
                 let program = step.agent ?? portfolio.agentProgram(for: product)
-                rows.append(AgentBoardRow(id: "wait-\(plan.id)", productID: product.id, productName: product.name, planName: plan.name, stepID: step.id,
+                rows.append(AgentBoardRow(id: "wait-\(plan.id)", productID: product.id, productName: product.name, planID: plan.id, planName: plan.name, stepID: step.id,
                                           stepTitle: step.title, program: program, state: .outOfUsage(resetsAt: until), since: now,
                                           left: AgentHeadroom.left(program, usage: usage, now: now)))
             }
@@ -983,7 +1021,9 @@ extension AppModel {
         let rows = agentBoard.map { row in
             OverseerStatus.Row(product: row.productName, slug: row.productID.flatMap(product)?.slug ?? "", plan: row.planName,
                                task: row.isSession ? row.stepTitle : "\(row.stepID) — \(row.stepTitle)",
-                               agent: row.program, state: row.state.title, detail: row.state.detail(now: now), since: row.since, agentLeft: row.left)
+                               agent: row.program, state: row.state.title, detail: row.state.detail(now: now), since: row.since, agentLeft: row.left,
+                               planID: row.planID, stepID: row.stepID.isEmpty ? nil : row.stepID,
+                               isReview: row.isReview ? true : nil, isSession: row.isSession ? true : nil)
         }
         let agents = AgentCatalog.installed().map(\.program)
         let usageRows = agents.map { OverseerStatus.Usage(agent: $0, left: AgentHeadroom.left($0, usage: usage, now: now),

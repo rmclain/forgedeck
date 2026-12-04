@@ -571,6 +571,20 @@ enum Snapshot {
                 model.terminals.sessions = []
                 model.terminals.isVisible = false
             }
+            if only == nil || only?.contains("notes-panel") == true, let lumen = model.products.first(where: { $0.slug == "lumen" }) ?? model.products.first {
+                model.notesProductID = lumen.id
+                model.notesAdded = [
+                    NoteEntry(issueID: UUID(), productID: lumen.id, title: "Save button overlaps the footer at 1050 wide", at: .now.addingTimeInterval(-60)),
+                    NoteEntry(issueID: UUID(), productID: lumen.id, title: "Search keeps the old query after clearing", at: .now.addingTimeInterval(-420)),
+                ]
+                NotesPanelController.shared.show(model: model)
+                for mode in ["light", "dark"] {
+                    NSApp.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
+                    try? await Task.sleep(for: .seconds(0.7))
+                    capture(to: "\(dir)/notes-panel-\(mode).png", window: NotesPanelController.shared.window)
+                }
+                NotesPanelController.shared.hide()
+            }
             if only == nil || only?.contains("settings") == true {
                 let main = NSApp.windows.first { $0.canBecomeMain && !$0.isSheet }
                 openSettings()

@@ -83,6 +83,7 @@ public struct CLI: Sendable {
     USAGE
       \(Brand.cliName) list [--json]
       \(Brand.cliName) find [<words> | <number>] [--json]  (numbered list of products with a folder here; or the one the words mean)
+      \(Brand.cliName) status [--json]               (what agents are working on now: each plan's task N/M, its state, usage left)
       \(Brand.cliName) status <product> [--json]
       \(Brand.cliName) open <product> [--checkout <name>] [--terminal <name>] [--editor]
       \(Brand.cliName) doctor [--product <product>] [--ssh <host-alias>] [--json]
@@ -453,7 +454,14 @@ public struct CLI: Sendable {
     }
 
     private func status(_ args: Arguments) -> Int32 {
-        guard let portfolio = loadPortfolio(), let product = product(args.positional.first, in: portfolio) else { return CLIExit.failure }
+        guard let portfolio = loadPortfolio() else { return CLIExit.failure }
+        // No product: what is being worked on everywhere, short enough for a phone.
+        guard args.positional.first != nil else {
+            let work = WorkStatus.make(portfolio: portfolio, overseer: OverseerStatus.read(store.location))
+            io.out(args.switches.contains("json") ? json(work) : work.text())
+            return CLIExit.ok
+        }
+        guard let product = product(args.positional.first, in: portfolio) else { return CLIExit.failure }
         let report = statusReport(product, cache: store.loadCache())
         if args.switches.contains("json") {
             io.out(json(report))

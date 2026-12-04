@@ -75,6 +75,8 @@ extension AppModel {
     /// A recipe that is not approved yet opens for review first, and runs as soon as it is saved.
     func play(_ product: Product, option wanted: PlayOption? = nil) {
         guard !product.isDemo else { return show("\(product.name) is a demo product. There is nothing to launch.", isError: true) }
+        // Notes taken while trying it go to this product.
+        notesProductID = product.id
         guard let option = wanted ?? playOptions(product).first else {
             return show("\(Brand.name) found nothing to launch in \(product.name). Add a recipe in its Actions tab.", isError: true)
         }

@@ -272,6 +272,11 @@ final class AppModel {
     var skillsChangedAt: [UUID: Date] = [:]
     /// Set to move the cursor to the Issues tab's add field.
     var focusIssueField = false
+    /// The Issue Notes panel: the product its notes go to (the one last played, or picked in the panel), what it
+    /// added since launch, newest first, and a counter that moves the cursor to its field.
+    var notesProductID: UUID?
+    var notesAdded: [NoteEntry] = []
+    var notesFocus = 0
     var focusMemoryField = false
     /// An `mcp add` or `mcp remove` is running.
     var mcpEditing = false
@@ -369,6 +374,8 @@ final class AppModel {
     var boardSample: [AgentBoardRow]?
     @ObservationIgnored var overseerHandled: Set<String> = []
     @ObservationIgnored var tailStamps: [UUID: (hash: Int, changed: Date)] = [:]
+    /// The plan files of each product with a task running, as last seen by the overseer's tick.
+    @ObservationIgnored var taskFileStamps: [UUID: [String: AgentFiles.Stamp]] = [:]
     @ObservationIgnored var reviewSessions: [UUID: ReviewRun] = [:]
     /// Critic sessions, by session, with the plan each critiques.
     @ObservationIgnored var critiqueSessions: [UUID: UUID] = [:]
@@ -416,6 +423,7 @@ final class AppModel {
         if remoteSettings.enabled { startRemote(showTerminal: false) }
         watchIssueInbox()
         startOverseer()
+        NotesPanelController.shared.registerHotKey(model: self)
         pollTask = Task { [weak self] in
             // Local Git state first: it is cheap and works offline.
             await self?.refreshLocal()

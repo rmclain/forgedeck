@@ -89,6 +89,25 @@ import Testing
         #expect(result.stepsDone == 1 && result.plans[0].steps[0].isDone)
     }
 
+    /// A task about secret handling describes token patterns in its summary. That once dropped the whole report,
+    /// so a finished task stayed pending; now the text is masked and the task counts.
+    @Test func aSummaryThatMentionsTokenPatternsStillFinishesTheTaskMasked() throws {
+        let (folder, product, plan, run, url) = try dispatched()
+        defer { removeTemp(folder) }
+        let checkpoint = PlanWorkspace.Checkpoint(plan: plan.id, revision: PlanWorkspace.revision(plan), task: "1", run: run, status: .completed,
+                                                  summary: "Secret scan refuses *PASSWORD=/TOKEN= assignments and keys like AKIA0123456789ABCDEF.",
+                                                  checks: ["token: SELFTEST-value passed"])
+        try JSONEncoder().encode(checkpoint).write(to: url)
+        let (reports, problems) = PlanWorkspace.inspect(product)
+        #expect(problems.isEmpty)
+        let summary = try #require(reports.first?.checkpoint.summary)
+        #expect(!summary.contains("AKIA0123456789ABCDEF") && summary.contains(Redactor.mask))
+        #expect(reports.first?.checkpoint.checks.first?.contains("SELFTEST") == false)
+        let result = FeaturePlans.applyProgress(PlanWorkspace.completionReports(reports), to: [plan])
+        #expect(result.stepsDone == 1 && result.plans[0].steps[0].isDone)
+        #expect(result.plans[0].steps[0].summary?.contains("AKIA0123456789ABCDEF") == false)
+    }
+
     @Test func anUnusableCheckpointSaysWhy() throws {
         let (folder, product, plan, run, url) = try dispatched()
         defer { removeTemp(folder) }

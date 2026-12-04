@@ -318,6 +318,9 @@ struct IssuesTab: View {
                     .buttonStyle(.kit(.secondary, compact: true)).fixedSize()
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || product.isDemo || !product.hasLocal)
                     .help("Type a feature, then ask \(agent) for a step-by-step plan. You review it here before anything changes.")
+                    IconButton(.notePad, label: "Issue Notes: a panel above every app for adding issues while you try \(product.name) (⌃⌥⌘I)") {
+                        model.openNotesPanel(for: product)
+                    }
                 }
                 .disabled(product.isDemo)
                 .padding(.horizontal, Space.lg).padding(.bottom, Space.lg)
