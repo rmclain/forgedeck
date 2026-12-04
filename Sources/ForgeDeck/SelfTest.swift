@@ -446,26 +446,48 @@ enum SelfTest {
         if let ready = model.plan(plan.id, in: product.id) {
             model.startCritique(ready, in: model.product(product.id) ?? product)
             let started = model.plan(plan.id, in: product.id)?.critique
-            check("a ready plan's critique starts with the product type's lens", started?.status == .running && started?.kind == .game)
+            check("a ready plan's audit starts with the product type's lens", started?.status == .running && started?.kind == .game)
             let critique = """
             {"plan":"\(plan.id.uuidString)","summary":"Good palette work; players never see a preview.","findings":[
-             {"severity":"important","title":"Preview the theme before saving","detail":"Players can't tell what they picked.","step":"2"},
-             {"severity":"minor","title":"Remember the last theme","detail":"Returning players lose their choice."}]}
+             {"severity":"important","action":"edit","step":"2","title":"Step 2: preview the theme","detail":"Players can't tell what they picked.","newTitle":"Palette with a live preview","newDetail":"Show the theme before it is saved."},
+             {"severity":"minor","action":"add","after":"1","title":"Remember the last theme","detail":"Returning players lose their choice.","newTitle":"Remember the chosen theme","newDetail":"Saved between launches."},
+             {"severity":"minor","action":"remove","step":"9","title":"Drop a step that isn't there","detail":"Ignored."}]}
             """
             try? Data(critique.utf8).write(to: folder.appending(path: PlanCritiques.path(ready)))
             await model.superviseTick()
             let done = model.plan(plan.id, in: product.id)?.critique
-            check("the critic's findings arrive on the plan, unused", done?.status == .done && done?.findings?.count == 2 && done?.open.count == 2
-                  && done?.findings?.first?.step == "2", done.map { "\($0.status) \($0.findings?.count ?? 0)" } ?? "none")
-            let steps = model.plan(plan.id, in: product.id)?.steps.count ?? 0
-            model.addCritiqueStep(ready, finding: 1, in: model.product(product.id) ?? product)
+            check("the auditor's findings arrive on the plan, unused", done?.status == .done && done?.findings?.count == 2 && done?.open.count == 2
+                  && done?.findings?.first?.step == "2" && done?.findings?.map(\.change) == [.edit, .add],
+                  done.map { "\($0.status) \($0.findings?.count ?? 0)" } ?? "none")
+            let before = model.plan(plan.id, in: product.id)?.steps ?? []
+            model.acceptCritique(ready, finding: 1, in: model.product(product.id) ?? product)
             let added = model.plan(plan.id, in: product.id)
-            check("a finding becomes a step of its own, and counts as used", added?.steps.count == steps + 1
-                  && added?.steps.last?.title == "Remember the last theme" && added?.critique?.open.count == 1)
-            if let extra = added?.steps.last { model.removePlanStep(added!, step: extra.id, in: model.product(product.id) ?? product) }
+            check("an accepted new step goes where the auditor placed it, and counts as used", added?.steps.count == before.count + 1
+                  && added?.steps[1].title == "Remember the chosen theme" && added?.steps[1].added == true && added?.critique?.open.count == 1,
+                  added?.steps.map(\.title).joined(separator: ", ") ?? "")
+            model.acceptCritique(ready, finding: 0, in: model.product(product.id) ?? product)
+            let edited = model.plan(plan.id, in: product.id)
+            check("an accepted edit changes the step it names", edited?.steps.first { $0.id == "2" }?.title == "Palette with a live preview"
+                  && edited?.steps.first { $0.id == "2" }?.detail == "Show the theme before it is saved." && edited?.critique?.open.isEmpty == true)
+            // Put the plan back for the checks after this one.
+            if var restored = edited {
+                restored.steps = before
+                model.savePlanEdit(restored, in: model.product(product.id) ?? product, audit: "selftest")
+            }
             model.markCritique(ready, finding: 0, in: model.product(product.id) ?? product, audit: "dismiss")
             check("a finding set aside leaves nothing open", model.plan(plan.id, in: product.id)?.critique?.open.isEmpty == true
-                  && model.plan(plan.id, in: product.id)?.steps.count == steps)
+                  && model.plan(plan.id, in: product.id)?.steps.count == before.count)
+            check("automatic plan audits are off unless the person turns them on", !OverseerSettings().critiquePlans)
+            if let again = model.plan(plan.id, in: product.id) {
+                model.startCritique(again, in: model.product(product.id) ?? product, focuses: [.security, .bestPractices], critic: "claude")
+                let picked = model.plan(plan.id, in: product.id)?.critique
+                check("Audit Plan runs the audits and the agent the person picked", picked?.status == .running
+                      && picked?.focusList == [.security, .bestPractices] && picked?.critic == "claude")
+                if let running = model.plan(plan.id, in: product.id) { model.stopCritique(running, in: model.product(product.id) ?? product) }
+                let stopped = model.plan(plan.id, in: product.id)?.critique
+                check("a running plan audit can be stopped, and says so", stopped?.status == .skipped
+                      && stopped?.summary?.hasPrefix("Stopped by you") == true && model.critiqueSession(for: plan.id) == nil)
+            }
         }
 
         let current = model.product(product.id) ?? product
@@ -521,6 +543,14 @@ enum SelfTest {
             check("checkpoint evidence is available for review", model.planCheckpoints[product.id]?.last?.checkpoint.checks == ["selftest: passed"])
             let saved = try JSONDecoder().decode(FeaturePlan.self, from: Data(contentsOf: folder.appending(path: PlanWorkspace.path(executing) + "/plan.json")))
             check("workspace progress survives reopening", saved.phase == .done && saved.steps.first?.isDone == true)
+            check("a finished task is not reviewed unless asked", !OverseerSettings().reviewTasks
+                  && model.plan(imported.id, in: product.id)?.steps.first?.gate?.review == nil)
+            if let finished = model.plan(imported.id, in: product.id), let task = finished.steps.first {
+                model.reviewTask(finished, step: task, in: model.product(product.id) ?? product)
+                let gate = model.plan(imported.id, in: product.id)?.steps.first?.gate
+                check("Review on a finished task starts a review", gate?.review == .skipped && gate?.reviewSummary?.contains("test run") == true,
+                      gate?.reviewSummary ?? "no gate")
+            }
         } catch { check("checkpoint round trip", false, error.localizedDescription) }
 
         // A task that only the person can finish (a manual play test) waits as blocked until they mark it done.
@@ -805,6 +835,23 @@ enum SelfTest {
             check("an item added from the command line lands in the Issues list", saved?.id == queued.id && saved?.notes == "with notes"
                   && IssueInbox.pending(model.store.location).items.isEmpty, model.toast?.text ?? "")
             check("a toast says it came from the command line", model.toast?.text.contains("from the command line") == true, model.toast?.text ?? "")
+        }
+
+        // forgedeck plan add: an agent in a terminal plans a feature; the app adds it to Plans, ready to review.
+        let terminalPlan = #"{"title": "Selftest plan from a terminal", "summary": "Two small steps.", "steps": [{"id": "1", "title": "First"}, {"id": "2", "title": "Second"}]}"#
+        if case .success(let queued) = PlanInbox.make(json: Data(terminalPlan.utf8), brief: "plan this out", agent: "codex"),
+           current.hasLocal, let checkout = model.checkout(for: current) {
+            _ = try? PlanInbox.add(queued, to: current, location: model.store.location)
+            model.importPlanInbox()
+            let saved = model.plan(queued.id, in: product.id)
+            let tasks = URL(fileURLWithPath: checkout.path).appending(path: PlanWorkspace.path(queued) + "/tasks/task-1.md")
+            check("a plan an agent adds from a terminal lands in Plans, ready to review", saved?.phase == .ready && saved?.steps.count == 2
+                  && saved?.request == "plan this out" && saved?.startedWith == "codex" && PlanInbox.pending(model.store.location).items.isEmpty,
+                  model.toast?.text ?? "")
+            check("its task files are written and a toast says where to review it",
+                  FileManager.default.fileExists(atPath: tasks.path) && model.toast?.text.contains("Review it under Plans") == true, model.toast?.text ?? "")
+        } else {
+            check("a plan an agent adds from a terminal lands in Plans, ready to review", false, "no usable plan or no folder")
         }
 
         // GitHub issues of the product's repository show beside the list and can be added to it once.

@@ -41,11 +41,12 @@ extension AppModel {
                                 : "Added \(outcome.count) items from the command line to \(ListFormatter.localizedString(byJoining: names)).")
     }
 
-    /// Checks the issue and memory inbox folders every two seconds: one stat, and a read only when it changed.
+    /// Checks the issue, memory, and plan inbox folders every two seconds: one stat, and a read only when it changed.
     func watchIssueInbox() {
         Task { [weak self] in
             var last: Date?
             var lastMemory: Date?
+            var lastPlans: Date?
             while !Task.isCancelled {
                 guard let self else { return }
                 let stamp = IssueInbox.stamp(self.store.location)
@@ -59,6 +60,12 @@ extension AppModel {
                 if memoryStamp != lastMemory {
                     if memoryStamp != nil { self.importMemoryInbox() }
                     lastMemory = MemoryInbox.stamp(self.store.location)
+                }
+                // `forgedeck plan add` too.
+                let planStamp = PlanInbox.stamp(self.store.location)
+                if planStamp != lastPlans {
+                    if planStamp != nil { self.importPlanInbox() }
+                    lastPlans = PlanInbox.stamp(self.store.location)
                 }
                 try? await Task.sleep(for: .seconds(2))
             }

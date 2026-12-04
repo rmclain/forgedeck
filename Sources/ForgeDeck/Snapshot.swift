@@ -84,7 +84,11 @@ enum Snapshot {
                 }
                 let working = PlanWorkspace.Checkpoint(plan: plan.id, revision: PlanWorkspace.revision(plan), task: plan.steps[1].id, run: UUID(),
                                                        status: .working, summary: "Adding the dark palette.", nextAction: "Check contrast")
-                model.planCheckpoints[product.id] = [.init(checkpoint: working, written: .now, checkoutPath: "")]
+                // Step 1 finished: Review is offered on it.
+                let finished = PlanWorkspace.Checkpoint(plan: plan.id, revision: PlanWorkspace.revision(plan), task: plan.steps[0].id, run: UUID(),
+                                                        status: .completed, summary: "Colors moved to CSS variables.")
+                model.planCheckpoints[product.id] = [.init(checkpoint: finished, written: .now, checkoutPath: ""),
+                                                     .init(checkpoint: working, written: .now, checkoutPath: "")]
                 model.planCheckpointProblems[product.id] = [.init(plan: plan.id, task: plan.steps[2].id,
                                                                    problem: "task-\(plan.steps[2].id).json is not in the checkpoint format: \"revision\" is missing.",
                                                                    written: .now)]
@@ -264,16 +268,23 @@ enum Snapshot {
                 // A plan under review with the experience critic's findings: one used, two open.
                 guard let lumen = model.products.first(where: { $0.slug == "lumen" }),
                       var plan = lumen.plans?.first(where: { $0.phase == .ready }) else { return }
-                var critique = PlanCritique(status: .done, critic: "codex", lens: .webApp)
+                var critique = PlanCritique(status: .done, critic: "codex", lens: .webApp, focuses: [.experience, .security])
                 critique.summary = "The theme work is thorough, but people never see a theme before it is applied, and the switch is hard to find."
+                let second = plan.steps.dropFirst().first?.id
                 critique.findings = [
                     .init(severity: "important", title: "Preview a theme before applying it",
-                          detail: "People pick a palette blind; show the page in the theme on hover or focus.", step: plan.steps.dropFirst().first?.id),
-                    .init(severity: "minor", title: "Remember the chosen theme on every device",
-                          detail: "Returning people lose their choice on a second device."),
-                    .init(severity: "minor", title: "Announce the change to screen readers", detail: "Say the new theme's name when it switches."),
+                          detail: "People pick a palette blind; show the page in the theme on hover or focus.", focus: .experience,
+                          change: .add, after: second, newTitle: "Preview the theme on hover and focus",
+                          newDetail: "The embed shows the page in a theme before it is applied. Check: hovering Dark previews it; leaving restores the current one."),
+                    .init(severity: "important", title: "Escape the data-theme attribute",
+                          detail: "The embed reads it from the host page; only light, dark, and auto may reach the stylesheet.", step: plan.steps.dropFirst(2).first?.id,
+                          focus: .security, change: .edit, newDetail: "Read the attribute on mount and accept only light, dark, or auto; anything else falls back to auto. Check with a hostile value."),
+                    .init(severity: "minor", title: "Drop the optional switcher", detail: "The host page already picks the theme; a second control confuses people.",
+                          step: plan.steps.dropFirst(3).first?.id, focus: .experience, change: .remove),
+                    .init(severity: "minor", title: "Announce the change to screen readers", detail: "Say the new theme's name when it switches.",
+                          step: plan.steps.first?.id, focus: .experience, change: .note),
                 ]
-                critique.findings?[2].used = true
+                critique.findings?[3].used = true
                 plan.critique = critique
                 model.update(lumen.id) { p in
                     if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i] = plan }
@@ -281,6 +292,27 @@ enum Snapshot {
                 model.route = .product(lumen.id)
                 model.productTab = .plans
                 model.sheet = .plan(productID: lumen.id, planID: plan.id)
+            },
+            Shot(name: "sheet-plan-review") { model in
+                // A plan nobody has reviewed yet: pick the reviews and the agent, then Review Plan.
+                guard let lumen = model.products.first(where: { $0.slug == "lumen" }),
+                      let plan = lumen.plans?.first(where: { $0.phase == .ready }) else { return }
+                model.update(lumen.id) { p in
+                    if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i].critique = nil }
+                }
+                model.sheet = nil
+                DispatchQueue.main.async { model.sheet = .plan(productID: lumen.id, planID: plan.id) }
+            },
+            Shot(name: "sheet-plan-critique-running") { model in
+                // A critique under way: when it started, and Stop.
+                guard let lumen = model.products.first(where: { $0.slug == "lumen" }),
+                      var plan = lumen.plans?.first(where: { $0.phase == .ready }) else { return }
+                plan.critique = PlanCritique(status: .running, critic: "agy", lens: .plugin, started: model.now.addingTimeInterval(-180), focuses: [.security, .experience])
+                model.update(lumen.id) { p in
+                    if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i] = plan }
+                }
+                model.sheet = nil
+                DispatchQueue.main.async { model.sheet = .plan(productID: lumen.id, planID: plan.id) }
             },
             Shot(name: "sheet-plan-added-step") { model in
                 // A plan under review with a step the person added (once: the shot runs in both modes).

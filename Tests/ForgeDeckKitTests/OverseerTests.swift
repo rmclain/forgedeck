@@ -139,7 +139,7 @@ import Testing
 
     @Test func settingsFromAnOlderBuildLoadWithDefaults() throws {
         let decoded = try JSONDecoder().decode(OverseerSettings.self, from: Data(#"{"onLimit":"wait","maxSwitches":99}"#.utf8))
-        #expect(decoded.limitAction == .wait && decoded.maxSwitches == 5 && decoded.reviewTasks && decoded.forgeMasterModel == "haiku")
+        #expect(decoded.limitAction == .wait && decoded.maxSwitches == 5 && !decoded.reviewTasks && decoded.forgeMasterModel == "haiku")
         var settings = OverseerSettings()
         settings.failoverOrder = ["agy", "nonsense"]
         #expect(settings.order.first == "agy" && !settings.order.contains("nonsense") && settings.order.contains("claude"))
