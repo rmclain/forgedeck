@@ -307,9 +307,19 @@ public struct OverseerStatus: Codable, Hashable, Sendable {
         public var detail: String
         public var since: Date
         public var agentLeft: Double?
+        /// The plan and step the row is on, so `forgedeck status` can count the plan's tasks. Optional: older files lack them.
+        public var planID: UUID?
+        public var stepID: String?
+        /// A plan task's review, or an agent session outside any plan.
+        public var isReview: Bool?
+        public var isSession: Bool?
 
         public init(product: String, slug: String, plan: String?, task: String?, agent: String, state: String, detail: String,
-                    since: Date, agentLeft: Double?) {
+                    since: Date, agentLeft: Double?, planID: UUID? = nil, stepID: String? = nil, isReview: Bool? = nil, isSession: Bool? = nil) {
+            self.planID = planID
+            self.stepID = stepID
+            self.isReview = isReview
+            self.isSession = isSession
             self.product = product
             self.slug = slug
             self.plan = plan

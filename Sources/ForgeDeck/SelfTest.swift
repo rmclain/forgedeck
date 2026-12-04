@@ -674,6 +674,32 @@ enum SelfTest {
             plan.steps[0].waitUntil = nil
         }
 
+        // A finished task is read by the overseer's tick even with no file watch running (another agent's watch
+        // replaced it, or it timed out), and a summary that names token patterns still counts, masked.
+        model.agentFileWatches[product.id]?.cancel()
+        model.agentFileWatches[product.id] = nil
+        if let run = try? PlanWorkspace.prepareTask(current()!, step: step("1")!, folder: folder.path),
+           let idle = TerminalLaunch.command(["/bin/sleep", "30"], kind: .agent, title: "Task: Build · Selftest", in: folder.path) {
+            let session = model.terminals.open(idle, productID: product.id, checkoutID: product.primaryCheckout?.id)
+            model.taskRuns[session.id] = TaskRun(productID: product.id, planID: plan.id, stepID: "1", program: "claude", run: run, sessionID: session.id)
+            await model.superviseTick()
+            write(.init(plan: plan.id, revision: PlanWorkspace.revision(plan), task: "1", run: run, status: .completed,
+                        summary: "The scan refuses TOKEN=abcdef123456 assignments", checks: ["swift test: passed"]))
+            await model.superviseTick()
+            check("the overseer reads a finished task's checkpoint with no file watch running", step("1")?.isDone == true,
+                  model.planCheckpointProblems[product.id]?.last?.problem ?? "not read")
+            check("a checkpoint naming a token pattern counts, with the value masked",
+                  step("1")?.summary?.contains("abcdef123456") == false && model.planCheckpointProblems[product.id]?.isEmpty != false)
+            model.terminals.close(session)
+            await model.superviseTick()
+            model.updatePlan(plan.id, in: product.id) { plan in
+                plan.steps[0].doneAt = nil
+                plan.steps[0].summary = nil
+            }
+        } else {
+            check("a task session for the checkpoint poll", false)
+        }
+
         // The check command runs before a reported task counts.
         var recipe = ActionRecipe()
         recipe.label = "Run Tests"
@@ -785,6 +811,19 @@ enum SelfTest {
         if let closed { model.setIssueDone(closed, false, in: product) }
         await model.reloadAgentFiles(model.product(product.id) ?? product)
         check("an item reopened after the report stays open", model.product(product.id)?.issues?.first { $0.id == target.id }?.isDone == false)
+
+        // Issue Notes: the floating panel adds straight to the product it was opened for, and can take a note back.
+        model.openNotesPanel(for: model.product(product.id))
+        check("Issue Notes opens a panel that floats above other apps", NotesPanelController.shared.isVisible
+              && NotesPanelController.shared.window?.level == .floating && model.notesProduct?.id == product.id)
+        check("an empty note adds nothing", !model.addNote("   "))
+        model.addNote("Save button overlaps the footer\nOn the settings page at 1050 wide")
+        let note = model.product(product.id)?.issues?.first
+        check("a note becomes an open issue: first line the title, the rest notes", note?.title == "Save button overlaps the footer"
+              && note?.notes == "On the settings page at 1050 wide" && note?.isDone == false && model.notesAdded.first?.issueID == note?.id)
+        if let entry = model.notesAdded.first { model.undoNote(entry) }
+        check("taking a note back removes the issue", model.product(product.id)?.issues?.contains { $0.id == note?.id } == false && model.notesAdded.isEmpty)
+        NotesPanelController.shared.hide()
     }
 
     /// A product's own agent and model, the restart after new skills, and the usage panel's use-it-before-it-resets note.

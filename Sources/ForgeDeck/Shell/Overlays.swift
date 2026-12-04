@@ -45,6 +45,12 @@ extension AppModel {
                 self.route = .product(product.id)
                 self.productTab = .issues
             })
+            if !product.isDemo {
+                commands.append(PaletteCommand(id: "notes-\(product.id)", label: "Issue Notes · \(product.name)", group: "Issues", icon: .notePad, kbd: "⌃⌥⌘I") {
+                    self.paletteOpen = false
+                    self.openNotesPanel(for: product)
+                })
+            }
             commands.append(PaletteCommand(id: "plans-\(product.id)", label: "Feature Plans · \(product.name)", group: "Plans", icon: .checklist) {
                 self.paletteOpen = false
                 self.route = .product(product.id)

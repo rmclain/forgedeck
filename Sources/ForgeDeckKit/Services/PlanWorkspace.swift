@@ -259,8 +259,22 @@ public enum PlanWorkspace {
         guard checkpoint.revision == revision(plan) else { return .problem("\(name) has revision \(checkpoint.revision); the task file says \(revision(plan)).", written) }
         guard checkpoint.run == dispatch.run else { return .problem("\(name) has a run ID from another session; this task's run is \(dispatch.run.uuidString).", written) }
         guard checkpoint.changedFiles.allSatisfy(FeaturePlans.isRelativePath) else { return .problem("\(name) lists a changed file outside the project folder.", written) }
-        guard !Redactor.looksLikeSecret(String(decoding: data, as: UTF8.self)) else { return .problem("\(name) holds text that looks like a secret.", written) }
-        return .report(Report(checkpoint: checkpoint, written: written, checkoutPath: folder))
+        return .report(Report(checkpoint: redacted(checkpoint), written: written, checkoutPath: folder))
+    }
+
+    /// The checkpoint with anything shaped like a token masked. A task about secret handling describes patterns such
+    /// as `TOKEN=` or `Bearer` in its summary; rejecting the whole report for that left a finished task looking
+    /// unfinished. Masking keeps the value out of the plan, decisions.md, and history, and the task still counts.
+    static func redacted(_ checkpoint: Checkpoint) -> Checkpoint {
+        let redactor = Redactor()
+        var copy = checkpoint
+        copy.summary = redactor.redact(copy.summary)
+        copy.nextAction = redactor.redact(copy.nextAction)
+        copy.checks = copy.checks.map(redactor.redact)
+        copy.unverified = copy.unverified.map(redactor.redact)
+        copy.blockers = copy.blockers.map(redactor.redact)
+        copy.changedFiles = copy.changedFiles.map(redactor.redact)
+        return copy
     }
 
     /// A decoding error in words: which field, and what was wrong with it.

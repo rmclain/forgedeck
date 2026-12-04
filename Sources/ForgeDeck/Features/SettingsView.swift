@@ -368,6 +368,7 @@ struct MenuBarView: View {
                 }
                 .buttonStyle(.kit(.secondary, compact: true))
                 Button("Refresh") { Task { await model.refreshAll() } }.buttonStyle(.kit(.secondary, compact: true))
+                IconButton(.notePad, label: "Issue Notes (⌃⌥⌘I)") { model.openNotesPanel() }.disabled(model.notesProducts.isEmpty)
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.kit(.ghost, compact: true))
             }

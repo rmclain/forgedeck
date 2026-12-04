@@ -287,8 +287,9 @@ private struct CLIHarness {
     @Test func aMissingProductArgumentAsksForOne() async throws {
         let harness = try CLIHarness()
         defer { harness.cleanUp() }
-        #expect(await harness.cli.run(["status"]) == CLIExit.failure)
-        #expect(await harness.cli.run(["status", "--json"]) == CLIExit.failure)
+        // `status` alone is the portfolio summary; `leads` and `memory` need a product.
+        #expect(await harness.cli.run(["leads"]) == CLIExit.failure)
+        #expect(await harness.cli.run(["memory", "--json"]) == CLIExit.failure)
         #expect(harness.captured.stderr.contains("name a product"))
         #expect(harness.captured.stdout.isEmpty)
     }
@@ -604,6 +605,17 @@ private struct CLIHarness {
         try status.write(location)
         #expect(await harness.cli.run(["agents"]) == CLIExit.ok)
         #expect(harness.captured.stdout.contains("Codex: 12%"))
+    }
+
+    @Test func statusWithoutAProductPrintsTheSummary() async throws {
+        let harness = try CLIHarness()
+        defer { harness.cleanUp() }
+        #expect(await harness.cli.run(["status"]) == CLIExit.ok)
+        #expect(harness.captured.stdout.contains("no agent at work"))
+        #expect(await harness.cli.run(["status", "--json"]) == CLIExit.ok)
+        #expect(harness.captured.stdout.contains("\"plans\""))
+        // A product still gives that product's status.
+        #expect(await harness.cli.run(["status", harness.slug]) == CLIExit.ok)
     }
 
     @Test func issueAddNeedsTextAndARealProduct() async throws {

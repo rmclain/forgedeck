@@ -239,6 +239,7 @@ enum KitIcon: String {
     case queue = "list.number"
     case handoff = "arrow.left.arrow.right"
     case forgemaster = "person.2.badge.gearshape"
+    case notePad = "note.text.badge.plus"
 }
 
 struct Icon: View {
