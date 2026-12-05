@@ -75,11 +75,28 @@
   /* the page's one coloured word: the headline's last word, hot from the forge */
   .molten { background: linear-gradient(180deg, #ffd27a 0%, #ff8a2a 48%, #e0461a 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
     filter: drop-shadow(0 0 18px rgb(255 120 30 / .45)); }
-  .hero__shot { border: 1px solid color-mix(in oklab, var(--accent) 45%, transparent); border-radius: var(--r-md); overflow: hidden;
-    box-shadow: 0 0 0 1px rgb(0 0 0 / .4), 0 30px 80px -20px rgb(255 110 20 / .45); }
-  .hero__shot img { display: block; width: 100%; height: auto; }
-  .hero--centred .hero__window > .hero__shot { width: min(1100px, calc(100% - 2 * var(--s-6))); }
+  /* the hero's centrepiece: the app icon's anvil and deck, set large and hot from the forge */
+  .hero--centred .hero__window { position: relative; }
+  .anvil { position: absolute; z-index: 1; inset: var(--s-4) 7% var(--s-3); width: 86%; height: calc(100% - var(--s-4) - var(--s-3)); overflow: visible;
+    filter: drop-shadow(0 0 28px rgb(255 110 20 / .55)) drop-shadow(0 24px 60px rgb(255 80 10 / .35)); }
+  .anvil__deck { fill: #ffb347; }
+  .anvil__body, .anvil__base { stroke: #ffa04a; stroke-width: 4; stroke-opacity: .85; }
+  .anvil__sparks circle { fill: #ffd27a; opacity: 0; }
+  @media (prefers-reduced-motion: no-preference) {
+    .anvil__sparks circle { animation: spark 1.6s cubic-bezier(.22,1,.36,1) .5s 1 both; }
+    .anvil__sparks circle:nth-child(2n) { animation-delay: .62s; } .anvil__sparks circle:nth-child(3n) { animation-delay: .74s; }
+    .anvil__sparks circle:nth-child(1) { --dx: -40px; --dy: -150px; } .anvil__sparks circle:nth-child(2) { --dx: 60px; --dy: -130px; }
+    .anvil__sparks circle:nth-child(3) { --dx: -90px; --dy: -110px; } .anvil__sparks circle:nth-child(4) { --dx: 110px; --dy: -160px; }
+    .anvil__sparks circle:nth-child(5) { --dx: -130px; --dy: -90px; } .anvil__sparks circle:nth-child(6) { --dx: 20px; --dy: -190px; }
+    .anvil__sparks circle:nth-child(7) { --dx: 150px; --dy: -100px; } .anvil__sparks circle:nth-child(8) { --dx: -170px; --dy: -140px; }
+    @keyframes spark { 0% { opacity: 0; transform: translate(0, 0); } 15% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx), var(--dy)); } }
+  }
   #hero-h { max-width: 18ch; }
+  /* deploys mirrors the guide beside it: screen left, words right */
+  @media (min-width: 1024px) { #deploys .grid > .span-5 { grid-column: 8 / span 5; grid-row: 1; } #deploys .grid > .frame { grid-column: 1 / span 6; grid-row: 1; } }
+  .plans__done { position: absolute; z-index: 2; right: max(24px, 50% - 560px); top: 120px; width: min(460px, 44%); }
+  @media (max-width: 1023px) { .plans__done { display: none; } }
+  .guide__panel p { font-size: var(--t-lead); line-height: 1.5; }
   /* the plans app window */
   #plans .app.ui { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); margin-top: var(--s-7); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow); }
   .app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
@@ -104,7 +121,7 @@
   #top-features .panel, #more-features .panel { --p-h: 300px; }
   @media (min-width: 640px) and (max-width: 1279px) { #more-features { --h: 2 } #more-features .panel { --p-h: 260px; } #top-features .panel { --p-h: 220px; } }
   @media (min-width: 1024px) and (max-width: 1279px) { #top-features { --h: 2 } }
-  .local__frame { margin-top: var(--s-7); }
+  .local__frame, .reveal__frame, .plans__frame { margin-top: var(--s-7); }
   @media (max-width: 639px) { #more-features { --hm: 2 } #more-features .panel { --p-h: 200px; } #top-features .panel { --p-h: 150px; } #top-features h2 .muted { display: none; } #top-features .ui-chat__day { display: none; } #top-features .stage, #more-features .stage { --fade-h: 40px; } }
 
   .faq__icon { display: block; width: 192px; height: auto; margin-top: var(--s-7); }
@@ -119,7 +136,7 @@
            asked for by the client: the name is a forge, type urbanist (epilogue failed hero-lines), radius sharp, ground sand
      hero: centred (asked for: the forge glow under the app window); effect film-light-leak from the bottom edge;
            card grounds grain-gradient (same family), still
-     moments: line-carries-colour on #plans, liquid-type on #local -->
+     moments: line-carries-colour on #plans; tabs-tour guide on #guide (real screens), liquid-type on #local -->
 
 <header class="nav">
   <div class="wrap nav__bar">
@@ -151,6 +168,7 @@
       </div>
       <div class="nav__item"><a class="nav__link" href="#deploys">Deploys</a></div>
       <div class="nav__item"><a class="nav__link" href="#kits">Kits</a></div>
+      <div class="nav__item"><a class="nav__link" href="#guide">Guide</a></div>
       <div class="nav__item"><a class="nav__link" href="#questions">Questions</a></div>
     </nav>
     <div class="nav__actions">
@@ -171,10 +189,39 @@
         <p class="hero__lead">ForgeDeck puts each product's repo, environments, CI and AI agents side by side in one native window, and runs feature plans one agent session at a time. Free, for macOS 26.</p>
         <div class="btn-row"><a class="btn btn--primary" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a><a class="btn btn--secondary" href="https://github.com/rmclain/forgedeck">See the source</a></div>
       </div>
-      <div class="hero__window" data-fx="film-light-leak" data-fx-seed="11" data-fx-palette='{"bg":"#0d0a08","surface":"#3a1405","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff7a1f"}' data-fx-params='{"edge": 3, "intensity": 1.5, "spread": 1, "halation": 0.9, "breathe": 9, "calm": 0.2}' role="img" aria-label="ForgeDeck's overview with demo products: what needs attention, the agents at work and every product's state">
-        <div class="ly-piece hero__shot"><img src="img/overview.webp" alt="" width="1728" height="1006" fetchpriority="high"></div>
+      <div class="hero__window" data-fx="film-light-leak" data-fx-seed="11" data-fx-palette='{"bg":"#0d0a08","surface":"#3a1405","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff7a1f"}' data-fx-params='{"edge": 3, "intensity": 1.5, "spread": 1, "halation": 0.9, "breathe": 9, "calm": 0.2}' role="img" aria-label="ForgeDeck's anvil mark, glowing hot in the forge">
+        <svg class="anvil" viewBox="150 250 680 500" aria-hidden="true">
+          <defs>
+            <linearGradient id="hot" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#fff3c9"/><stop offset=".2" stop-color="#ffb347"/><stop offset=".42" stop-color="#ff6a1a"/>
+              <stop offset=".62" stop-color="#b8400f"/><stop offset="1" stop-color="#5a1f0a"/>
+            </linearGradient>
+            <linearGradient id="iron" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e0561a"/><stop offset=".3" stop-color="#7a2a0c"/><stop offset="1" stop-color="#3a160a"/></linearGradient>
+            <filter id="glow" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="10" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+          </defs>
+          <g class="anvil__deck" filter="url(#glow)">
+            <rect x="352" y="296" width="150" height="44" rx="22"/><rect x="526" y="296" width="96" height="44" rx="22"/><circle cx="668" cy="318" r="22"/>
+          </g>
+          <path class="anvil__body" fill="url(#hot)" d="M344 404 H770 a22 22 0 0 1 22 22 V470 a22 22 0 0 1 -22 22 H690 C664 492 650 512 646 540 L636 604 H388 L378 540 C374 512 360 492 334 492 C268 488 214 462 190 424 a12 12 0 0 1 10 -20 Z"/>
+          <rect class="anvil__base" x="322" y="628" width="380" height="84" rx="24" fill="url(#iron)"/>
+          <g class="anvil__sparks"><circle cx="560" cy="398" r="4"/><circle cx="600" cy="400" r="3"/><circle cx="520" cy="402" r="3"/><circle cx="640" cy="398" r="2.5"/><circle cx="480" cy="400" r="2.5"/><circle cx="580" cy="396" r="2"/><circle cx="700" cy="402" r="2"/><circle cx="440" cy="402" r="2"/></g>
+        </svg>
       </div>
     </div></div>
+  </section>
+
+  <section class="section" id="overview" aria-labelledby="overview-h">
+    <div class="wrap">
+      <div class="grid">
+        <h2 class="span-5" id="overview-h">Every product in one window</h2>
+        <p class="span-6 start-7">The overview opens on what needs you: failing CI, production behind staging, agents waiting on an answer. Each product card has its terminal, editor and agent one click away.</p>
+      </div>
+      <div class="frame frame--hero fill reveal__frame">
+        <div class="stage stage--fade-b"><div class="at-rise to-edge" style="--ax:max(24px, 50% - 600px);--ay:48px;--ay-sm:24px">
+          <img src="img/overview.webp" alt="ForgeDeck's overview with demo products: stat tiles, the agents at work, what needs attention and every product card" width="1728" height="1006" style="display:block;width:min(1200px, 100%);height:auto;border-radius:var(--r-md);border:1px solid color-mix(in oklab, var(--accent) 40%, transparent);box-shadow:0 30px 80px -24px rgb(255 110 20 / .4)">
+        </div></div>
+      </div>
+    </div>
   </section>
 
   <section class="section" id="top-features" aria-labelledby="features-h">
@@ -275,70 +322,15 @@
     <div class="wrap">
       <div class="grid">
         <h2 class="span-5" id="plans-h">Feature plans, one task per session</h2>
-        <p class="span-6 start-7">Paste a brief and your agent splits it into small tasks. You review the list, then each task runs in a fresh session and starts the next one when it checks in. <a class="link" href="https://github.com/rmclain/forgedeck/blob/main/docs/FEATURE_PLANS.md">Read how plans run</a></p>
+        <p class="span-6 start-7">Paste a brief and your agent splits it into small tasks with the files each one touches. Add or move steps, let another agent audit it, then approve: each task runs in a fresh session and starts the next. <a class="link" href="https://github.com/rmclain/forgedeck/blob/main/docs/FEATURE_PLANS.md">Read how plans run</a></p>
       </div>
-      <div class="ui app fill" role="img" aria-label="A plan for Parcelwise in ForgeDeck: eight tasks with their agent and status beside the terminal where Claude Code runs the tests for task 3" data-ui-pause-host>
-        <div class="app__pane app__pane--list">
-          <div class="ui ui-panel ui-win" data-ui="window" data-open="Next" data-work="Working" data-done="Done">
-            <div class="ui-win__bar">
-              <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="ui-win__crumb">Parcelwise <i>/</i> <b>Search index</b></span>
-              <span class="ui-spacer"></span>
-              <span class="ui-win__search" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><span class="ui-win__ph">Search</span><span class="ui-kbd">⌘K</span></span>
-            </div>
-            <div class="ui-win__body">
-              <nav class="ui-win__side" aria-hidden="true">
-                <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h6"/></svg>Plans<em>3</em></span>
-                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>Queue<em>1</em></span>
-                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="6" r="2.5"/><path d="M3.5 13.5c.6-2.3 2.4-3.5 4.5-3.5s3.9 1.2 4.5 3.5"/></svg>Your turn<em>1</em></span>
-                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg>Done</span>
-                <span class="ui-win__label">Products</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">#</span>Parcelwise</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">#</span>Quillnote</span>
-              </nav>
-              <div class="ui-win__main">
-                <div class="ui-win__cols" aria-hidden="true"><span>Agent</span><span>Task</span><span>Status</span><span>Time</span></div>
-                <ul class="ui-win__rows">
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">CC</span><span class="ui-win__who">Claude Code</span><span class="ui-win__sub">1 · Add the search index table</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">18m</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">CC</span><span class="ui-win__who">Claude Code</span><span class="ui-win__sub">2 · Index new labels on save</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">11m</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">CC</span><span class="ui-win__who">Claude Code</span><span class="ui-win__sub">3 · Search endpoint with paging</span><span class="ui-win__st" data-st>Working</span><span class="ui-win__age">4m</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">CX</span><span class="ui-win__who">Codex</span><span class="ui-win__sub">4 · Backfill old labels</span><span class="ui-win__st" data-st>Queued</span><span class="ui-win__age">–</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">CX</span><span class="ui-win__who">Codex</span><span class="ui-win__sub">5 · Search box in the dashboard</span><span class="ui-win__st" data-st>Queued</span><span class="ui-win__age">–</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">You</span><span class="ui-win__who">You</span><span class="ui-win__sub">6 · Try search on staging</span><span class="ui-win__st is-you" data-st>Your turn</span><span class="ui-win__age">–</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">CC</span><span class="ui-win__who">Claude Code</span><span class="ui-win__sub">7 · Rate-limit the endpoint</span><span class="ui-win__st" data-st>Queued</span><span class="ui-win__age">–</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">CC</span><span class="ui-win__who">Claude Code</span><span class="ui-win__sub">8 · Docs and changelog</span><span class="ui-win__st" data-st>Queued</span><span class="ui-win__age">–</span></li>
-                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">GM</span><span class="ui-win__who">Gemini</span><span class="ui-win__sub">Audit · Review the plan</span><span class="ui-win__st is-done" data-st>Done</span><span class="ui-win__age">25m</span></li>
-                </ul>
-              </div>
-            </div>
+      <div class="frame frame--hero fill plans__frame" role="img" aria-label="Reviewing a feature plan in ForgeDeck: six steps with the files each one changes, a step added by you, the plan audit and Approve and Start Next Task; a finished plan beside it">
+        <div class="stage stage--fade-b">
+          <div class="at-rise to-edge" style="--ax:max(24px, 50% - 520px);--ay:48px;--ay-sm:24px">
+            <img src="img/p-review.webp" alt="" width="780" height="780" style="display:block;width:min(640px, 100%);height:auto;border-radius:var(--r-md);border:1px solid var(--line)">
           </div>
-        </div>
-        <div class="app__pane app__pane--open" data-ui-loop>
-          <div class="ui ui-panel ui-term" data-ui="terminal-run">
-            <div class="ui-term__head">
-              <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="ui-term__title">Task 3 · Claude Code</span>
-              <span class="ui-meta">zsh</span>
-              <span class="ui-spacer"></span>
-              <span class="ui-chip ui-chip--plain ui-term__branch"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5v6M11 7c0 2.6-6 1.8-6 4"/></svg>plan/search</span>
-            </div>
-            <div class="ui-term__screen" data-term-screen>
-              <div class="ui-term__track" data-term-track>
-                <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">~/<span class="ui-term__up">code/</span>parcelwise</span><span class="ui-term__sig">$</span><span class="ui-term__typed" data-term-cmd>npm test -- search</span></div>
-                <div class="ui-term__ln ui-term__meter" data-term-out data-term-meter><span class="ui-term__bar" style="--p:1"><i></i></span><span class="ui-term__count" data-term-count>5 of 5 files</span></div>
-                <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">search/index.test.ts</span><span class="ui-term__n">22 tests</span><span class="ui-term__t">388ms</span></div>
-                <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">search/query.test.ts</span><span class="ui-term__n">41 tests</span><span class="ui-term__t">612ms</span></div>
-                <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">routes/search.test.ts</span><span class="ui-term__n">17 tests</span><span class="ui-term__t">1.07s</span></div>
-                <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">routes/paging.test.ts</span><span class="ui-term__n">9 tests</span><span class="ui-term__t">204ms</span></div>
-                <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">labels/save.test.ts</span><span class="ui-term__n">13 tests</span><span class="ui-term__t">341ms</span></div>
-                <div class="ui-term__ln ui-term__gap" data-term-out aria-hidden="true"></div>
-                <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">Test files</span><span class="ui-term__val">5 passed</span><span class="ui-term__dim">(5)</span></div>
-                <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">Tests</span><span class="ui-term__val">102 passed</span><span class="ui-term__dim">(102)</span></div>
-                <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">Checkpoint</span><span class="ui-term__val">task-3.json written</span></div>
-                <div class="ui-term__ln ui-term__done" data-term-out data-term-done><span class="ui-term__ok"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.3 2.4 2.4 4.6-5"/></svg></span><b>Task 3 done</b><span class="ui-term__dim">task 4 starts next</span></div>
-                <div class="ui-term__ln ui-term__cmd" data-term-next><span class="ui-term__cwd">~/<span class="ui-term__up">code/</span>parcelwise</span><span class="ui-term__sig">$</span><span class="ui-term__typed"></span><i class="ui-term__caret" aria-hidden="true"></i></div>
-              </div>
-            </div>
+          <div class="plans__done at-over">
+            <img src="img/p-done.webp" alt="" width="780" height="450" style="display:block;width:100%;height:auto;border-radius:var(--r-md);border:1px solid color-mix(in oklab, var(--accent) 45%, transparent);box-shadow:0 24px 60px -20px rgb(0 0 0 / .8)">
           </div>
         </div>
       </div>
@@ -346,6 +338,41 @@
   </section>
 
 
+
+  <section class="section" id="guide" aria-labelledby="guide-h">
+    <div class="wrap">
+      <div class="grid">
+        <div class="span-5 stack-6">
+          <div class="section-head"><h2 id="guide-h">The ForgeDeck guide, in six steps</h2><p>From the first product to a plan that runs overnight.</p></div>
+          <div class="tabs" role="tablist" aria-label="Guide steps">
+            <button class="tab" type="button" role="tab" id="guide-tab-1" aria-selected="true" aria-controls="guide-1 guide-screen-1">1 · Add a product</button>
+            <button class="tab" type="button" role="tab" id="guide-tab-2" aria-selected="false" aria-controls="guide-2 guide-screen-2">2 · Press Play</button>
+            <button class="tab" type="button" role="tab" id="guide-tab-3" aria-selected="false" aria-controls="guide-3 guide-screen-3">3 · Hand off issues</button>
+            <button class="tab" type="button" role="tab" id="guide-tab-4" aria-selected="false" aria-controls="guide-4 guide-screen-4">4 · Give agents memory</button>
+            <button class="tab" type="button" role="tab" id="guide-tab-5" aria-selected="false" aria-controls="guide-5 guide-screen-5">5 · Start a project</button>
+            <button class="tab" type="button" role="tab" id="guide-tab-6" aria-selected="false" aria-controls="guide-6 guide-screen-6">6 · Watch usage</button>
+          </div>
+          <div class="guide__panel" role="tabpanel" id="guide-1" aria-labelledby="guide-tab-1"><p>Add Product takes a folder, a GitHub repository, an SSH host or just a name. Nothing is saved until you press Add, and repositories propose their environments for you to approve.</p></div>
+          <div class="guide__panel" role="tabpanel" id="guide-2" aria-labelledby="guide-tab-2" hidden><p>Set Up Run has your agent work out how the project runs. Approve its recipes once, and Play starts the dev server, simulator or Docker from then on.</p></div>
+          <div class="guide__panel" role="tabpanel" id="guide-3" aria-labelledby="guide-tab-3" hidden><p>Jot a note per bug or idea. Select several and press Implement: the agent asks about all of them, then works through them with tests after each.</p></div>
+          <div class="guide__panel" role="tabpanel" id="guide-4" aria-labelledby="guide-tab-4" hidden><p>Memory holds the rules and facts every agent session reads first. Agents add what they learn, and you edit or remove anything.</p></div>
+          <div class="guide__panel" role="tabpanel" id="guide-5" aria-labelledby="guide-tab-5" hidden><p>Describe the idea or pick one of ten kits. Your agent proposes a stack in a blueprint, and builds it only after you approve.</p></div>
+          <div class="guide__panel" role="tabpanel" id="guide-6" aria-labelledby="guide-tab-6" hidden><p>The AI Usage panel shows each agent's 5-hour and weekly limits, read from local logs. When one runs out, another agent can continue the task.</p></div>
+          <a class="link" href="https://github.com/rmclain/forgedeck/blob/main/docs/USER_MANUAL.md">Read the full manual</a>
+        </div>
+        <div class="frame frame--split span-6 start-7">
+          <div class="stage stage--fade-br">
+            <div class="at-corner to-edge" id="guide-screen-1" style="--ax:48px;--ay:48px;--w:900px"><img src="img/g-add.webp" alt="The Add Product sheet with Local Folder, GitHub Repository, Server and Manual" width="780" height="550" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
+            <div class="at-corner to-edge" id="guide-screen-2" style="--ax:48px;--ay:48px;--w:900px" hidden><img src="img/g-play.webp" alt="A product's action recipes: run tests, start the dev server, build for the iPhone simulator, migrate the database" width="900" height="575" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
+            <div class="at-corner to-edge" id="guide-screen-3" style="--ax:48px;--ay:48px;--w:900px" hidden><img src="img/g-issues.webp" alt="A product's Issues tab with a running plan and three selected issues" width="900" height="575" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
+            <div class="at-corner to-edge" id="guide-screen-4" style="--ax:48px;--ay:48px;--w:900px" hidden><img src="img/g-memory.webp" alt="A product's Memory tab with rules and notes from you and from agents" width="900" height="450" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
+            <div class="at-corner to-edge" id="guide-screen-5" style="--ax:48px;--ay:48px;--w:900px" hidden><img src="img/g-new.webp" alt="The New Project sheet with an idea, attached files and the folder it will live in" width="780" height="800" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
+            <div class="at-corner to-edge" id="guide-screen-6" style="--ax:48px;--ay:48px;--w:300px" hidden><img src="img/g-usage.webp" alt="The AI Usage panel with Claude Code, Codex and Antigravity limits" width="320" height="950" loading="lazy" style="display:block;width:300px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <section class="section" id="deploys" aria-labelledby="deploys-h">
     <div class="wrap">
@@ -372,7 +399,7 @@
   <section class="section ground-inverse" id="local" aria-labelledby="local-h">
     <div class="wrap">
       <div data-moment="liquid-type" class="section-head" style="max-width:none">
-        <h2 class="mo-lt__type t-display" id="local-h">Your code stays on this Mac</h2>
+        <h2 class="mo-lt__type t-display" id="local-h">Your code stays on your Mac</h2>
         <p class="t-lead measure">No account, no server and no telemetry. Secrets live in the Keychain, a command gets only the variables you allow, and production asks for Touch ID.</p>
       </div>
       <div class="frame frame--hero fill local__frame">
@@ -447,7 +474,7 @@
         </div>
         <div class="span-2 footer__col"><h3>Plans</h3><ul><li><a href="#plans">Feature plans</a></li><li><a href="#top-features">Features</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Deploys</h3><ul><li><a href="#deploys">Evidence</a></li><li><a href="#local">Privacy</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Kits</h3><ul><li><a href="#kits">Starter kits</a></li><li><a href="https://github.com/rmclain/forgedeck/blob/main/docs/USER_MANUAL.md">Manual</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Kits</h3><ul><li><a href="#kits">Starter kits</a></li><li><a href="#guide">Guide</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Questions</h3><ul><li><a href="#questions">Questions</a></li><li><a href="https://github.com/rmclain/forgedeck/issues">Issues</a></li></ul></div>
       </div>
       <div class="footer__legal">
