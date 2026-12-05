@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-type="software" data-radius="sharp" data-ground="sand" data-buttons="arrow" data-motion>
+<html lang="en" data-type="software" data-radius="sharp" data-buttons="arrow" data-motion>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -11,7 +11,7 @@
 <meta property="og:image" content="share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="img/icon.png" type="image/png">
-<meta name="theme-color" content="#0a0d14">
+<meta name="theme-color" content="#0d0a08">
 <link rel="canonical" href="https://rmclain.github.io/forgedeck/">
 <meta name="site-kind" content="software">
 <meta name="page-type" content="software">
@@ -26,10 +26,10 @@
 <link rel="stylesheet" href="assets/icons/icon.css">
 <style>
 :root {
-  --p-bg: #0a0d14; --p-surface: #131824; --p-ink: #e9edf3; --p-muted: #8891a1;
-  --p-accent: #5ab9fc; --p-accent-ink: #0a0d14; --p-action: #5ab9fc; --p-action-ink: #0a0d14;
-  --p-inv-bg: #e9edf3; --p-inv-surface: #d7dbe1; --p-inv-ink: #0a0d14; --p-inv-muted: #54575f;
-  --p-inv-accent: #0a0d14; --p-inv-accent-ink: #e9edf3; --p-inv-action: #0a0d14; --p-inv-action-ink: #e9edf3;
+  --p-bg: #0d0a08; --p-surface: #18120e; --p-ink: #f4eee7; --p-muted: #8a857f;
+  --p-accent: #ff7a1f; --p-accent-ink: #0d0a08; --p-action: #ff7a1f; --p-action-ink: #0d0a08;
+  --p-inv-bg: #f4eee7; --p-inv-surface: #e1dbd5; --p-inv-ink: #0d0a08; --p-inv-muted: #5a5551;
+  --p-inv-accent: #0d0a08; --p-inv-accent-ink: #f4eee7; --p-inv-action: #0d0a08; --p-inv-action-ink: #f4eee7;
   --font-display: "Urbanist", system-ui, sans-serif;
   --font-text: "Urbanist", system-ui, sans-serif;
   --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
@@ -71,6 +71,15 @@
   .pc-bar i { display: block; height: 100%; width: calc(var(--k) * 100%); background: var(--accent); }
   @media (max-width: 639px) { .pc-card .pc-row:nth-of-type(n+4) { display: none; } }
 
+  .hero--centred .hero__window { background: #0d0a08; }
+  /* the page's one coloured word: the headline's last word, hot from the forge */
+  .molten { background: linear-gradient(180deg, #ffd27a 0%, #ff8a2a 48%, #e0461a 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 0 18px rgb(255 120 30 / .45)); }
+  .hero__shot { border: 1px solid color-mix(in oklab, var(--accent) 45%, transparent); border-radius: var(--r-md); overflow: hidden;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / .4), 0 30px 80px -20px rgb(255 110 20 / .45); }
+  .hero__shot img { display: block; width: 100%; height: auto; }
+  .hero--centred .hero__window > .hero__shot { width: min(1100px, calc(100% - 2 * var(--s-6))); }
+  #hero-h { max-width: 18ch; }
   /* the plans app window */
   #plans .app.ui { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); margin-top: var(--s-7); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow); }
   .app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
@@ -92,9 +101,11 @@
     .app > .app__pane + .app__pane { border-top: 0; }
   }
 
-  #features .panel { --p-h: 300px; }
+  #top-features .panel, #more-features .panel { --p-h: 300px; }
+  @media (min-width: 640px) and (max-width: 1279px) { #more-features { --h: 2 } #more-features .panel { --p-h: 260px; } #top-features .panel { --p-h: 220px; } }
+  @media (min-width: 1024px) and (max-width: 1279px) { #top-features { --h: 2 } }
   .local__frame { margin-top: var(--s-7); }
-  @media (max-width: 639px) { #features .panel { --p-h: 180px; } #features .ui-chat__day { display: none; } #features .stage { --fade-h: 40px; } }
+  @media (max-width: 639px) { #more-features { --hm: 2 } #more-features .panel { --p-h: 200px; } #top-features .panel { --p-h: 150px; } #top-features h2 .muted { display: none; } #top-features .ui-chat__day { display: none; } #top-features .stage, #more-features .stage { --fade-h: 40px; } }
 
   .faq__icon { display: block; width: 192px; height: auto; margin-top: var(--s-7); }
   @media (max-width: 639px) { .faq__icon { width: 96px; margin-top: var(--s-5); } }
@@ -104,10 +115,11 @@
 <body>
 <!-- type: software (a developer tool: a Mac app for people who run several software products)
      deal: hero triptych, nav nav-cards, close close-type, footer footer-dark, rhythm surface-pairs, buttons arrow,
-           mark: the client's own app icon, palette blue-black-cornflower (a terminal's near-black with one sky-blue
-           accent, the colour of the app's own links and its earlier site), type urbanist (epilogue failed hero-lines), radius sharp, ground sand
-     effect: grain-gradient behind the hero collage; card grounds: none fit (lit ground)
-     moments: line-carries-colour on #features, liquid-type on #local -->
+           mark: the client's own app icon, palette: the client's own forge colours through start.mjs brand (soot #0d0a08, molten orange #ff7a1f),
+           asked for by the client: the name is a forge, type urbanist (epilogue failed hero-lines), radius sharp, ground sand
+     hero: centred (asked for: the forge glow under the app window); effect film-light-leak from the bottom edge;
+           card grounds grain-gradient (same family), still
+     moments: line-carries-colour on #plans, liquid-type on #local -->
 
 <header class="nav">
   <div class="wrap nav__bar">
@@ -116,7 +128,7 @@
     <nav class="nav__links" aria-label="Main">
       <div class="nav__item"><a class="nav__link" href="#plans">Plans</a></div>
       <div class="nav__item">
-        <a class="nav__link" href="#features">Features <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+        <a class="nav__link" href="#top-features">Features <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
         <div class="nav__menu">
           <div class="wrap grid">
             <a class="menu-card span-4" href="#deploys">
@@ -124,7 +136,7 @@
               <span class="t-card">Deployments</span>
               <span class="t-small muted">Each version with where the fact came from</span>
             </a>
-            <a class="menu-card span-4" href="#features">
+            <a class="menu-card span-4" href="#top-features">
               <div class="panel"><img class="frame__img" src="img/agents.webp" alt="The agents list on the overview, five agent sessions with their state" loading="lazy"></div>
               <span class="t-card">Agents</span>
               <span class="t-small muted">Every running agent and what it waits for</span>
@@ -151,54 +163,115 @@
 </header>
 
 <main id="top">
-  <section class="hero hero--triptych" data-enter aria-labelledby="hero-h">
-    <div class="wrap"><div class="hero-text grid hero__grid">
-      <div class="span-3">
-        <h1 id="hero-h">Mac app for running many products</h1>
-        <p class="hero__lead">ForgeDeck shows each product's repo, environments, CI and AI agents side by side in one native window. Free, for macOS 26.</p>
+  <section class="hero hero--centred bg-topglow" data-enter aria-labelledby="hero-h">
+    <div class="wrap"><div class="hero-text">
+      <div class="hero__c">
+        <a class="pill" href="#top-features"><span>New in 0.20</span><span class="muted">forgedeck status and Issue Notes</span></a>
+        <h1 id="hero-h">The Mac app for running many <span class="molten">products</span></h1>
+        <p class="hero__lead">ForgeDeck puts each product's repo, environments, CI and AI agents side by side in one native window, and runs feature plans one agent session at a time. Free, for macOS 26.</p>
+        <div class="btn-row"><a class="btn btn--primary" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a><a class="btn btn--secondary" href="https://github.com/rmclain/forgedeck">See the source</a></div>
       </div>
-      <div class="ly-collage span-6 start-4" data-fx="grain-gradient" data-fx-seed="31" role="img" aria-label="ForgeDeck's overview with its agents list, the deployments table, the Issue Notes panel and the forgedeck status command, all with demo products">
-        <div class="ly-collage__set is-on">
-          <div class="ly-piece" style="left: 4%; top: 5%; width: 76%; height: 46%"><img src="img/overview.webp" alt=""></div>
-          <div class="ly-piece" style="left: 34%; top: 56%; width: 62%; height: 40%"><img src="img/agents.webp" alt=""></div>
-          <div class="ly-piece pc-card pc-mono" style="left: 4%; top: 56%; width: 26%">
-            <span class="cmd">$ forgedeck status</span>
-            <span>Parcelwise</span>
-            <span class="on">Task 3/8 · Working</span>
-            <span>Quillnote</span>
-            <span>Task 5/6 · Your turn</span>
-          </div>
-        </div>
-        <div class="ly-collage__set" aria-hidden="true">
-          <div class="ly-piece" style="left: 4%; top: 5%; width: 92%; height: 44%"><img src="img/deployments.webp" alt=""></div>
-          <div class="ly-piece pc-card" style="left: 4%; top: 54%; width: 40%">
-            <span class="lbl">Parcelwise · Production</span>
-            <div class="pc-row"><b>Local</b><em>Verified</em></div>
-            <div class="pc-row"><b>GitHub</b><em>Verified</em></div>
-            <div class="pc-row"><b>Staging</b><em>Reported</em></div>
-            <div class="pc-row"><b class="is-now">v1.31.2</b><em>Stale · 3 days</em></div>
-          </div>
-          <div class="ly-piece" style="left: 48%; top: 54%; width: 48%; height: 42%"><img src="img/issues.webp" alt=""></div>
-        </div>
-        <div class="ly-collage__set" aria-hidden="true">
-          <div class="ly-piece" style="left: 4%; top: 5%; width: 40%; height: 40%"><img src="img/notes.webp" alt=""></div>
-          <div class="ly-piece" style="left: 48%; top: 5%; width: 48%; height: 46%"><img src="img/kits.webp" alt="" style="object-position: 50% 30%"></div>
-          <div class="ly-piece pc-card" style="left: 4%; top: 50%; width: 40%">
-            <span class="lbl">Plan · Dark mode for the widget</span>
-            <div class="pc-bar" style="--k: .4"><i></i></div>
-            <div class="pc-row"><b>1 Colours to CSS variables</b><em>Done</em></div>
-            <div class="pc-row"><b>2 Add the dark palette</b><em>Done</em></div>
-            <div class="pc-row"><b class="is-now">3 Theme switcher</b><em>Working</em></div>
-            <div class="pc-row"><b>4 Visual tests</b><em>Next</em></div>
-          </div>
-          <div class="ly-piece" style="left: 48%; top: 56%; width: 48%; height: 40%"><img src="img/overview.webp" alt="" style="object-position: 30% 40%"></div>
-        </div>
+      <div class="hero__window" data-fx="film-light-leak" data-fx-seed="11" data-fx-palette='{"bg":"#0d0a08","surface":"#3a1405","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff7a1f"}' data-fx-params='{"edge": 3, "intensity": 1.5, "spread": 1, "halation": 0.9, "breathe": 9, "calm": 0.2}' role="img" aria-label="ForgeDeck's overview with demo products: what needs attention, the agents at work and every product's state">
+        <div class="ly-piece hero__shot"><img src="img/overview.webp" alt="" width="1728" height="1006" fetchpriority="high"></div>
       </div>
-      <div class="span-3 start-10 hero__cta"><a class="btn btn--primary" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a></div>
     </div></div>
   </section>
 
-  <section class="section" id="plans" aria-labelledby="plans-h">
+  <section class="section" id="top-features" aria-labelledby="features-h">
+    <div class="wrap">
+      <div>
+        <div class="section-head">
+          <h2 id="features-h">Top features. <span class="muted">What you would otherwise check in ten tabs.</span></h2>
+        </div>
+        <div class="grid">
+          <article class="card card--row card--open span-8 m-nolift">
+            <h3>Shows what every agent is doing</h3>
+            <p>The overview lists each agent session with its task, its state and what it waits for. When one runs out of usage, another agent picks the task up.</p>
+            <div class="panel" data-fx="grain-gradient" data-fx-seed="21" data-fx-palette='{"bg":"#2a0f04","surface":"#6b2a09","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff8a2a"}'>
+              <div class="stage stage--fade-br"><div class="at-corner" style="--ax:40px;--ay:48px">
+                <img src="img/agents.webp" alt="The agents list: five sessions with their product, task, state and usage left" width="1460" height="410" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)">
+              </div></div>
+            </div>
+          </article>
+          <article class="card card--row card--open span-4 m-nolift">
+            <h3>Reports plans to your phone</h3>
+            <p>forgedeck status prints each plan as Task 3/8 with its agent and state.</p>
+            <div class="panel" data-fx="grain-gradient" data-fx-seed="34" data-fx-palette='{"bg":"#2a0f04","surface":"#6b2a09","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff8a2a"}'>
+              <div class="stage stage--fade-b"><div class="at-rise fit to-edge" style="--fit-max:400px;--ax:max(24px, 50% - 200px);--ay:40px;--ay-sm:16px" data-ui-loop>
+                <div class="ui ui-panel ui-chat" data-ui="chat">
+                  <div class="ui-head"><span class="ui-agent" aria-hidden="true"></span><div class="ui-title">Claude Code</div><span class="ui-chat__online">Remote</span><span class="ui-spacer"></span></div>
+                  <div class="ui-chat__body">
+                    <div class="ui-chat__day">Today, 21:14</div>
+                    <div class="ui-msg ui-msg--me" data-chat-q><span class="ui-msg__text">How far is the search plan?</span></div>
+                    <div class="ui-msg ui-msg--bot" data-chat-a>
+                      <span class="ui-agent ui-msg__av" aria-hidden="true"></span>
+                      <span class="ui-msg__col">
+                        <span class="ui-chat__typing" aria-hidden="true"><i></i><i></i><i></i></span>
+                        <span class="ui-chat__answer">Parcelwise is on <b>Task 3/8</b>, the search endpoint. Claude Code has worked on it for 4 minutes; 2 tasks are done.</span>
+                        <span class="ui-chat__srcs"><span class="ui-chat__src"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 4.5 6 8l-3 3.5M8 12h5"/></svg>forgedeck status</span></span>
+                      </span>
+                    </div>
+                  </div>
+                  <div class="ui-chat__input"><span class="ui-chat__ph">Write a message</span><span class="ui-chat__send" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+                </div>
+              </div></div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="more-features" aria-labelledby="more-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="more-h">Notes, Play and handoffs. <span class="muted">The jobs between two releases.</span></h2>
+      </div>
+      <div class="grid">
+          <article class="card card--row card--open span-4 m-nolift">
+            <h3>Takes notes over any app</h3>
+            <p>⌃⌥⌘I opens a floating panel. Each line becomes an issue for that product.</p>
+            <div class="panel" data-fx="grain-gradient" data-fx-seed="47" data-fx-palette='{"bg":"#2a0f04","surface":"#6b2a09","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff8a2a"}'><div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:300px;--ax:max(24px, 50% - 150px);--ay:40px;--ay-sm:16px"><img src="img/notes.webp" alt="The floating Issue Notes panel with two notes added to a product" width="340" height="380" style="display:block;width:100%;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div></div></div>
+          </article>
+          <article class="card card--row card--open span-4 m-nolift">
+            <h3>Play starts any project</h3>
+            <p>A dev server, the iPhone simulator, a Mac app or Docker, from one button.</p>
+            <div class="panel" data-fx="grain-gradient" data-fx-seed="58" data-fx-palette='{"bg":"#2a0f04","surface":"#6b2a09","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff8a2a"}'>
+              <div class="stage stage--fade-br"><div class="at-corner" style="--ax:24px;--ay:40px">
+                <div class="ui ui-notify" data-ui="notify">
+                  <ul class="ui-notify__list" data-notify-list>
+                    <li class="ui-note"><span class="ui-agent ui-note__av" aria-hidden="true"></span><span class="ui-note__text"><span class="ui-note__title">Parcelwise is running<time>now</time></span><span class="ui-note__body">npm run dev answered on localhost:5173</span></span><span class="ui-btn ui-btn--sm ui-note__btn">Open</span></li>
+                    <li class="ui-note"><span class="ui-avatar ui-note__av" data-tone="4">Qn</span><span class="ui-note__text"><span class="ui-note__title">Quillnote is on the simulator<time>2m</time></span><span class="ui-note__body">iPhone 17, built with Xcode</span></span></li>
+                    <li class="ui-note"><span class="ui-avatar ui-note__av" data-tone="5">Bc</span><span class="ui-note__text"><span class="ui-note__title">Beacon containers are up<time>9m</time></span><span class="ui-note__body">3 of 3 from docker compose</span></span></li>
+                  </ul>
+                </div>
+              </div></div>
+            </div>
+          </article>
+          <article class="card card--row card--open span-4 m-nolift">
+            <h3>Hands issues to your agent</h3>
+            <p>The agent opens in that folder and asks its questions before it changes code.</p>
+            <div class="panel" data-fx="grain-gradient" data-fx-seed="69" data-fx-palette='{"bg":"#2a0f04","surface":"#6b2a09","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff8a2a"}'>
+              <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:300px;--ax:max(24px, 50% - 150px);--ay:40px;--ay-sm:16px">
+                <div class="ui ui-panel ui-checks" data-ui="checklist">
+                  <div class="ui-checks__head"><div class="ui-title">Parcelwise issues</div><span class="ui-spacer"></span><div class="ui-meta" data-checks-count>2 of 5</div></div>
+                  <div class="ui-checks__bar"><i data-checks-bar style="--k:0.4"></i></div>
+                  <ul class="ui-checks__list">
+                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">CSV export drops the last row</span></li>
+                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Label PDF cuts off long names</span></li>
+                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Save button covers the footer</span></li>
+                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Search keeps the old query</span></li>
+                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Webhook retries twice</span></li>
+                  </ul>
+                </div>
+              </div></div>
+            </div>
+          </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section ground-surface" id="plans" aria-labelledby="plans-h" data-moment="line-carries-colour" data-moment-opts='{"from": "base"}'>
     <div class="wrap">
       <div class="grid">
         <h2 class="span-5" id="plans-h">Feature plans, one task per session</h2>
@@ -272,82 +345,7 @@
     </div>
   </section>
 
-  <section class="section g2 ground-surface" id="features" aria-labelledby="features-h" data-moment="line-carries-colour" data-moment-opts='{"from": "base"}'>
-    <div class="wrap">
-      <div class="group">
-        <div class="section-head">
-          <h2 id="features-h">One page per product. <span class="muted">Its versions, its run command, its bugs and its agents.</span></h2>
-        </div>
-        <div class="grid">
-          <article class="card card--row card--open span-6 m-nolift">
-            <h3>Reports agents to your phone</h3>
-            <p>Run forgedeck status in a Claude app session and read every plan as Task 3/8 with its agent and state.</p>
-            <div class="panel">
-              <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:400px;--ax:max(24px, 50% - 200px);--ay:48px;--ay-sm:16px" data-ui-loop>
-                <div class="ui ui-panel ui-chat" data-ui="chat">
-                  <div class="ui-head"><span class="ui-agent" aria-hidden="true"></span><div class="ui-title">Claude Code</div><span class="ui-chat__online">Remote</span><span class="ui-spacer"></span></div>
-                  <div class="ui-chat__body">
-                    <div class="ui-chat__day">Today, 21:14</div>
-                    <div class="ui-msg ui-msg--me" data-chat-q><span class="ui-msg__text">How far is the search plan?</span></div>
-                    <div class="ui-msg ui-msg--bot" data-chat-a>
-                      <span class="ui-agent ui-msg__av" aria-hidden="true"></span>
-                      <span class="ui-msg__col">
-                        <span class="ui-chat__typing" aria-hidden="true"><i></i><i></i><i></i></span>
-                        <span class="ui-chat__answer">Parcelwise is on <b>Task 3/8</b>, the search endpoint. Claude Code has worked on it for 4 minutes; 2 tasks are done.</span>
-                        <span class="ui-chat__srcs"><span class="ui-chat__src"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 4.5 6 8l-3 3.5M8 12h5"/></svg>forgedeck status</span></span>
-                      </span>
-                    </div>
-                  </div>
-                  <div class="ui-chat__input"><span class="ui-chat__ph">Write a message</span><span class="ui-chat__send" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
-                </div>
-              </div></div>
-            </div>
-          </article>
-          <article class="card card--row card--open span-6 m-nolift">
-            <h3>Takes issue notes over any app</h3>
-            <p>Press ⌃⌥⌘I while you try your app or sit on a call. Each line you type becomes an issue for that product.</p>
-            <div class="panel"><div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:360px;--ax:max(24px, 50% - 180px);--ay:40px;--ay-sm:16px"><img src="img/notes.webp" alt="The floating Issue Notes panel with two notes added to a product" width="340" height="380" style="display:block;width:100%;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div></div></div>
-          </article>
-        </div>
-      </div>
-      <div class="grid">
-          <article class="card card--row card--open span-6 m-nolift">
-            <h3>Play starts any ForgeDeck project</h3>
-            <p>Play works out how a project runs: a dev server, the iPhone simulator, a Mac app or Docker.</p>
-            <div class="panel">
-              <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:380px;--ax:32px;--ay:calc(100% - 180px);--ay-sm:calc(100% - 180px)">
-                <div class="ui ui-notify" data-ui="notify">
-                  <ul class="ui-notify__list" data-notify-list>
-                    <li class="ui-note"><span class="ui-agent ui-note__av" aria-hidden="true"></span><span class="ui-note__text"><span class="ui-note__title">Parcelwise is running<time>now</time></span><span class="ui-note__body">npm run dev answered on localhost:5173</span></span><span class="ui-btn ui-btn--sm ui-note__btn">Open</span></li>
-                    <li class="ui-note"><span class="ui-avatar ui-note__av" data-tone="4">Qn</span><span class="ui-note__text"><span class="ui-note__title">Quillnote is on the simulator<time>2m</time></span><span class="ui-note__body">iPhone 17, built with Xcode</span></span></li>
-                    <li class="ui-note"><span class="ui-avatar ui-note__av" data-tone="5">Bc</span><span class="ui-note__text"><span class="ui-note__title">Beacon containers are up<time>9m</time></span><span class="ui-note__body">3 of 3 from docker compose</span></span></li>
-                  </ul>
-                </div>
-              </div></div>
-            </div>
-          </article>
-          <article class="card card--row card--open span-6 m-nolift">
-            <h3>Hands an issue to your agent</h3>
-            <p>Press Implement and the agent opens in that folder, says what it thinks the note means and asks first.</p>
-            <div class="panel">
-              <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:340px;--ax:max(24px, 50% - 170px);--ay:40px;--ay-sm:16px">
-                <div class="ui ui-panel ui-checks" data-ui="checklist">
-                  <div class="ui-checks__head"><div class="ui-title">Parcelwise issues</div><span class="ui-spacer"></span><div class="ui-meta" data-checks-count>2 of 5</div></div>
-                  <div class="ui-checks__bar"><i data-checks-bar style="--k:0.4"></i></div>
-                  <ul class="ui-checks__list">
-                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">CSV export drops the last row</span></li>
-                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Label PDF cuts off long names</span></li>
-                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Save button covers the footer</span></li>
-                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Search keeps the old query</span></li>
-                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Webhook retries twice</span></li>
-                  </ul>
-                </div>
-              </div></div>
-            </div>
-          </article>
-      </div>
-    </div>
-  </section>
+
 
   <section class="section" id="deploys" aria-labelledby="deploys-h">
     <div class="wrap">
@@ -436,8 +434,8 @@
   <div class="wrap">
     <div class="closing__cta close--type">
       <div class="section-head">
-        <h2 id="close-h">Download ForgeDeck 0.20.0</h2>
-        <p>Free. A zip from GitHub releases for macOS 26 or later.</p>
+        <h2 id="close-h">Strike while the build is hot</h2>
+        <p>ForgeDeck 0.20.0 is free for macOS 26 or later, as a zip from GitHub releases.</p>
       </div>
       <a class="btn btn--primary btn--xl btn--wide" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
     </div>
@@ -447,7 +445,7 @@
           <a class="nav__logo" href="#top"><img src="img/icon.png" alt="" width="28" height="28">ForgeDeck</a>
           <p class="footer__lede">A Mac app for every product you run.</p>
         </div>
-        <div class="span-2 footer__col"><h3>Plans</h3><ul><li><a href="#plans">Feature plans</a></li><li><a href="#features">Features</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Plans</h3><ul><li><a href="#plans">Feature plans</a></li><li><a href="#top-features">Features</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Deploys</h3><ul><li><a href="#deploys">Evidence</a></li><li><a href="#local">Privacy</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Kits</h3><ul><li><a href="#kits">Starter kits</a></li><li><a href="https://github.com/rmclain/forgedeck/blob/main/docs/USER_MANUAL.md">Manual</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Questions</h3><ul><li><a href="#questions">Questions</a></li><li><a href="https://github.com/rmclain/forgedeck/issues">Issues</a></li></ul></div>
