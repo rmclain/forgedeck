@@ -369,6 +369,20 @@ import Testing
         #expect(ForgeDeckSkill.text(cli: "forgedeck").contains("forgedeck run check <slug>"))
     }
 
+    @Test func thePromptAsksOnlyForTheLaunchAndCarriesForgeDecksGuess() throws {
+        var (product, folder) = try setup()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var recipe = ActionRecipe()
+        recipe.label = "Build and Open App"
+        recipe.setSteps([["zsh", "./build.sh", "--open"]])
+        product.recipes = [recipe]
+        let prompt = RunSetup.prompt(for: product, checkout: product.checkouts[0], cli: "forgedeck", localSite: nil)
+        #expect(prompt.contains("guess for Play"))
+        #expect(prompt.contains("Build and Open App: zsh ./build.sh --open"))
+        #expect(prompt.contains("Don't run tests"))
+        #expect(!prompt.contains("run the tests"))
+    }
+
     @Test func oldRecipesStillLoad() throws {
         let data = Data(#"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","label":"x","executor":"local","executable":"git","arguments":[],"workingSubdirectory":"","variableKeys":[],"safety":"readOnly","timeoutSeconds":600,"isApproved":false,"isSuggested":false,"opensInTerminal":false}"#.utf8)
         let recipe = try JSONDecoder().decode(ActionRecipe.self, from: data)

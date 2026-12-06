@@ -273,34 +273,43 @@ public enum RunSetup {
                 facts.append("  - \(recipe.label)\(recipe.play.map { " [\($0.rawValue)]" } ?? ""): \(what)\(recipe.isApproved ? "" : " (not approved)")")
             }
         }
+        // What Play would launch today, from ForgeDeck's own detectors. The agent confirms or corrects it instead of starting over.
+        let guesses = PlayPlanner.options(for: product, localSites: localSite.map { [$0] } ?? []).prefix(3).compactMap { option -> String? in
+            if let recipe = option.suggestion ?? option.recipeID.flatMap({ id in product.recipes.first { $0.id == id } }) {
+                return "  - \(option.title): " + (recipe.executor == .openURL ? (recipe.url ?? "") : recipe.steps.map { $0.joined(separator: " ") }.joined(separator: " → "))
+            }
+            return option.url.map { "  - \(option.title): opens \($0)" }
+        }
+        if !guesses.isEmpty { facts.append("- \(Brand.name)'s guess for Play:\n" + guesses.joined(separator: "\n")) }
         return """
-        Set up how \(product.name) runs on this Mac, so the Play button in \(Brand.name) launches it and Actions can test it.
+        Make the Play button in \(Brand.name) launch \(product.name) on this Mac. That is the whole job: one command that starts the app, \
+        the site, or the dev server. Aim to be done in a few minutes.
 
         What \(Brand.name) knows:
         \(facts.joined(separator: "\n"))
 
-        1. Work out what this product is and how people use it: a web app, an API, a desktop or mobile app, a CLI, a WordPress plugin, \
-        a library. Read the README, package scripts, Docker and compose files, Makefile, Procfile, and the framework config. \
-        Prefer what the project already documents over anything you invent.
-        2. Work out what it needs first: runtime versions, installing dependencies, a database or services (Docker), \
-        a .env file (copy .env.example; ask me for values, never invent secrets), migrations or seed data.
-        3. Try it. Run the install and start commands, check the page or app answers, run the tests, then stop anything you started. \
-        If something fails, fix the setup, not the product's code, and tell me what you changed. Ask before changing project files.
-        4. Write `\(relativePath)` in the folder with every command, best first:
+        1. Find how it launches. If \(Brand.name)'s guess above is right, use it. Otherwise read only what tells you: the README's run section, \
+        package.json scripts, a build or run script, Makefile, compose file, or framework config. Don't explore the rest of the code.
+        2. Check it starts once: run the launch command and stop as soon as the app opens, the page answers, or the server says it is \
+        listening, then quit what you started. If a build is long, it is enough that it gets going without errors; don't wait for a full \
+        rebuild or run anything twice. Install dependencies only if the launch fails without them.
+        3. Don't run tests, linters, or self-checks, and don't fix the product's code. If the launch fails, tell me why in a line and stop. \
+        If it needs a .env file or secret values, say which and stop; never invent them.
+        4. Write `\(relativePath)` in the folder with the launch command first:
            {"commands": [
-             {"label": "Start Dev Server", "kind": "web", "steps": [["npm", "install"], ["npm", "run", "dev"]], "url": "http://localhost:5173", "note": "package.json dev script, Vite"},
-             {"label": "Start with Docker", "kind": "web", "steps": [["docker", "compose", "up", "--build"]], "url": "http://localhost:8080"},
-             {"label": "Run Tests", "steps": [["npm", "test"]]}
+             {"label": "Start Dev Server", "kind": "web", "steps": [["npm", "run", "dev"]], "url": "http://localhost:5173", "note": "package.json dev script"}
            ]}
-           - kind: web, desktop, mobile, or site for what Play launches; leave it out for tests, builds, and seeding.
-           - steps: each step is a program and its arguments, no shell strings (no `-c` scripts, no `&&`, no pipes). A script in the folder is ["zsh", "./script.sh"].
-           - url: the page to open once it answers, on this Mac only. A site that already runs elsewhere (Local, MAMP, Valet) is \
-        {"label": "Open Site", "kind": "site", "url": "http://example.local"} with no steps.
-           - directory: a subfolder to run in. variables: names the command needs (values stay in \(Brand.name)). \
-        terminal: false for a command that finishes and should show its output in a log.
+           - kind: web (a dev server or API, with its url), desktop (a Mac app, Electron, a game engine or editor such as Xcode, \
+        Unity, Godot, or Roblox Studio opening the project, or a CLI that runs in a terminal), mobile (a simulator or emulator), \
+        or site (a page that already runs). url: the page to open once it answers, on this Mac only. A site that already runs \
+        elsewhere (Local, MAMP, Valet) is {"label": "Open Site", "kind": "site", "url": "http://example.local"} with no steps.
+           - steps: each step is a program and its arguments, no shell strings (no `-c`, no `&&`, no pipes). A script in the folder is ["zsh", "./script.sh"]. \
+        Put an install step first only if a fresh clone needs it to launch.
+           - directory: a subfolder to run in. variables: names it needs (values stay in \(Brand.name)).
+           - You may add a "Run Tests" command (no kind) when the project documents one, but don't run it.
            - Nothing that deploys, publishes, pushes, or touches a remote or production system.
-        5. Run `\(tool) run check \(product.slug)` and fix every problem it prints.
-        6. Tell me in a few lines how it runs, then tell me to press Review… on Run setup in \(Brand.name). Nothing is saved before that.
+        5. Run `\(tool) run check \(product.slug)` and fix what it prints.
+        6. Tell me in two lines how it launches, and that pressing Play in \(Brand.name) reviews it and runs it on Save.
         """
     }
 }

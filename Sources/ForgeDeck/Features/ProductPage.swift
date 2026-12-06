@@ -120,10 +120,11 @@ struct ProductPage: View {
             } label: {
                 HStack(spacing: Space.sm) { Icon(.play, size: 12); if !compact { Text("Play"); Kbd("⌘⇧P") } }
             } primaryAction: {
-                model.play(product, option: first)
+                // The same choice as ⌘⇧P: a saved launch runs at once, and a proposal not saved yet is reviewed and run on Save.
+                model.play(product)
             }
             .menuStyle(.button).buttonStyle(.kit(.secondary)).fixedSize().disabled(product.isDemo)
-            .help(product.isDemo ? "Demo product: there is nothing to launch" : "\(first.title) (⌘⇧P). Open the menu for other ways to launch \(product.name), or to set up how it runs.")
+            .help(product.isDemo ? "Demo product: there is nothing to launch" : "\(first.title) (⌘⇧P). Press and hold for other ways to launch \(product.name), or to set up how it runs again.")
             .accessibilityLabel("Play: \(first.title)")
         } else if product.hasLocal, !product.isArchived, !product.isDemo {
             Menu {
@@ -131,7 +132,7 @@ struct ProductPage: View {
             } label: {
                 HStack(spacing: Space.sm) { Icon(.play, size: 12); if !compact { Text(pending ? "Review Run Setup" : "Set Up Run") } }
             } primaryAction: {
-                if pending { model.reviewRunSetup(product) } else { model.setUpRun(product) }
+                if pending { model.play(product) } else { model.setUpRun(product) }
             }
             .menuStyle(.button).buttonStyle(.kit(.secondary)).fixedSize()
             .help(pending ? "Review the commands \(agent) proposed for running \(product.name)"
