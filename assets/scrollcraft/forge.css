@@ -1,0 +1,123 @@
+/* The forge hero, driven by scroll-craft (assets/scrollcraft/scrollcraft.js, MIT, nateherkai/scroll-craft).
+   The hero is a pinned act. Its stage holds five planes that move at their own rates as --sc-p goes 0..1:
+     1 the forge glow (the film-light-leak window), rising and growing hotter
+     2 the heat that follows the pointer (data-sc-spotlight)
+     3 the anvil, rising into the centre, tilting toward the pointer
+     4 the deck bars, lifting off the anvil one by one
+     5 the embers canvas, in front of everything
+   The words recede and blur behind the anvil. Halfway, the hammer falls: a flash and a burst of sparks.
+   Without the act (reduced motion, no JS) this file changes nothing and the hero stays as it was. */
+
+/* the wrapper replaces main > .hero as the hero's parent, so it carries the hero's frame rules */
+main > .forge-act > .hero {
+  height: 100vh; height: 100svh; min-height: 0;
+  padding: calc(var(--nav) + var(--hgap)) 0 var(--hpadb);
+}
+@media (max-width: 639px) {
+  main > .forge-act > .hero { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; }
+}
+
+/* the engine's stage rule (scrollcraft.css .sc-stage), kept to the one act that uses it */
+.forge-act[data-sc-act] { position: relative; }
+.forge-act[data-sc-act] > .sc-stage { position: sticky; top: 0; overflow: clip; isolation: isolate; }
+
+.forge-act[data-sc-act] {
+  --p: var(--sc-p, 0);
+  /* the words leave in the first 40% of the scroll */
+  --out: clamp(0, var(--p) * 2.5, 1);
+  /* the anvil keeps rising for the whole act */
+  --rise: var(--p);
+}
+
+/* 1 the words recede: up, smaller, blurred, gone */
+.forge-act[data-sc-act] .hero__c {
+  transform: translate3d(0, calc(var(--out) * -12vh), 0) scale(calc(1 - var(--out) * .08));
+  opacity: calc(1 - var(--out));
+  filter: blur(calc(var(--out) * 10px));
+  will-change: transform, opacity, filter;
+}
+.forge-act.is-forging .hero__c { pointer-events: none; }
+
+/* 2 the forge glow rises toward the centre and grows; its edges dissolve into the page */
+.forge-act[data-sc-act] .hero__window {
+  transform: translate3d(0, calc(var(--rise) * -15vh), 0) scale(calc(1 + var(--rise) * .22));
+  transform-origin: 50% 100%;
+  will-change: transform;
+  /* the card opens up: the deck can lift out of it, and the glow's edges feather into the page as it grows */
+  overflow: visible; background-color: transparent !important;
+}
+.forge-act[data-sc-act] .hero__window > .fx-canvas {
+  --f: calc(var(--p) * 30%);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--f), #000 calc(100% - var(--f)), transparent),
+                      linear-gradient(180deg, transparent, #000 calc(var(--f) * 1.4), #000 calc(100% - var(--f)), transparent);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(90deg, transparent, #000 var(--f), #000 calc(100% - var(--f)), transparent),
+              linear-gradient(180deg, transparent, #000 calc(var(--f) * 1.4), #000 calc(100% - var(--f)), transparent);
+  mask-composite: intersect;
+}
+.forge-act[data-sc-act] .hero__window[data-fx-fallback] {
+  background-image: radial-gradient(45% 70% at 50% 100%, rgb(255 235 211 / .9), rgb(255 122 31 / .8) 22%, rgb(154 11 0 / .5) 45%, transparent 75%) !important;
+}
+.forge-act[data-sc-act] .hero__window > .ui-pause { opacity: calc(1 - var(--out)); }
+.forge-act[data-sc-act] .anvil {
+  filter: drop-shadow(0 0 calc(28px + var(--p) * 40px) rgb(255 110 20 / calc(.55 + var(--p) * .3)))
+          drop-shadow(0 24px 60px rgb(255 80 10 / .35))
+          brightness(calc(1 + var(--p) * .35));
+}
+
+/* 3 the deck bars lift off the anvil, each at its own rate, and burn brighter */
+.forge-act[data-sc-act] .anvil__deck > * { transform-box: fill-box; transform-origin: center; }
+.forge-act[data-sc-act] .anvil__deck > :nth-child(1) { transform: translate(calc(var(--p) * -60px), calc(var(--p) * -36px)); }
+.forge-act[data-sc-act] .anvil__deck > :nth-child(2) { transform: translate(calc(var(--p) * 6px), calc(var(--p) * -60px)); }
+.forge-act[data-sc-act] .anvil__deck > :nth-child(3) { transform: translate(calc(var(--p) * 70px), calc(var(--p) * -44px)) scale(calc(1 + var(--p) * .3)); }
+
+/* the heat: a bed of coals under the stage that brightens with the scroll and follows the pointer */
+.forge-heat {
+  position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(60% 45% at calc(var(--sc-mx, .5) * 100%) calc(var(--sc-my, .7) * 100%), rgb(255 106 26 / .16), transparent 70%),
+    radial-gradient(70% 40% at 50% 108%, rgb(255 122 31 / .55), rgb(224 70 26 / .18) 45%, transparent 75%);
+  opacity: calc(.25 + var(--p, 0) * .75);
+}
+.forge-act:not([data-sc-act]) .forge-heat { display: none; }
+.forge-act[data-sc-act] .hero > .wrap { position: relative; z-index: 1; }
+
+/* 5 embers in front of everything */
+.forge-embers { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; pointer-events: none; }
+.forge-act:not([data-sc-act]) .forge-embers { display: none; }
+
+/* the hammer strike: a white-hot flash on the face and a jolt through the stage */
+.forge-flash {
+  position: absolute; z-index: 2; pointer-events: none; left: 0; top: 0; width: 0; height: 0;
+  background: radial-gradient(closest-side, rgb(255 246 220 / .95), rgb(255 160 60 / .55) 35%, rgb(255 90 20 / 0) 100%);
+  opacity: 0; mix-blend-mode: screen;
+}
+.forge-act.is-struck .forge-flash { animation: forge-flash 700ms cubic-bezier(.2, .8, .2, 1) both; }
+.forge-act.is-struck .hero__window { animation: forge-jolt 380ms cubic-bezier(.3, 1.6, .4, 1) both; }
+@keyframes forge-flash { 0% { opacity: 0; scale: .4; } 12% { opacity: 1; scale: 1; } 100% { opacity: 0; scale: 1.6; } }
+@keyframes forge-jolt { 0% { translate: 0 0; } 20% { translate: 0 6px; } 55% { translate: 0 -2px; } 100% { translate: 0 0; } }
+
+/* the second beat: a line that is struck into place once the words have gone */
+.forge-beat {
+  position: absolute; z-index: 2; left: 50%; top: calc(var(--nav) + var(--s-8)); width: min(880px, calc(100% - 2 * var(--gut, 24px)));
+  translate: -50% 0; margin: 0; text-align: center;
+  font: 500 var(--t-h2, clamp(2rem, 1.4rem + 2.4vw, 3.2rem))/1.08 var(--font-display); letter-spacing: -0.025em; color: var(--ink);
+  opacity: 0; pointer-events: none; text-wrap: balance;
+}
+.forge-beat .molten { white-space: nowrap; }
+.forge-act:not([data-sc-act]) .forge-beat { display: none; }
+
+/* the header's hairline heats up as the hero is forged */
+.nav::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, #ff7a1f 20%, #ffd27a 50%, #ff7a1f 80%, transparent);
+  transform: scaleX(var(--forge-p, 0)); opacity: var(--forge-p, 0);
+  box-shadow: 0 0 12px rgb(255 122 31 / .6);
+}
+
+@media (max-width: 639px) {
+  .forge-act[data-sc-act] .hero__window { transform: translate3d(0, calc(var(--rise) * -18vh), 0) scale(calc(1 + var(--rise) * .18)); }
+  .forge-act[data-sc-act] .anvil__deck > :nth-child(1) { transform: translate(calc(var(--p) * -30px), calc(var(--p) * -30px)); }
+  .forge-act[data-sc-act] .anvil__deck > :nth-child(3) { transform: translate(calc(var(--p) * 30px), calc(var(--p) * -36px)); }
+}
+.forge-act:not([data-sc-act]) .forge-flash { display: none; }

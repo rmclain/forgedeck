@@ -10,7 +10,9 @@
 <meta property="og:description" content="Repos, environments, CI and AI coding agents for every product, in one native Mac window. Free.">
 <meta property="og:image" content="share.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="img/icon.png" type="image/png">
+<link rel="icon" href="img/favicon-64.png" type="image/png" sizes="64x64">
+<link rel="icon" href="img/icon.png" type="image/png" sizes="256x256">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <meta name="theme-color" content="#0d0a08">
 <link rel="canonical" href="https://rmclain.github.io/forgedeck/">
 <meta name="site-kind" content="software">
@@ -45,6 +47,7 @@
 <link rel="stylesheet" href="assets/ui/chat/fragment.css">
 <link rel="stylesheet" href="assets/ui/checklist/fragment.css">
 <link rel="stylesheet" href="assets/ui/notify/fragment.css">
+<link rel="stylesheet" href="assets/scrollcraft/forge.css">
 <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
 <script src="assets/backgrounds/backgrounds.js"></script>
 <script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
@@ -181,7 +184,9 @@
 </header>
 
 <main id="top">
-  <section class="hero hero--centred bg-topglow" data-enter aria-labelledby="hero-h">
+  <div class="forge-act" id="forge">
+  <section class="hero hero--centred bg-topglow" data-enter data-sc-stage data-sc-spotlight aria-labelledby="hero-h">
+    <div class="forge-heat" aria-hidden="true"></div>
     <div class="wrap"><div class="hero-text">
       <div class="hero__c">
         <a class="pill" href="#top-features"><span>New in 0.20</span><span class="muted">forgedeck status and Issue Notes</span></a>
@@ -190,7 +195,7 @@
         <div class="btn-row"><a class="btn btn--primary" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a><a class="btn btn--secondary" href="https://github.com/rmclain/forgedeck">See the source</a></div>
       </div>
       <div class="hero__window" data-fx="film-light-leak" data-fx-seed="11" data-fx-palette='{"bg":"#0d0a08","surface":"#3a1405","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff7a1f"}' data-fx-params='{"edge": 3, "intensity": 1.5, "spread": 1, "halation": 0.9, "breathe": 9, "calm": 0.2}' role="img" aria-label="ForgeDeck's anvil mark, glowing hot in the forge">
-        <svg class="anvil" viewBox="150 250 680 500" aria-hidden="true">
+        <svg class="anvil" viewBox="150 250 680 500" aria-hidden="true" data-sc-tilt="5">
           <defs>
             <linearGradient id="hot" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0" stop-color="#fff3c9"/><stop offset=".2" stop-color="#ffb347"/><stop offset=".42" stop-color="#ff6a1a"/>
@@ -208,7 +213,11 @@
         </svg>
       </div>
     </div></div>
+    <div class="forge-flash" aria-hidden="true"></div>
+    <canvas class="forge-embers" aria-hidden="true"></canvas>
+    <p class="forge-beat" data-sc-cue="0.42 1.6" aria-hidden="true">Repos, CI, deploys and agents, <span class="molten">hot off the anvil</span></p>
   </section>
+  </div>
 
   <section class="section" id="overview" aria-labelledby="overview-h">
     <div class="wrap">
@@ -490,6 +499,8 @@
   <a class="btn btn--primary" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck</a>
 </nav>
 
+<script src="assets/scrollcraft/scrollcraft.js" defer></script>
+<script src="assets/scrollcraft/forge.js" defer></script>
 <script type="module" src="assets/system.js"></script>
 <script type="module" src="assets/motion/motion.js"></script>
 <script type="module" src="assets/layout/layout.js"></script>
