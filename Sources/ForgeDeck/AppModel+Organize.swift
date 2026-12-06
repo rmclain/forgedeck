@@ -77,6 +77,15 @@ extension AppModel {
         guard !product.isDemo else { return show("\(product.name) is a demo product. There is nothing to launch.", isError: true) }
         // Notes taken while trying it go to this product.
         notesProductID = product.id
+        pendingRunSetupPlay = nil
+        // The agent proposed and tried a command in run.json that is not saved yet: that is what Play should run, not a
+        // guess. Review it first; saving runs it.
+        if wanted == nil, playOptions(product).first?.isSetUp != true,
+           runProposals(product).contains(where: { $0.isAddable && $0.play != nil }) {
+            pendingRunSetupPlay = product.id
+            sheet = .runSetup(product.id)
+            return
+        }
         guard let option = wanted ?? playOptions(product).first else {
             return show("\(Brand.name) found nothing to launch in \(product.name). Add a recipe in its Actions tab.", isError: true)
         }

@@ -40,6 +40,56 @@ import Testing
         }
     }
 
+    @Test func antigravityShowsItsOneListAndPluginsAndAddsWithItsOwnCommand() throws {
+        let entries = [
+            MCPServerEntry(name: "studio", client: .antigravity, transport: .stdio),
+            MCPServerEntry(name: "bundled", client: .antigravity, plugin: "kit", transport: .stdio),
+            MCPServerEntry(name: "claude-only", client: .claudeCode, transport: .stdio),
+        ]
+        let agy = MCPEditor.servers(program: "agy", checkout: folder, entries: entries)
+        #expect(agy.map(\.entry.name) == ["studio", "bundled"])
+        #expect(agy.map(\.scope) == [.everyProject, nil])
+        #expect(MCPEditor.scopes("agy") == [.everyProject])
+        #expect(try MCPEditor.addArguments(program: "agy", name: "fs", kind: .command, target: "npx -y @scope/fs /work", scope: .everyProject)
+                == ["mcp", "add", "fs", "--", "npx", "-y", "@scope/fs", "/work"])
+        #expect(try MCPEditor.addArguments(program: "agy", name: "docs", kind: .url, target: "https://example.com/mcp", scope: .everyProject)
+                == ["mcp", "add", "-t", "http", "docs", "https://example.com/mcp"])
+        #expect(try MCPEditor.removeArguments(program: "agy", server: agy[0]) == ["mcp", "remove", "studio"])
+        #expect(throws: MCPEditor.Problem.scope) { try MCPEditor.addArguments(program: "agy", name: "a", kind: .command, target: "x", scope: .folder) }
+    }
+
+    @Test func antigravityConfigIsReadFromItsConfigFolderAndPlugins() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: "agy-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let config = home.appending(path: ".gemini/config")
+        try FileManager.default.createDirectory(at: config.appending(path: "plugins/kit"), withIntermediateDirectories: true)
+        try Data(#"{"mcpServers":{"studio":{"command":"/Applications/X.app/StudioMCP"},"docs":{"serverUrl":"https://docs.example/mcp","headers":{"Authorization":"Bearer s3cret"}}}}"#.utf8)
+            .write(to: config.appending(path: "mcp_config.json"))
+        try Data(#"{"mcpServers":{"bundled":{"command":"npx","args":["-y","kit-mcp"]}}}"#.utf8).write(to: config.appending(path: "plugins/kit/mcp_config.json"))
+        let entries = MCPInventory.configured(home: home).filter { $0.client == .antigravity }
+        #expect(entries.map(\.name) == ["docs", "studio", "bundled"])
+        #expect(entries.first?.host == "docs.example")
+        #expect(entries.last?.plugin == "kit")
+    }
+
+    @Test func suggestionsFitTheFolderAndSkipWhatIsLoaded() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "sugg-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"dependencies":{"next":"15","stripe":"17"},"devDependencies":{"@sentry/nextjs":"9"}}"#.utf8).write(to: folder.appending(path: "package.json"))
+        let signals = MCPSuggestions.signals(folders: [folder.path], stack: [])
+        #expect(signals.web && signals.stripe && signals.sentry && !signals.apple && !signals.supabase)
+        let all = MCPSuggestions.suggestions(signals, robloxStudioInstalled: true)
+        #expect(all.map(\.name) == ["playwright", "chrome-devtools", "stripe", "sentry", "context7"])
+        let loaded = [MCPServerEntry(name: "browser", client: .claudeCode, transport: .stdio, program: "npx", package: "@playwright/mcp@0.0.40"),
+                      MCPServerEntry(name: "pay", client: .claudeCode, transport: .http, host: "mcp.stripe.com")]
+        #expect(MCPSuggestions.available(all, program: "claude", loaded: loaded).map(\.name) == ["chrome-devtools", "sentry", "context7"])
+        // Antigravity gets the ones that need no browser sign-in; Codex gets none, because nothing is added for it.
+        #expect(MCPSuggestions.available(all, program: "agy", loaded: []).map(\.name) == ["playwright", "chrome-devtools", "context7"])
+        #expect(MCPSuggestions.available(all, program: "codex", loaded: []).isEmpty)
+        #expect(MCPSuggestions.suggestions(MCPSuggestions.signals(folders: [], stack: ["Swift", "Roblox"]), robloxStudioInstalled: false).map(\.name) == ["XcodeBuildMCP"])
+    }
+
     @Test func addRefusesBadNamesAddressesAndSecrets() {
         #expect(throws: MCPEditor.Problem.name) { try MCPEditor.addArguments(program: "claude", name: "bad name", kind: .command, target: "x", scope: .folder) }
         #expect(throws: MCPEditor.Problem.scope) { try MCPEditor.addArguments(program: "codex", name: "a", kind: .command, target: "x", scope: .folder) }

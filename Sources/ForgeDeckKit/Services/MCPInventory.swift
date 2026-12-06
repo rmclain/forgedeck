@@ -12,7 +12,7 @@ import Foundation
 
 /// The agent whose config file holds a server.
 public enum MCPClient: String, Sendable, Hashable, Codable, CaseIterable {
-    case claudeCode, claudePlugin, claudeDesktop, codex, cursor, repository
+    case claudeCode, claudePlugin, claudeDesktop, codex, cursor, antigravity, repository
 
     public var title: String {
         switch self {
@@ -21,6 +21,7 @@ public enum MCPClient: String, Sendable, Hashable, Codable, CaseIterable {
         case .claudeDesktop: "Claude Desktop"
         case .codex: "Codex"
         case .cursor: "Cursor"
+        case .antigravity: "Antigravity"
         case .repository: "Repository .mcp.json"
         }
     }
@@ -271,8 +272,27 @@ public enum MCPInventory {
         if let data = data("Library/Application Support/Claude/claude_desktop_config.json") { entries += parseServers(data, client: .claudeDesktop) }
         if let data = data(".cursor/mcp.json") { entries += parseServers(data, client: .cursor) }
         if let data = data(".codex/config.toml"), let text = String(data: data, encoding: .utf8) { entries += parseCodex(text) }
+        entries += antigravity(home: home)
         if let installed = data(".claude/plugins/installed_plugins.json") {
             entries += parsePlugins(installed: installed, marketplaces: data(".claude/plugins/known_marketplaces.json")) { path in fm.contents(atPath: path) }
+        }
+        return entries
+    }
+
+    /// Antigravity (agy): ~/.gemini/config/mcp_config.json for every project, and each plugin's own mcp_config.json.
+    /// ~/.gemini/antigravity/mcp_config.json is read only when the config folder has none (it is usually a link to it).
+    public static func antigravity(home: URL) -> [MCPServerEntry] {
+        let fm = FileManager.default
+        let config = home.appending(path: ".gemini/config")
+        var entries: [MCPServerEntry] = []
+        if let data = fm.contents(atPath: config.appending(path: "mcp_config.json").path) ?? fm.contents(atPath: home.appending(path: ".gemini/antigravity/mcp_config.json").path) {
+            entries += parseServers(data, client: .antigravity)
+        }
+        let plugins = config.appending(path: "plugins")
+        for name in ((try? fm.contentsOfDirectory(atPath: plugins.path)) ?? []).sorted() where !name.hasPrefix(".") {
+            if let data = fm.contents(atPath: plugins.appending(path: "\(name)/mcp_config.json").path) {
+                entries += parseServers(data, client: .antigravity, plugin: name)
+            }
         }
         return entries
     }

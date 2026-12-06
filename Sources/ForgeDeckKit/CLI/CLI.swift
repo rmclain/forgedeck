@@ -47,7 +47,7 @@ public enum CLIExit {
 }
 
 public struct CLI: Sendable {
-    public static let version = "0.20.0"
+    public static let version = "0.21.0"
     public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "help", "version"]
 
     public var store: PortfolioStore

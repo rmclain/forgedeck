@@ -81,7 +81,7 @@ public enum MCPEditor {
 
         public var description: String {
             switch self {
-            case .unsupportedAgent(let agent): "\(agent) is not supported here. The MCP tab works with Claude Code and Codex."
+            case .unsupportedAgent(let agent): "\(agent) is not supported here. The MCP tab works with Claude Code, Codex, and Antigravity."
             case .name: "Use a name of letters, digits, - or _, up to 64 characters."
             case .emptyCommand: "Type the command that starts the server, like npx -y @modelcontextprotocol/server-memory."
             case .badURL(let reason): "That address cannot be used: \(reason)."
@@ -92,13 +92,18 @@ public enum MCPEditor {
     }
 
     /// Agents whose servers the tab can show and change.
-    public static func supports(_ program: String) -> Bool { ["claude", "codex"].contains(program) }
+    public static func supports(_ program: String) -> Bool { ["claude", "codex", "agy"].contains(program) }
 
-    /// Scopes ForgeDeck adds a server in, narrowest first. Only per-project ones: a server one product needs is never
-    /// set up for every project. Codex keeps one config for every project, so nothing is added for it here; a server
-    /// already in that config is still shown and can be removed.
+    /// Scopes ForgeDeck adds a server in, narrowest first. Per-project ones where the agent has them: Claude Code never
+    /// gets a server for every project from here. Codex keeps one config for every project, so nothing is added for it;
+    /// a server already in that config is still shown and can be removed. Antigravity has only its one list, and the
+    /// person asked to add servers for it, so it gets that scope and the tab says each server loads in every project.
     public static func scopes(_ program: String) -> [MCPScope] {
-        program == "codex" ? [] : [.folder, .repository]
+        switch program {
+        case "codex": []
+        case "agy": [.everyProject]
+        default: [.folder, .repository]
+        }
     }
 
     /// The servers a session of `program` started in `checkout` loads: the agent's own config for every project and for this
@@ -117,6 +122,9 @@ public enum MCPEditor {
                 servers.append(MCPSessionServer(entry: entry, scope: nil))
             case ("codex", .codex):
                 servers.append(MCPSessionServer(entry: entry, scope: .everyProject))
+            case ("agy", .antigravity):
+                // A plugin's server belongs to the plugin, like Claude Code's.
+                servers.append(MCPSessionServer(entry: entry, scope: entry.plugin == nil ? .everyProject : nil))
             default:
                 continue
             }
@@ -170,15 +178,21 @@ public enum MCPEditor {
         case .command:
             let words = split(target)
             guard !words.isEmpty else { throw Problem.emptyCommand }
-            return program == "codex" ? ["mcp", "add", name, "--"] + words
-                                      : ["mcp", "add", "-s", scope.claudeScope, name, "--"] + words
+            switch program {
+            case "codex", "agy": return ["mcp", "add", name, "--"] + words
+            default: return ["mcp", "add", "-s", scope.claudeScope, name, "--"] + words
+            }
         case .url:
             let url: URL
             do { url = try URLPolicy.validate(target) } catch { throw Problem.badURL("\(error)") }
             // A query string is where providers put tokens; keep it out of the argument list.
             guard URLComponents(url: url, resolvingAgainstBaseURL: false)?.query == nil else { throw Problem.looksSecret }
-            return program == "codex" ? ["mcp", "add", name, "--url", url.absoluteString]
-                                      : ["mcp", "add", "-s", scope.claudeScope, "-t", "http", name, url.absoluteString]
+            switch program {
+            case "codex": return ["mcp", "add", name, "--url", url.absoluteString]
+            // agy takes its flags before the name.
+            case "agy": return ["mcp", "add", "-t", "http", name, url.absoluteString]
+            default: return ["mcp", "add", "-s", scope.claudeScope, "-t", "http", name, url.absoluteString]
+            }
         }
     }
 
@@ -187,7 +201,7 @@ public enum MCPEditor {
         guard supports(program) else { throw Problem.unsupportedAgent(program) }
         // Removing works in every scope, including the every-project one ForgeDeck no longer adds to.
         guard let scope = server.scope else { throw Problem.scope }
-        return program == "codex" ? ["mcp", "remove", server.entry.name]
-                                  : ["mcp", "remove", "-s", scope.claudeScope, server.entry.name]
+        return program == "claude" ? ["mcp", "remove", "-s", scope.claudeScope, server.entry.name]
+                                   : ["mcp", "remove", server.entry.name]
     }
 }
