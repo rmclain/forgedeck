@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The forge: an orange glow behind the anvil and a hot bed of coals under it. -->
+  <defs>
+    <radialGradient id="heat" cx="512" cy="520" r="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF7A1F" stop-opacity=".95"/><stop offset=".45" stop-color="#E0461A" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#E0461A" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bed" cx="512" cy="1010" r="460" gradientTransform="translate(0 606) scale(1 .4)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFB347" stop-opacity=".95"/><stop offset=".35" stop-color="#FF6A1A" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#FF6A1A" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#heat)"/>
+  <rect width="1024" height="1024" fill="url(#bed)"/>
+</svg>

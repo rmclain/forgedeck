@@ -1,6 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- The deck: three status bars above the anvil. -->
-  <rect x="352" y="296" width="150" height="44" rx="22" fill="#FFFFFF"/>
-  <rect x="526" y="296" width="96" height="44" rx="22" fill="#FFFFFF"/>
-  <circle cx="668" cy="318" r="22" fill="#FFFFFF"/>
+  <!-- An anvil hot from the forge: a white-hot face cooling to dark iron at the base. -->
+  <defs>
+    <linearGradient id="hot" x1="0" y1="404" x2="0" y2="604" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFF1C4"/><stop offset=".22" stop-color="#FFB347"/>
+      <stop offset=".5" stop-color="#FF6A1A"/><stop offset=".78" stop-color="#B8400F"/>
+      <stop offset="1" stop-color="#6A250C"/>
+    </linearGradient>
+    <linearGradient id="iron" x1="0" y1="628" x2="0" y2="712" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#C2410C"/><stop offset=".45" stop-color="#5A1F0A"/><stop offset="1" stop-color="#2A1008"/>
+    </linearGradient>
+  </defs>
+  <path d="M344 404 H770 a22 22 0 0 1 22 22 V470 a22 22 0 0 1 -22 22 H690 C664 492 650 512 646 540 L636 604 H388 L378 540 C374 512 360 492 334 492 C268 488 214 462 190 424 a12 12 0 0 1 10 -20 Z" fill="url(#hot)"/>
+  <rect x="322" y="628" width="380" height="84" rx="24" fill="url(#iron)"/>
 </svg>
