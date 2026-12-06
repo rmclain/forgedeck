@@ -296,6 +296,7 @@ final class AppModel {
     /// Set while a start waits for a server left from before to exit.
     var remoteWaiting = false
     @ObservationIgnored var mcpCache: [UUID: (product: Product, info: MCPProductInfo)] = [:]
+    @ObservationIgnored var mcpSuggestionCache: [UUID: (product: Product, suggestions: [MCPSuggestion])] = [:]
     @ObservationIgnored var playCache: [UUID: (product: Product, options: [PlayOption])] = [:]
     /// Sites made with Local, read once at launch. Play opens a plugin's site from here.
     @ObservationIgnored lazy var localSites: [LocalSite] = Runtime.isAutomated ? [] : LocalSite.load()
@@ -308,6 +309,8 @@ final class AppModel {
     var skipQuitConfirmation = false
     /// A recipe Play asked to approve. It runs as soon as it is saved.
     var pendingPlay: (productID: UUID, recipeID: UUID, url: String?)?
+    /// Play opened the run setup review. Saving a Play command there runs it at once.
+    var pendingRunSetupPlay: UUID?
 
     // Overlays
     var sheet: SheetKind?
@@ -642,6 +645,9 @@ final class AppModel {
         if changed.contains(BlueprintCheck.relativePath), !hadBlueprint, let current = self.product(product.id), current.genesis?.approvedStack == nil,
            let blueprint = blueprintFiles[product.id]?.blueprint, blueprintFiles[product.id]?.isApprovable == true {
             show("The blueprint for \(product.name) is ready: \(blueprint.stack.name). Review it on the Overview.")
+        }
+        if changed.contains(RunSetup.relativePath), sheet == nil, runProposals(product).contains(where: { $0.isAddable && $0.play != nil }) {
+            show("Run setup for \(product.name) is ready. Press Play to review it; it runs as soon as you save.")
         }
         guard changed.contains(SkillSuggestions.relativePath) else { return }
         let after = skillSuggestions(product).filter(\.isValid).count

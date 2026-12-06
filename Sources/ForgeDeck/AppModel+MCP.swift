@@ -234,7 +234,7 @@ struct MCPSection: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("MCP Servers").kitType(.cardTitle)
-                    Text("Read from Claude Code, Claude Desktop, Codex, Cursor, plugins, and each repository's .mcp.json, then matched to products by folder, address, plugin repository, or name. Nothing connects to a server.")
+                    Text("Read from Claude Code, Claude Desktop, Codex, Cursor, Antigravity, plugins, and each repository's .mcp.json, then matched to products by folder, address, plugin repository, or name. Nothing connects to a server.")
                         .kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()

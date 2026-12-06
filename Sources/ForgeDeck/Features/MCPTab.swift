@@ -15,6 +15,27 @@ extension AppModel {
         return MCPEditor.servers(program: program, checkout: checkout.path, entries: entries)
     }
 
+    /// Servers from the catalog that fit the product and its agent can add, leaving out ones that already load.
+    /// The folder is read once per version of the product; a refresh of the configs keeps it.
+    func mcpSuggestions(_ product: Product) -> [MCPSuggestion] {
+        let all: [MCPSuggestion]
+        if let cached = mcpSuggestionCache[product.id], cached.product == product {
+            all = cached.suggestions
+        } else {
+            // A demo product's folder is not real: its stack alone decides, and Add stays off for it.
+            let signals = MCPSuggestions.signals(folders: product.isDemo ? [] : product.checkouts.map(\.path), stack: product.stack + product.tags)
+            all = MCPSuggestions.suggestions(signals, robloxStudioInstalled: FileManager.default.isExecutableFile(atPath: MCPSuggestions.robloxStudioPath))
+            mcpSuggestionCache[product.id] = (product, all)
+        }
+        return MCPSuggestions.available(all, program: portfolio.agentProgram(for: product), loaded: mcpSessionServers(product).map(\.entry))
+    }
+
+    /// Adds a suggested server in the agent's narrowest scope.
+    func addSuggestedMCPServer(_ suggestion: MCPSuggestion, to product: Product) async {
+        guard let scope = MCPEditor.scopes(portfolio.agentProgram(for: product)).first else { return }
+        _ = await addMCPServer(product, name: suggestion.name, kind: suggestion.kind, target: suggestion.target, scope: scope)
+    }
+
     /// Runs `<agent> mcp add …` in the product's folder. Returns true when the agent added it.
     func addMCPServer(_ product: Product, name: String, kind: MCPAddKind, target: String, scope: MCPScope) async -> Bool {
         guard !product.isDemo else { show("\(product.name) is a demo product. Its MCP servers are a fixture.", isError: true); return false }
@@ -109,7 +130,7 @@ struct MCPTab: View {
                 }
                 .padding(Space.lg)
                 if !supported {
-                    Text("\(agent) is this product's agent. Showing and changing MCP servers works with Claude Code and Codex; choose one on the Development tab, or set \(agent)'s servers in its own config.")
+                    Text("\(agent) is this product's agent. Showing and changing MCP servers works with Claude Code, Codex, and Antigravity; choose one on the Development tab, or set \(agent)'s servers in its own config.")
                         .kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, Space.lg).padding(.vertical, Space.md).hairlineAbove()
                 } else if product.primaryCheckout == nil {
@@ -126,6 +147,8 @@ struct MCPTab: View {
             }
             .card()
             if supported, product.primaryCheckout != nil {
+                let suggestions = model.mcpSuggestions(product)
+                if !suggestions.isEmpty { suggestedCard(suggestions, program: program, agent: agent) }
                 if MCPEditor.scopes(program).isEmpty {
                     Text("\(agent) keeps one list of MCP servers for every project, so \(Brand.name) doesn't add servers for it: a server added there would load in every project. Use Claude Code for a server only \(product.name) loads.")
                         .kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
@@ -174,6 +197,38 @@ struct MCPTab: View {
         .accessibilityElement(children: .contain)
     }
 
+    private func suggestedCard(_ suggestions: [MCPSuggestion], program: String, agent: String) -> some View {
+        let everyProject = MCPEditor.scopes(program).first == .everyProject
+        return VStack(alignment: .leading, spacing: 0) {
+            CardHeader(title: "Suggested", subtitle: "Well-known servers that fit what is in \(product.name)'s folder. None needs a token."
+                       + (everyProject ? " \(agent) loads a server in every project." : " Each is added for this folder only."))
+                .padding(Space.lg)
+            ForEach(suggestions) { suggestion in
+                HStack(alignment: .top, spacing: Space.md) {
+                    Icon(suggestion.kind == .command ? .terminal : .globe, size: 13).foregroundStyle(Ink.text2)
+                        .frame(width: 18).padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: Space.xs) {
+                            Text(suggestion.title).kitType(.labelMedium, Ink.text)
+                            if suggestion.signsIn { TagBadge("Signs in on first use", tone: .muted) }
+                        }
+                        Text(suggestion.why).kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
+                        Text(suggestion.target).kitType(.monoSmall, Ink.text3).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    }
+                    Spacer(minLength: Space.sm)
+                    Button("Add") { Task { await model.addSuggestedMCPServer(suggestion, to: product) } }
+                        .buttonStyle(.kit(.secondary, compact: true))
+                        .disabled(product.isDemo || model.mcpEditing)
+                        .help("Run \(program) mcp add \(suggestion.name) in \(product.name)'s folder")
+                        .accessibilityLabel("Add \(suggestion.title)")
+                }
+                .padding(.horizontal, Space.lg).padding(.vertical, Space.sm)
+                .hairlineAbove()
+            }
+        }
+        .card()
+    }
+
     private func addCard(program: String, agent: String) -> some View {
         let scopes = MCPEditor.scopes(program)
         return VStack(alignment: .leading, spacing: Space.md) {
@@ -192,7 +247,7 @@ struct MCPTab: View {
                     }
                 }
             }
-            LabeledField(label: "Loads in", hint: scope.detail + " Never in other projects.") {
+            LabeledField(label: "Loads in", hint: scope.detail + (scope == .everyProject ? " \(agent) has no per-project list." : " Never in other projects.")) {
                 SegmentedPill(options: scopes.map { ($0, $0.title) }, selection: $scope, compact: true).fixedSize()
             }
             HStack {

@@ -101,6 +101,13 @@ extension AppModel {
             record("recipe.add", product: product,
                    detail: "recipe=\(proposal.recipe.label) source=\(RunSetup.relativePath) play=\(proposal.play?.rawValue ?? "none") replaced=\(proposal.existingID != nil)")
         }
+        let playNow = pendingRunSetupPlay == product.id && addable.contains { $0.play != nil }
+        pendingRunSetupPlay = nil
+        if playNow, let saved = self.product(product.id) {
+            // Play was waiting for this review: run what it saved now.
+            play(saved)
+            return
+        }
         show(addable.count == 1 ? "Saved \(addable[0].recipe.label)" : "Saved \(addable.count) commands. Play runs \(addable.first { $0.play != nil }?.recipe.label ?? "the first one").")
     }
 }
@@ -159,6 +166,7 @@ struct RunSetupSheet: View {
         let errors = product.map { model.runFileErrors($0) } ?? []
         let selected = proposals.filter { chosen.contains($0.id) && $0.isAddable }
         let first = selected.first { $0.play != nil }
+        let playing = model.pendingRunSetupPlay == productID && first != nil
         SheetPanel(width: 640) {
             SheetHeader(icon: .play, tone: .accent, title: "Review Run Setup",
                         message: "\(product?.name ?? "This product")'s repository proposes these commands in \(RunSetup.relativePath). Saving them approves them: Play and Actions run them on this Mac without asking again.")
@@ -168,9 +176,10 @@ struct RunSetupSheet: View {
             }
             .padding(.horizontal, Space.xl)
             if proposals.count <= 4 { list } else { ScrollView { list }.frame(height: 440) }
-            SheetFooter(note: first.map { "Play will run \($0.recipe.label)." } ?? "Edit the file and review again to change a command.") {
-                Button("Cancel") { model.sheet = nil }.buttonStyle(.kit(.secondary)).keyboardShortcut(.cancelAction)
-                Button(selected.count <= 1 ? "Save Command" : "Save \(selected.count) Commands") {
+            SheetFooter(note: first.map { playing ? "Saving runs \($0.recipe.label) right away." : "Play will run \($0.recipe.label)." }
+                        ?? "Edit the file and review again to change a command.") {
+                Button("Cancel") { model.pendingRunSetupPlay = nil; model.sheet = nil }.buttonStyle(.kit(.secondary)).keyboardShortcut(.cancelAction)
+                Button(playing ? "Save and Play" : selected.count <= 1 ? "Save Command" : "Save \(selected.count) Commands") {
                     model.sheet = nil
                     if let product { model.addRunCommands(selected, to: product) }
                 }

@@ -115,6 +115,7 @@ enum SelfTest {
             await terminalChecks(model: model)
             skillChecks(model: model)
             await mcpChecks(model: model)
+            await runSetupPlayChecks(model: model)
             await cloneChecks(model: model)
             check("the palette never lists a secret", !model.paletteCommands {}.contains { $0.label.contains("selftest-value") })
             model.removeDemo()
@@ -244,7 +245,7 @@ enum SelfTest {
         check("a skill added for a product is not added for every project", AgentSkills.installed(home: home).map(\.name) == ["demo-skill"])
         check("the toast names the product's folder", model.toast?.text.contains("Selftest/.claude/skills") == true, model.toast?.text ?? "")
         check("plugins are installed for the product only", SkillSuggestions.installArguments(plugin: "p", marketplace: "m").suffix(2) == ["--scope", "project"])
-        check("MCP servers are only added for one project", !MCPEditor.scopes("claude").contains(.everyProject) && MCPEditor.scopes("codex").isEmpty)
+        check("MCP servers are only added for one project where the agent has per-project lists", !MCPEditor.scopes("claude").contains(.everyProject) && MCPEditor.scopes("codex").isEmpty)
         model.agentHome = nil
         try? fm.removeItem(at: base)
     }
@@ -332,6 +333,30 @@ enum SelfTest {
         check("MCP tools are read from the code, with reads and writes told apart", info.primaryCode?.readOnlyCount == 1 && info.primaryCode?.writeCount == 1)
         check("no MCP credential or URL path reaches the context file",
               MCPInventory.contextSection(info).map { !$0.contains("c2VjcmV0") && !$0.contains("wp-json") && $0.contains("acme-cme-prod") } == true)
+
+        // Antigravity keeps one list in ~/.gemini/config. The tab shows it and suggests servers for a web product.
+        do {
+            try fm.createDirectory(at: home.appending(path: ".gemini/config"), withIntermediateDirectories: true)
+            try #"{"mcpServers":{"pw":{"command":"npx","args":["-y","@playwright/mcp@latest"]},"docs":{"serverUrl":"https://docs.example/mcp"}}}"#
+                .write(to: home.appending(path: ".gemini/config/mcp_config.json"), atomically: true, encoding: .utf8)
+            try #"{"dependencies":{"react":"19.0.0","@supabase/supabase-js":"2.0.0"}}"#.write(to: checkout.appending(path: "package.json"), atomically: true, encoding: .utf8)
+        } catch {
+            check("an Antigravity MCP config can be laid out", false, error.localizedDescription)
+        }
+        product.agentProgram = "agy"
+        let again = model.mcpVersion
+        model.refreshMCP(only: product)
+        for _ in 0..<50 where model.mcpVersion == again { try? await Task.sleep(for: .milliseconds(100)) }
+        let agy = model.mcpSessionServers(product)
+        check("Antigravity's MCP servers show on the MCP tab, loaded in every project",
+              Set(agy.map(\.entry.name)) == ["pw", "docs"] && agy.allSatisfy { $0.scope == .everyProject }, agy.map(\.entry.name).joined(separator: ","))
+        let suggested = model.mcpSuggestions(product).map(\.name)
+        check("the MCP tab suggests servers for what is in the folder, leaving out one already loaded and sign-in ones agy may not handle",
+              suggested.contains("chrome-devtools") && suggested.contains("context7") && !suggested.contains("playwright") && !suggested.contains("supabase"),
+              suggested.joined(separator: ","))
+        check("Antigravity adds a server with its own command", (try? MCPEditor.addArguments(program: "agy", name: "context7", kind: .command,
+              target: "npx -y @upstash/context7-mcp", scope: .everyProject)) == ["mcp", "add", "context7", "--", "npx", "-y", "@upstash/context7-mcp"])
+        model.mcpSuggestionCache.removeAll()
         model.agentHome = nil
         model.mcpEntries = []
         model.mcpCode = [:]
@@ -404,6 +429,40 @@ enum SelfTest {
     /// and a blueprint approved without starting an agent.
     /// A plan: the agent's file becomes a checklist, executing sends the ticked steps, left-out steps become issues,
     /// and reported steps finish the plan and the issue it came from.
+    /// Set Up Run wrote run.json and nothing is saved yet: Play opens the review instead of a guessed command, and saving runs it.
+    private static func runSetupPlayChecks(model: AppModel) async {
+        let root = FileManager.default.temporaryDirectory.appending(path: "forgedeck-runsetup-\(UUID().uuidString.prefix(8))")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appending(path: "selftest-run")
+        let request = GenesisRequest(name: "Selftest Run", idea: "", parent: root.path, folder: "selftest-run", starter: GenesisStarter.find("empty"))
+        guard await model.createProject(request) == nil,
+              let product = model.products.first(where: { $0.checkouts.first?.path == folder.path }) else {
+            return check("a product for the run setup checks", false)
+        }
+        let file = folder.appending(path: RunSetup.relativePath)
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(#"{"commands":[{"label":"Selftest Launch","kind":"desktop","steps":[["true"]],"terminal":false}]}"#.utf8).write(to: file)
+        await model.reloadAgentFiles(model.product(product.id) ?? product)
+        model.play(model.product(product.id) ?? product)
+        var opened = false
+        if case .runSetup(let id) = model.sheet { opened = id == product.id }
+        check("Play opens the run setup review when the agent's command is not saved yet", opened && model.pendingRunSetupPlay == product.id)
+        model.sheet = nil
+        model.addRunCommands(model.runProposals(model.product(product.id) ?? product), to: model.product(product.id) ?? product)
+        let saved = model.product(product.id)?.recipes.first { $0.label == "Selftest Launch" }
+        // A command that does not keep a terminal shows its run log: that it opened is the sign it ran.
+        var ran = false
+        if case .runLog = model.sheet { ran = true }
+        check("saving from Play's review approves the command, runs it, and Play runs it from then on",
+              saved?.isApproved == true && model.pendingRunSetupPlay == nil && ran
+              && model.playOptions(model.product(product.id) ?? product).first?.recipeID == saved?.id,
+              "approved=\(saved?.isApproved == true) pending=\(model.pendingRunSetupPlay != nil) sheet=\(String(describing: model.sheet))")
+        _ = await wait(10) { model.runLogs.allSatisfy { $0.task == nil || $0.exitCode != nil } }
+        model.sheet = nil
+        model.remove(model.product(product.id) ?? product)
+    }
+
     private static func planChecks(model: AppModel) async {
         let root = FileManager.default.temporaryDirectory.appending(path: "forgedeck-plans-\(UUID().uuidString.prefix(8))")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
