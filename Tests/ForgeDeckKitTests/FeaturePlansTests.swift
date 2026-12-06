@@ -175,7 +175,9 @@ import Testing
         #expect(finished.phase == .done && finished.doneAt == asked)
         var done = finished
         done.steps = [done.steps[0]]
-        #expect(FeaturePlans.addStep(to: done, title: "More") == .failure(.notEditable))
+        let reopened = try FeaturePlans.addStep(to: done, title: "More").get()
+        #expect(reopened.phase == .executing && reopened.doneAt == nil, "a step added to a finished plan opens it again")
+        #expect(FeaturePlans.addStep(to: plan(), title: "More") == .failure(.notEditable), "not while the plan is being written")
         let added = try FeaturePlans.addStep(to: running, title: "Polish", after: "1").get()
         #expect(added.steps.map(\.id) == ["1", "5", "2", "4"], "ids never repeat and it goes where asked")
     }

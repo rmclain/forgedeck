@@ -66,6 +66,12 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         public var gate: TaskGate?
         /// Set on a step the reviewer added: the task whose review found what it fixes.
         public var reviewOf: String?
+        /// Set on a step a running task's agent added to the plan through its checkpoint: that task's id.
+        public var addedByTask: String?
+        /// Set when a running task's agent changed this step through its checkpoint: that task's id.
+        public var editedByTask: String?
+        /// The person changed this step's title or detail. A running task's agent leaves it as they wrote it.
+        public var editedByPerson: Bool?
 
         public init(id: String, title: String, detail: String? = nil, files: [String]? = nil, optional: Bool? = nil) {
             self.id = id
@@ -116,6 +122,10 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
     public var review: Bool?
     /// The experience critic's look at the plan before it is approved. Optional, so older plans load unchanged.
     public var critique: PlanCritique?
+    /// The audit this plan came from (a PlanReviewFocus raw value), or nil for a plan from a brief or an issue.
+    public var audit: String?
+    /// Keys of the plan changes running tasks asked for that were already applied, so each is applied once.
+    public var appliedAgentChanges: [String]?
 
     public init(id: UUID = UUID(), request: String, issueID: UUID? = nil, createdAt: Date = .now) {
         self.id = id
@@ -401,7 +411,7 @@ public enum FeaturePlans {
         -> Result<FeaturePlan, EditProblem> {
         let title = title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
         let detail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard plan.phase == .ready || plan.phase == .executing else { return .failure(.notEditable) }
+        guard plan.phase != .planning else { return .failure(.notEditable) }
         guard !title.isEmpty else { return .failure(.noTitle) }
         guard plan.steps.count < maxSteps else { return .failure(.tooMany) }
         guard !Redactor.looksLikeSecret(title), !Redactor.looksLikeSecret(detail) else { return .failure(.secret) }
@@ -413,6 +423,8 @@ public enum FeaturePlans {
         var plan = plan
         let index = after.flatMap { a in plan.steps.firstIndex { $0.id == a } }.map { $0 + 1 } ?? plan.steps.endIndex
         plan.steps.insert(step, at: index)
+        // A step added to a finished plan opens it again: the new step is work still to do.
+        if plan.phase == .done { plan.phase = .executing; plan.doneAt = nil }
         return .success(plan)
     }
 
@@ -459,7 +471,7 @@ public enum FeaturePlans {
         case notEditable, noTitle, tooMany, secret, done, last, missing
         public var message: String {
             switch self {
-            case .notEditable: "Only a plan being reviewed or running can be changed."
+            case .notEditable: "The plan is still being written. Edit it once it is ready."
             case .noTitle: "Give the step a title."
             case .tooMany: "A plan has at most \(FeaturePlans.maxSteps) steps."
             case .secret: "The step holds text that looks like a secret. Keep secrets in the Secrets tab."

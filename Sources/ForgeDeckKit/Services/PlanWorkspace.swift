@@ -23,14 +23,17 @@ public enum PlanWorkspace {
         public var unverified: [String]
         public var blockers: [String]
         public var nextAction: String
+        /// Tasks to add after this one, and edits to later tasks, that the agent found it needs. ForgeDeck applies each once.
+        public var planChanges: PlanChanges?
 
         public init(plan: UUID, revision: String, task: String, run: UUID, status: Status, summary: String, changedFiles: [String] = [],
-                    checks: [String] = [], unverified: [String] = [], blockers: [String] = [], nextAction: String = "") {
+                    checks: [String] = [], unverified: [String] = [], blockers: [String] = [], nextAction: String = "", planChanges: PlanChanges? = nil) {
             self.plan = plan; self.revision = revision; self.task = task; self.run = run; self.status = status; self.summary = summary
             self.changedFiles = changedFiles; self.checks = checks; self.unverified = unverified; self.blockers = blockers; self.nextAction = nextAction
+            self.planChanges = planChanges
         }
 
-        enum CodingKeys: String, CodingKey { case plan, revision, task, run, status, summary, changedFiles, checks, unverified, blockers, nextAction }
+        enum CodingKeys: String, CodingKey { case plan, revision, task, run, status, summary, changedFiles, checks, unverified, blockers, nextAction, planChanges }
 
         /// Agents write lists in more than one shape: plain strings, or objects such as {"command": …, "result": …}.
         /// Both are read as text, so a finished task is not lost to a format detail.
@@ -50,6 +53,8 @@ public enum PlanWorkspace {
             checks = try list(.checks)
             unverified = try list(.unverified)
             blockers = try list(.blockers)
+            // Changes that can't be read are dropped rather than costing the task its report.
+            planChanges = try? c.decodeIfPresent(PlanChanges.self, forKey: .planChanges)
         }
     }
 
@@ -274,6 +279,12 @@ public enum PlanWorkspace {
         copy.unverified = copy.unverified.map(redactor.redact)
         copy.blockers = copy.blockers.map(redactor.redact)
         copy.changedFiles = copy.changedFiles.map(redactor.redact)
+        copy.planChanges = copy.planChanges.map { changes in
+            var changes = changes
+            changes.add = changes.add?.map { var a = $0; a.title = redactor.redact(a.title); a.detail = a.detail.map(redactor.redact); return a }
+            changes.edit = changes.edit?.map { var e = $0; e.title = e.title.map(redactor.redact); e.detail = e.detail.map(redactor.redact); return e }
+            return changes
+        }
         return copy
     }
 
@@ -383,7 +394,10 @@ public enum PlanWorkspace {
         Your context window is limited, so keep this session lean: search files and logs for what you need rather than reading them whole, and send long build or test output to a log file, then read only its summary and errors.
         Update the checkpoint (status working) after each milestone, so a fresh session can pick up from it. If the task won't fit in this session (your context was compacted, or most of it is used), stop at a clean point: write status paused with what is done and an exact nextAction, and stop. ForgeDeck resumes the task in a fresh session.
         If only the person can finish something (a manual play test, a decision, an account or a purchase), use status blocked and say exactly what they must do in nextAction; they can mark the task done in ForgeDeck.
-        ForgeDeck owns brief.md, plan.json, decisions.md and tasks/*.md. Do not edit them. Propose scope changes in your checkpoint and stop if they are necessary.
+        ForgeDeck owns brief.md, plan.json, decisions.md and tasks/*.md. Do not edit them. To change the plan, put "planChanges" in your checkpoint: \
+        {"add": [{"title": "What the new task does", "detail": "Scope and acceptance criteria", "after": "<task id>"}], "edit": [{"task": "<later task id>", "title": "...", "detail": "..."}]}. \
+        Add a task for necessary work you found outside this task's scope instead of doing it now, and edit a later task when this one changed what it must do. \
+        Only tasks after this one that haven't finished can change; at most \(PlanChanges.maxAddsPerTask) new tasks per task. ForgeDeck applies each change once and shows it to the person.
         Write `\(base)/checkpoints/task-\(step.id).json` atomically when starting, when blocked, and before stopping:
         {"plan":"\(plan.id.uuidString)","revision":"\(revision(plan))","task":"\(step.id)","run":"\(run.uuidString)","status":"working","summary":"What changed and decisions made","changedFiles":["relative/path"],"checks":["command: result"],"unverified":[],"blockers":[],"nextAction":"Next concrete action"}
         changedFiles, checks, unverified and blockers are lists of plain strings.

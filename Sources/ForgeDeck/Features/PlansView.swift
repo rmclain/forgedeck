@@ -322,6 +322,62 @@ extension AppModel {
         }
     }
 
+    /// The person rewrites a step that hasn't finished. A running task's agent won't change it after this.
+    func editPlanStep(_ plan: FeaturePlan, step: String, title: String, detail: String, in product: Product) -> Bool {
+        guard !product.isDemo, let current = self.plan(plan.id, in: product.id) else { return false }
+        switch FeaturePlans.editStep(step, title: title, detail: detail, in: current) {
+        case .failure(let problem): show(problem.message, isError: true); return false
+        case .success(var edited):
+            if let index = edited.steps.firstIndex(where: { $0.id == step }) { edited.steps[index].editedByPerson = true }
+            savePlanEdit(edited, in: product, audit: "plan.step.edit")
+            return true
+        }
+    }
+
+    /// Applies the plan changes running tasks asked for in their checkpoints: new tasks after them, and edits to later
+    /// tasks. Each change is applied once; the task files are written again so the next task reads the new plan.
+    func applyAgentPlanChanges(_ reports: [PlanWorkspace.Report], to productID: UUID) {
+        guard let product = product(productID) else { return }
+        for report in reports {
+            let checkpoint = report.checkpoint
+            guard let changes = checkpoint.planChanges, !changes.isEmpty,
+                  let plan = plan(checkpoint.plan, in: productID), plan.phase == .executing else { continue }
+            let outcome = PlanChanges.apply(changes, task: checkpoint.task, run: checkpoint.run, to: plan)
+            guard outcome.plan != plan else { continue }
+            savePlanEdit(outcome.plan, in: product, audit: "plan.agent.change")
+            guard outcome.changed else { continue }
+            record("plan.agent.change", product: product,
+                   detail: "plan=\(plan.id.uuidString) task=\(checkpoint.task) added=\(outcome.added.joined(separator: ",")) edited=\(outcome.edited.joined(separator: ",")) refused=\(outcome.refused.count)")
+            var parts: [String] = []
+            if !outcome.added.isEmpty { parts.append("added \(outcome.added.count == 1 ? "task \(outcome.added[0])" : "\(outcome.added.count) tasks")") }
+            if !outcome.edited.isEmpty { parts.append("changed \(outcome.edited.count == 1 ? "task \(outcome.edited[0])" : "\(outcome.edited.count) tasks")") }
+            show("Task \(checkpoint.task) of \u{201C}\(plan.name)\u{201D} " + parts.joined(separator: " and ") + ". Review them under Plans.")
+        }
+    }
+
+    /// An audit as a plan: the agent audits the product for the chosen focus and plans the fixes. It is then reviewed,
+    /// edited, and run like any plan.
+    func planAudit(_ audit: PlanReviewFocus, focus: String, in product: Product) {
+        guard let checkout = checkout(for: product), let current = beginAuditPlan(audit, focus: focus, in: product) else { return }
+        startSetupAgent(product, checkout: checkout, prompt: FeaturePlans.planPrompt(current, issue: nil, product: product),
+                        title: "Plan: " + AuditPlans.title(audit), audit: "plan.start")
+        route = .product(product.id)
+        productTab = .plans
+    }
+
+    /// Records an audit plan, waiting for the agent. Separate from starting the agent so the self-test can use it.
+    @discardableResult
+    func beginAuditPlan(_ audit: PlanReviewFocus, focus: String, in product: Product) -> FeaturePlan? {
+        let request = AuditPlans.request(audit, kind: product.kind, product: product, focus: focus)
+        guard let plan = beginPlan(request, issue: nil, in: product) else { return nil }
+        updatePlan(plan.id, in: product.id) {
+            $0.audit = audit.rawValue
+            $0.title = AuditPlans.title(audit)
+        }
+        record("plan.audit", product: product, detail: "focus=\(audit.rawValue)")
+        return self.plan(plan.id, in: product.id)
+    }
+
     func removePlanStep(_ plan: FeaturePlan, step: String, in product: Product) {
         guard !product.isDemo, let current = self.plan(plan.id, in: product.id) else { return }
         switch FeaturePlans.removeStep(step, from: current) {
@@ -544,7 +600,10 @@ struct PlanRows: View {
             Icon(plan.phase == .done ? .check : .checklist, size: 13).foregroundStyle(plan.phase == .done ? Ink.ok : Ink.accent)
                 .frame(width: 16).padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
-                Text(plan.name).kitType(.labelMedium, plan.phase == .done ? Ink.text3 : Ink.text).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: Space.sm) {
+                    Text(plan.name).kitType(.labelMedium, plan.phase == .done ? Ink.text3 : Ink.text).fixedSize(horizontal: false, vertical: true)
+                    if let audit = plan.audit.flatMap(PlanReviewFocus.init(rawValue:)) { TagBadge(AuditPlans.title(audit)) }
+                }
                 if let summary = plan.summary, plan.phase != .planning { Text(summary).kitType(.meta, Ink.text2).lineLimit(2) }
                 Text(meta(plan)).kitType(.meta, Ink.text3)
                 if !problems.isEmpty {
@@ -787,6 +846,10 @@ struct PlanSheet: View {
     @State private var adding = false
     @State private var newTitle = ""
     @State private var newDetail = ""
+    /// The step being rewritten in place, and its draft.
+    @State private var editing: String?
+    @State private var editTitle = ""
+    @State private var editDetail = ""
     /// The reviews picked for Review Plan; nil means the last review's, or the product type's defaults.
     @State private var reviewFocuses: Set<PlanReviewFocus>?
     /// The agent picked to review; empty means another agent than the plan's own.
@@ -904,7 +967,7 @@ struct PlanSheet: View {
                 }
                 .background(Ink.panel, in: RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous).strokeBorder(Ink.line, lineWidth: Metric.hairline))
-                if plan.phase == .ready || plan.phase == .executing { addStep(plan, product: product) }
+                if plan.phase != .planning { addStep(plan, product: product) }
             }
             if let questions = plan.questions, !questions.isEmpty { list("Open questions", questions) }
             if let risks = plan.risks, !risks.isEmpty { list("Risks", risks) }
@@ -1212,7 +1275,9 @@ struct PlanSheet: View {
                 HStack(spacing: Space.xs) { Icon(.plus, size: 10); Text("Add Step") }
             }
             .buttonStyle(.kit(.link)).disabled(product.isDemo || plan.steps.count >= FeaturePlans.maxSteps)
-            .help(plan.phase == .ready ? "Add a step of your own to the plan" : "Add a step to the running plan. Tasks run in list order.")
+            .help(plan.phase == .ready ? "Add a step of your own to the plan"
+                  : plan.phase == .done ? "Add a step to the finished plan. It opens again, with the new step still to do."
+                  : "Add a step to the running plan. Tasks run in list order.")
         }
     }
 
@@ -1241,6 +1306,23 @@ struct PlanSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if step.optional == true { TagBadge("Optional") }
                     if step.added == true { TagBadge("Added by you") }
+                    if let task = step.addedByTask { TagBadge("Added by task \(task)", tone: .accent) }
+                    else if let task = step.editedByTask, step.editedByPerson != true { TagBadge("Changed by task \(task)", tone: .accent) }
+                }
+                if editing == step.id {
+                    VStack(alignment: .leading, spacing: Space.sm) {
+                        KitField(placeholder: "What this step does", text: $editTitle)
+                        KitField(placeholder: "Scope and how to check it's done", text: $editDetail)
+                        HStack(spacing: Space.sm) {
+                            Spacer()
+                            Button("Cancel") { editing = nil }.buttonStyle(.kit(.ghost))
+                            Button("Save Step") {
+                                if model.editPlanStep(plan, step: step.id, title: editTitle, detail: editDetail, in: product) { editing = nil }
+                            }
+                            .buttonStyle(.kit(.secondary))
+                            .disabled(editTitle.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                    }
                 }
                 if let report = model.planCheckpoints[productID]?.last(where: { $0.checkpoint.plan == planID && $0.checkpoint.task == step.id }) {
                     Text("Agent reported: \(report.checkpoint.status.rawValue)").kitType(.meta, Ink.text2)
@@ -1284,6 +1366,8 @@ struct PlanSheet: View {
             if (plan.phase == .ready || plan.phase == .executing), !step.isDone {
                 let index = plan.steps.firstIndex { $0.id == step.id } ?? 0
                 Menu {
+                    Button("Edit Step…") { editTitle = step.title; editDetail = step.detail ?? ""; editing = step.id }
+                    Divider()
                     Button("Move Up") { model.movePlanStep(plan, step: step.id, by: -1, in: product) }.disabled(index == 0)
                     Button("Move Down") { model.movePlanStep(plan, step: step.id, by: 1, in: product) }.disabled(index == plan.steps.count - 1)
                     Divider()
@@ -1295,7 +1379,7 @@ struct PlanSheet: View {
                 } label: { Icon(.more, size: 12) }
                     .menuStyle(.button).buttonStyle(.kit(.icon)).menuIndicator(.hidden).fixedSize()
                     .disabled(disabled)
-                    .help("Move or remove this step").accessibilityLabel("More for step \(step.id): \(step.title)")
+                    .help("Edit, move, or remove this step").accessibilityLabel("More for step \(step.id): \(step.title)")
             }
         }
         .padding(Space.md)
@@ -1320,53 +1404,39 @@ struct PlanSheet: View {
     }
 }
 
-/// Feature briefs have their own workspace instead of sharing the short issue composer.
+/// Feature briefs have their own workspace instead of sharing the short issue composer. Next to a brief, the tab offers
+/// audits as plans: a UI/UX review, a security audit, and for a game a gameplay review.
 struct PlansTab: View {
     @Environment(AppModel.self) private var model
     let product: Product
     @State private var brief = ""
     @State private var importedPlan = ""
+    @State private var focus = ""
 
     var body: some View {
+        let agent = AgentCatalog.name(model.portfolio.agentProgram(for: product))
+        let kind = product.kind
+        let choices: [(value: PlanReviewFocus?, label: String)] = [(nil, "Feature brief")] + AuditPlans.focuses(for: kind).map { ($0, AuditPlans.title($0)) }
+        let audit = model.planType.flatMap { AuditPlans.focuses(for: kind).contains($0) ? $0 : nil }
         VStack(alignment: .leading, spacing: Space.lg) {
             // A new project's plan waits here while the person picks skills.
             if (product.plans ?? []).contains(where: { $0.waitingForSkills == true }) { SkillsCard(product: product) }
             SurfaceCard(padding: 0) {
                 VStack(alignment: .leading, spacing: Space.md) {
-                    CardHeader(title: "Feature plans", subtitle: "Paste a brief, review the tasks, then build one task at a time.")
-                    Text("Feature brief").kitType(.labelMedium, Ink.text)
-                    TextEditor(text: $brief)
-                        .font(.body).foregroundStyle(Ink.text)
-                        .frame(minHeight: 160, maxHeight: 240)
-                        .accessibilityLabel("Feature brief")
-                        .overlay(alignment: .topLeading) {
-                            if brief.isEmpty {
-                                Text("Paste your feature prompt here…").kitType(.label, Ink.text3)
-                                    .padding(Space.sm).allowsHitTesting(false)
-                            }
+                    CardHeader(title: "Plans", subtitle: "Start from a brief or an audit, review and edit the tasks, then build one task at a time.")
+                    SegmentedPill(options: choices, selection: Binding(get: { audit }, set: { model.planType = $0 })).fixedSize()
+                        .accessibilityLabel("Plan type")
+                    if let audit {
+                        Text(AuditPlans.summary(audit, kind: kind)).kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
+                        LabeledField(label: "Focus", hint: "Optional. A screen, a flow, or a worry to start from. Leave it empty to audit the whole product.") {
+                            KitField(placeholder: audit == .security ? "Payments and the admin area" : "Onboarding and the first session", text: $focus)
                         }
-                    Text("\(brief.count.formatted()) / 250,000 characters · Saved locally with the plan")
-                        .kitType(.meta, Ink.text2)
-                    DisclosureGroup("Import a plan from your web conversation") {
-                        VStack(alignment: .leading, spacing: Space.sm) {
-                            Text("Paste the JSON returned by your planning conversation. Review the imported tasks before starting development.")
-                                .kitType(.meta, Ink.text2)
-                            TextEditor(text: $importedPlan).frame(height: 160).accessibilityLabel("Plan JSON")
-                            HStack {
-                                Button("Copy Planning Instructions") {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(PlanWorkspace.importInstructions, forType: .string)
-                                }.buttonStyle(.kit(.secondary))
-                                Button("Import Plan") { model.importFeaturePlan(brief: brief, json: importedPlan, product: product) }
-                                    .buttonStyle(.kit(.secondary))
-                                    .disabled(invalidBrief || importedPlan.isEmpty)
-                            }
-                        }
+                        Button("Create Plan with \(agent)") { model.planAudit(audit, focus: focus, in: product); focus = "" }
+                            .buttonStyle(.kit(.primary)).disabled(product.isDemo || !product.hasLocal)
+                            .help("\(agent) audits \(product.name) and writes a plan of fixes. You review and edit the steps before anything is built.")
+                    } else {
+                        briefEditor(agent: agent)
                     }
-                    Button("Create Plan with \(AgentCatalog.name(model.portfolio.agentProgram(for: product)))") {
-                        model.planFeature(brief, in: product)
-                    }
-                    .buttonStyle(.kit(.primary)).disabled(invalidBrief)
                 }.padding(Space.lg)
             }
             if (product.plans ?? []).isEmpty {
@@ -1375,6 +1445,42 @@ struct PlansTab: View {
                 PlanRows(product: product, plans: (product.plans ?? []).reversed())
             }
         }
+    }
+
+    @ViewBuilder private func briefEditor(agent: String) -> some View {
+        Text("Feature brief").kitType(.labelMedium, Ink.text)
+        TextEditor(text: $brief)
+            .font(.body).foregroundStyle(Ink.text)
+            .frame(minHeight: 160, maxHeight: 240)
+            .accessibilityLabel("Feature brief")
+            .overlay(alignment: .topLeading) {
+                if brief.isEmpty {
+                    Text("Paste your feature prompt here…").kitType(.label, Ink.text3)
+                        .padding(Space.sm).allowsHitTesting(false)
+                }
+            }
+        Text("\(brief.count.formatted()) / 250,000 characters · Saved locally with the plan")
+            .kitType(.meta, Ink.text2)
+        DisclosureGroup("Import a plan from your web conversation") {
+            VStack(alignment: .leading, spacing: Space.sm) {
+                Text("Paste the JSON returned by your planning conversation. Review the imported tasks before starting development.")
+                    .kitType(.meta, Ink.text2)
+                TextEditor(text: $importedPlan).frame(height: 160).accessibilityLabel("Plan JSON")
+                HStack {
+                    Button("Copy Planning Instructions") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(PlanWorkspace.importInstructions, forType: .string)
+                    }.buttonStyle(.kit(.secondary))
+                    Button("Import Plan") { model.importFeaturePlan(brief: brief, json: importedPlan, product: product) }
+                        .buttonStyle(.kit(.secondary))
+                        .disabled(invalidBrief || importedPlan.isEmpty)
+                }
+            }
+        }
+        Button("Create Plan with \(agent)") {
+            model.planFeature(brief, in: product)
+        }
+        .buttonStyle(.kit(.primary)).disabled(invalidBrief)
     }
 
     private var invalidBrief: Bool {

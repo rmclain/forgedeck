@@ -309,6 +309,8 @@ final class AppModel {
     var skipQuitConfirmation = false
     /// A recipe Play asked to approve. It runs as soon as it is saved.
     var pendingPlay: (productID: UUID, recipeID: UUID, url: String?)?
+    /// The Plans tab's plan type: nil for a feature brief, else the audit to plan from.
+    var planType: PlanReviewFocus?
     /// Play opened the run setup review. Saving a Play command there runs it at once.
     var pendingRunSetupPlay: UUID?
 
@@ -606,6 +608,8 @@ final class AppModel {
         do { try PlanWorkspace.archive(checkpoints, product: latest) }
         catch { show("Could not preserve checkpoint history: \(error.localizedDescription)", isError: true) }
         planCheckpoints[product.id] = checkpoints
+        // Tasks the agent added or changed go in before progress is applied, so the next task dispatched is the right one.
+        applyAgentPlanChanges(checkpoints, to: product.id)
         applyPlanProgress(PlanWorkspace.completionReports(gatedReports(checkpoints, productID: product.id)), to: product.id)
         resumePausedTasks(checkpoints, in: product.id)
         applyIssueReports(issueReports, to: product.id)
