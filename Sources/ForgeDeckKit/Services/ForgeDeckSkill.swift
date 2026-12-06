@@ -89,15 +89,15 @@ public enum ForgeDeckSkill {
 
         When the person asks how to run, start, launch, or test a product, or to set up its Play button:
 
-        1. Work out what it is and how it runs from its own files (README, package scripts, Docker or compose files, Makefile, \
-        Procfile, framework config). Install what it needs and try the commands; stop what you started. Ask before changing project files.
+        1. Find the one command that launches it from its own files (README run section, package scripts, a run or build script, \
+        compose file). Start it once to check it launches, then stop it. Keep it quick: no tests, no full rebuilds, no code fixes.
         2. Write `.forgedeck/run.json` in its folder, best first:
            `{"commands": [{"label": "Start Dev Server", "kind": "web", "steps": [["npm", "install"], ["npm", "run", "dev"]], \
         "url": "http://localhost:5173", "note": "package.json dev script"}, {"label": "Run Tests", "steps": [["npm", "test"]]}]}`
            kind web, desktop, mobile, or site goes on Play; leave it out for tests and builds. Each step is a program and its \
         arguments: no shell strings, `&&`, or pipes. url is a page on this Mac. Nothing that deploys, publishes, or pushes.
         3. Run `\(tool) run check <slug>` and fix every problem it prints.
-        4. Tell the person to choose Review Run Setup… in the Play menu in \(Brand.name). Nothing is saved before that.
+        4. Tell the person to press Play in \(Brand.name): it reviews the command and runs it on Save. Nothing is saved before that.
 
         ## Leads, signups, and purchases
 
