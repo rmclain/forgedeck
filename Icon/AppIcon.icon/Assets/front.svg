@@ -1,5 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- An anvil: horn, face, waist, base. -->
-  <path d="M344 404 H770 a22 22 0 0 1 22 22 V470 a22 22 0 0 1 -22 22 H690 C664 492 650 512 646 540 L636 604 H388 L378 540 C374 512 360 492 334 492 C268 488 214 462 190 424 a12 12 0 0 1 10 -20 Z" fill="#FFFFFF"/>
-  <rect x="322" y="628" width="380" height="84" rx="24" fill="#FFFFFF"/>
+  <!-- The deck: three status bars above the anvil, glowing amber like sparks off the face. -->
+  <defs>
+    <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFE3A3"/><stop offset="1" stop-color="#FFA640"/>
+    </linearGradient>
+  </defs>
+  <rect x="352" y="296" width="150" height="44" rx="22" fill="url(#amber)"/>
+  <rect x="526" y="296" width="96" height="44" rx="22" fill="url(#amber)"/>
+  <circle cx="668" cy="318" r="22" fill="url(#amber)"/>
 </svg>
