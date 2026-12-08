@@ -4,9 +4,12 @@
 # Signing: uses SIGN_IDENTITY, else the first "Developer ID Application" identity, else the
 # first "Apple Development" identity, else ad hoc. The hardened runtime is on for every
 # identity except ad hoc.
-# Notarization: runs only with a Developer ID identity AND a notarytool keychain profile
-# named in NOTARY_PROFILE (xcrun notarytool store-credentials <name>). Otherwise it is
-# skipped and the script says so. It never claims a notarization it did not do.
+# Notarization: runs only with a Developer ID identity AND notary credentials, either
+#   an App Store Connect API key: NOTARY_KEY (path to the AuthKey_XXXX.p8 file),
+#     NOTARY_KEY_ID and NOTARY_ISSUER (the issuer UUID; leave it out for an individual key), or
+#   a notarytool keychain profile named in NOTARY_PROFILE (xcrun notarytool store-credentials <name>).
+# The API key wins when both are set. Otherwise notarization is skipped and the script says
+# so. It never claims a notarization it did not do.
 set -euo pipefail
 here=${0:A:h:h}
 name=ForgeDeck
@@ -54,8 +57,17 @@ ditto -c -k --keepParent "$folder" "$zip"
 echo "signed:    $identity"
 echo "packaged:  $zip"
 
-if [[ "$identity" == Developer\ ID\ Application* && -n "${NOTARY_PROFILE:-}" ]]; then
-  xcrun notarytool submit "$zip" --keychain-profile "$NOTARY_PROFILE" --wait
+notary=()
+if [[ -n "${NOTARY_KEY:-}" && -n "${NOTARY_KEY_ID:-}" ]]; then
+  [[ -r "$NOTARY_KEY" ]] || { echo "NOTARY_KEY is not a readable file: $NOTARY_KEY" >&2; exit 1; }
+  notary=(--key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID")
+  [[ -n "${NOTARY_ISSUER:-}" ]] && notary+=(--issuer "$NOTARY_ISSUER")
+elif [[ -n "${NOTARY_PROFILE:-}" ]]; then
+  notary=(--keychain-profile "$NOTARY_PROFILE")
+fi
+
+if [[ "$identity" == Developer\ ID\ Application* && ${#notary} -gt 0 ]]; then
+  xcrun notarytool submit "$zip" "${notary[@]}" --wait
   xcrun stapler staple "$app"
   rm -f "$zip"
   rm -rf "$folder/$name.app" && ditto "$app" "$folder/$name.app"
@@ -63,5 +75,5 @@ if [[ "$identity" == Developer\ ID\ Application* && -n "${NOTARY_PROFILE:-}" ]];
   spctl --assess --type execute --verbose "$app"
   echo "notarized: yes, stapled, repackaged"
 else
-  echo "notarized: no (needs a Developer ID Application identity and NOTARY_PROFILE). This build runs on this Mac; other Macs will block it."
+  echo "notarized: no (needs a Developer ID Application identity and NOTARY_KEY + NOTARY_KEY_ID, or NOTARY_PROFILE). This build runs on this Mac; other Macs will block it."
 fi
