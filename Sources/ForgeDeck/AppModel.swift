@@ -334,6 +334,17 @@ final class AppModel {
     var toolsVersion = 0
     /// Tools being installed in the background, by catalog id.
     var installingTools: Set<String> = []
+    /// The person closed the agent essentials card on the Overview. It doesn't come back; the Toolbox still lists them.
+    var essentialsDismissed = !Runtime.isAutomated && UserDefaults.standard.bool(forKey: "essentials.dismissed") {
+        didSet { if !Runtime.isAutomated { UserDefaults.standard.set(essentialsDismissed, forKey: "essentials.dismissed") } }
+    }
+    /// Snapshots only: the essentials to show as missing, since this Mac may have them all.
+    var essentialsMissingPreview: [String]?
+    /// The agent essentials not on this Mac.
+    var missingEssentials: [ToolSpec] {
+        if let ids = essentialsMissingPreview { return Toolbox.essentials.filter { ids.contains($0.id) } }
+        return Toolbox.missingEssentials()
+    }
     /// The skill repository being downloaded, as owner/repo.
     var fetchingSkills: String?
     /// Bumped after skills are added or removed, so the Toolbox reads the folders again.

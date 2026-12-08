@@ -95,6 +95,11 @@ enum Snapshot {
                 model.route = .product(product.id)
                 model.productTab = .plans
             })
+            shots.append(Shot(name: "overview-essentials") { model in
+                // An existing portfolio on a Mac without some of the tools skills call.
+                model.essentialsMissingPreview = ["ffmpeg", "imagemagick", "pandoc", "poppler"]
+                model.route = .overview
+            })
             shots.append(Shot(name: "product-plans-audit") { model in
                 model.planType = .security
                 model.route = .product(product.id)
@@ -587,6 +592,7 @@ enum Snapshot {
                         model.usagePanelVisible = false
                         model.toast = nil
                     }
+                    model.essentialsMissingPreview = nil
                     shot.prepare(model)
                     try? await Task.sleep(for: .seconds(shot.wait))
                     capture(to: "\(dir)/\(shot.name)-\(mode).png")

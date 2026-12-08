@@ -261,6 +261,8 @@ struct OverviewPage: View {
                 .gridProbe("header", area: "overview")
                 tiles.gridProbe("tiles", area: "overview")
                 AgentsCard()
+                // Once, for people who had products before the essentials existed: until closed or all installed.
+                if !model.essentialsDismissed, !model.missingEssentials.isEmpty { EssentialsCard(dismissible: true) }
                 attention
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: Space.xl) {

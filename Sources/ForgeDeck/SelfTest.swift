@@ -473,6 +473,15 @@ enum SelfTest {
               commands.contains { $0.id == "essentials" } == !missing.isEmpty
               && Toolbox.essentials.allSatisfy { spec in Toolbox.catalog.contains { $0.id == spec.id } },
               "missing=\(missing.map(\.id).joined(separator: ","))")
+        model.essentialsMissingPreview = ["ffmpeg"]
+        model.essentialsDismissed = false
+        let offered = !model.missingEssentials.isEmpty
+        model.essentialsDismissed = true
+        check("an existing portfolio is offered the missing essentials until the card is closed",
+              offered && model.missingEssentials.map(\.id) == ["ffmpeg"] && model.essentialsDismissed
+              && !UserDefaults.standard.bool(forKey: "essentials.dismissed"), "a test run never saves the choice")
+        model.essentialsDismissed = false
+        model.essentialsMissingPreview = nil
         let hints = Toolbox.agentHints()
         check("installed essentials are named in the agent's context", Toolbox.essentials.filter { $0.agentHint != nil && Toolbox.status($0).isUsable }
               .allSatisfy { spec in hints.contains(spec.agentHint!) })

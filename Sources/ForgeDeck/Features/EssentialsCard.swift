@@ -5,10 +5,12 @@ import SwiftUI
 /// and one button that installs it with Homebrew, or Homebrew first when it isn't here.
 struct EssentialsCard: View {
     @Environment(AppModel.self) private var model
+    /// On the Overview the card can be closed for good; on the first-run screen it can't.
+    var dismissible = false
 
     var body: some View {
         let _ = model.toolsVersion
-        let missing = Toolbox.missingEssentials()
+        let missing = model.missingEssentials
         SurfaceCard {
             VStack(alignment: .leading, spacing: Space.md) {
                 HStack(alignment: .top, spacing: Space.md) {
@@ -20,6 +22,9 @@ struct EssentialsCard: View {
                     }
                     Spacer(minLength: Space.md)
                     EssentialsButton()
+                    if dismissible {
+                        IconButton(.xmark, label: "Don't suggest these again. They stay in the Toolbox.") { model.essentialsDismissed = true }
+                    }
                 }
                 VStack(spacing: 0) {
                     ForEach(Toolbox.essentials) { spec in row(spec) }
@@ -29,11 +34,11 @@ struct EssentialsCard: View {
                 Text("Each installs with Homebrew, in the background. More tools are in the Toolbox.").kitType(.meta, Ink.text3)
             }
         }
-        .frame(maxWidth: 640)
+        .frame(maxWidth: dismissible ? .infinity : 640)
     }
 
     private func row(_ spec: ToolSpec) -> some View {
-        let status = Toolbox.status(spec)
+        let status = model.missingEssentials.contains(spec) ? .missing : Toolbox.status(spec)
         return HStack(alignment: .firstTextBaseline, spacing: Space.md) {
             Text(spec.name).kitType(.labelMedium, Ink.text).frame(width: 96, alignment: .leading) // grid: ok name column
             Text(spec.summary).kitType(.meta, Ink.text2).lineLimit(1).help(spec.why)
@@ -55,7 +60,7 @@ struct EssentialsButton: View {
 
     var body: some View {
         let _ = model.toolsVersion
-        let missing = Toolbox.missingEssentials()
+        let missing = model.missingEssentials
         let busy = missing.contains { model.installingTools.contains($0.id) }
         if !Homebrew.isInstalled {
             Button("Install Homebrew") { model.installHomebrew() }
