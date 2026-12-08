@@ -206,6 +206,8 @@ extension AppModel {
             commands.append(PaletteCommand(id: "essentials", label: Homebrew.isInstalled ? "Install Agent Essentials (ffmpeg, ImageMagick, jq…)" : "Install Homebrew",
                                            group: Brand.name, icon: .download) { self.paletteOpen = false; self.installEssentials() })
         }
+        commands.append(PaletteCommand(id: "keys-export", label: "Export Keys…", group: "Secrets", icon: .key) { self.paletteOpen = false; self.sheet = .keys(.export) })
+        commands.append(PaletteCommand(id: "keys-import", label: "Import Keys…", group: "Secrets", icon: .key) { self.paletteOpen = false; self.chooseKeysFile() })
         if LocalSite.app != nil {
             commands.append(PaletteCommand(id: "local-app", label: "Open Local (WordPress Sites)", group: "Local", icon: .globe) { self.paletteOpen = false; self.openLocalApp() })
         }
@@ -450,6 +452,7 @@ struct SheetHost: View {
                     case .blueprint(let product): BlueprintSheet(productID: product)
                     case .plan(let product, let plan): PlanSheet(productID: product, planID: plan)
                     case .groupProposals: GroupProposalsSheet()
+                    case .keys(let mode): KeysSheet(mode: mode)
                     }
                 }
                 .id(sheet.id)

@@ -134,6 +134,8 @@ enum SheetKind: Identifiable {
     case plan(productID: UUID, planID: UUID)
     /// Sidebar groups ForgeMaster or a request suggested, for the person to accept.
     case groupProposals
+    /// Export or import a passphrase-sealed keys file.
+    case keys(KeysMode)
 
     var id: String {
         switch self {
@@ -162,6 +164,7 @@ enum SheetKind: Identifiable {
         case .blueprint(let product): "blueprint-\(product)"
         case .plan(_, let plan): "plan-\(plan)"
         case .groupProposals: "group-proposals"
+        case .keys(let mode): "keys-\(mode.id)"
         }
     }
 }

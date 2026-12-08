@@ -118,7 +118,8 @@ enum SelfTest {
             await runSetupPlayChecks(model: model)
             await planEditingChecks(model: model)
             essentialsChecks(model: model)
-        localSiteChecks(model: model)
+            localSiteChecks(model: model)
+            await keysFileChecks(model: model)
             await cloneChecks(model: model)
             check("the palette never lists a secret", !model.paletteCommands {}.contains { $0.label.contains("selftest-value") })
             model.removeDemo()
@@ -467,6 +468,32 @@ enum SelfTest {
     }
 
     /// The first-run card's tools: what is missing is what the palette and the button offer to install.
+    /// A keys file carries a Keychain secret to another install: sealed, readable only by its owner, and back in the
+    /// Keychain after import.
+    private static func keysFileChecks(model: AppModel) async {
+        var draft = VariableDraft()
+        draft.key = "KEYS_SELFTEST_TOKEN"
+        draft.value = "keys-selftest-value-8c1f"
+        draft.allowedTiers = [.development]
+        check("a secret to move saves", model.saveVariable(draft) == nil)
+        guard let variable = model.portfolio.variables.first(where: { $0.key == draft.key }), let locator = variable.credential?.locator else { return }
+        let url = model.store.location.directory.appending(path: "selftest.\(KeyBundle.fileExtension)")
+        let passphrase = "harbor velvet quartz ninety"
+        let exported = await model.exportKeys(passphrase: passphrase, to: url)
+        let data = (try? Data(contentsOf: url)) ?? Data()
+        let mode = (try? FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int) ?? 0
+        check("Export Keys writes a sealed file only its owner can read", exported == nil && !data.isEmpty && mode == 0o600
+              && !String(decoding: data, as: UTF8.self).contains(draft.value) && !String(decoding: data, as: UTF8.self).contains(draft.key),
+              exported ?? "mode \(String(mode, radix: 8))")
+        try? model.keychain.delete(locator)
+        check("a wrong passphrase imports nothing", model.importKeys(url, passphrase: passphrase + "!", replace: false) != nil && !model.keychain.exists(locator))
+        check("Import Keys puts the value back in the Keychain", model.importKeys(url, passphrase: passphrase, replace: false) == nil
+              && (try? model.keychain.read(locator)) == draft.value)
+        try? model.keychain.delete(locator)
+        model.portfolio.variables.removeAll { $0.id == variable.id }
+        try? FileManager.default.removeItem(at: url)
+    }
+
     /// A plugin linked into a Local site: Play opens that site, and a site made in Local shows up without a restart.
     private static func localSiteChecks(model: AppModel) {
         var product = Product(name: "WP selftest")

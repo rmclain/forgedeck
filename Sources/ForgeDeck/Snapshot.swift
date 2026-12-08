@@ -12,6 +12,8 @@ enum Snapshot {
         var name: String
         var wait: Double = 0.7
         var prepare: @MainActor (AppModel) -> Void
+        /// Runs after the capture, to undo what only this shot needs, so later shots look as they would.
+        var cleanup: (@MainActor (AppModel) -> Void)?
     }
 
     /// Agents board rows for the screenshot: one waiting on you, one out of usage with a switch suggested, one working.
@@ -107,6 +109,11 @@ enum Snapshot {
                 }
                 model.route = .product(product.id)
                 model.productTab = .plans
+            } cleanup: { model in
+                for (id, _) in model.taskRuns {
+                    if let session = model.terminals.sessions.first(where: { $0.id == id }) { model.terminals.close(session) }
+                }
+                model.taskRuns = [:]
             })
             shots.append(Shot(name: "overview-essentials") { model in
                 // An existing portfolio on a Mac without some of the tools skills call.
@@ -162,6 +169,8 @@ enum Snapshot {
                 }
                 model.route = .product(beacon.id)
                 model.productTab = .development
+            } cleanup: { model in
+                model.update(beacon.id) { $0 = beacon }
             })
         }
         if let orbit = model.products.first(where: { $0.slug == "orbit-crm" }) {
@@ -200,6 +209,32 @@ enum Snapshot {
             },
             Shot(name: "sheet-release-channel") { model in
                 if let lumen = model.products.first(where: { $0.slug == "lumen" }) { model.sheet = .releaseChannel(lumen.id) }
+            },
+            Shot(name: "sheet-keys-export") { model in
+                // Two real (not demo) Keychain secrets, like the Leads companion token, to seal into a keys file.
+                for key in ["FORGEDECK_COMPANION_TOKEN", "STRIPE_SECRET_KEY"] where !model.portfolio.variables.contains(where: { $0.key == key }) {
+                    var draft = VariableDraft()
+                    draft.key = key
+                    draft.value = "shot-value"
+                    _ = model.saveVariable(draft)
+                }
+                model.route = .secrets
+                model.sheet = .keys(.export)
+            },
+            Shot(name: "sheet-keys-import") { model in
+                let url = model.store.location.directory.appending(path: "From Studio Mac.\(KeyBundle.fileExtension)")
+                if !FileManager.default.fileExists(atPath: url.path) {
+                    let items = ["FORGEDECK_COMPANION_TOKEN", "STRIPE_SECRET_KEY", "POSTHOG_KEY"].map { key in
+                        var variable = VariableDefinition()
+                        variable.key = key
+                        variable.isSecret = true
+                        variable.credential = .keychain()
+                        return KeyBundle.Item(variable: variable, value: "shot-value")
+                    }
+                    try? KeyBundle.seal(items, passphrase: "harbor velvet quartz ninety", rounds: 20_000).write(to: url)
+                }
+                model.route = .secrets
+                model.sheet = .keys(.importFile(url))
             },
             Shot(name: "sheet-env-proposals") { model in
                 if let lumen = model.products.first(where: { $0.slug == "lumen" }) { model.sheet = .environmentProposals(lumen.id) }
@@ -640,6 +675,7 @@ enum Snapshot {
                     shot.prepare(model)
                     try? await Task.sleep(for: .seconds(shot.wait))
                     capture(to: "\(dir)/\(shot.name)-\(mode).png")
+                    shot.cleanup?(model)
                 }
                 model.sheet = nil
                 model.paletteOpen = false
