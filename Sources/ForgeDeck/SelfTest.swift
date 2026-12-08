@@ -119,6 +119,7 @@ enum SelfTest {
             await planEditingChecks(model: model)
             essentialsChecks(model: model)
             localSiteChecks(model: model)
+            appChecks(model: model)
             await keysFileChecks(model: model)
             await cloneChecks(model: model)
             check("the palette never lists a secret", !model.paletteCommands {}.contains { $0.label.contains("selftest-value") })
@@ -468,6 +469,27 @@ enum SelfTest {
     }
 
     /// The first-run card's tools: what is missing is what the palette and the button offer to install.
+    /// An installed app's MCP server shows up in the MCP tab of a product it fits, and only once it is installed.
+    private static func appChecks(model: AppModel) {
+        let folder = model.store.location.directory.appending(path: "selftest-godot-game")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? Data("[gd_resource]".utf8).write(to: folder.appending(path: "project.godot"))
+        var product = Product(name: "Godot selftest")
+        var checkout = LocalCheckout()
+        checkout.path = folder.path
+        product.checkouts = [checkout]
+        model.installedAppsPreview = []
+        check("no Godot server while Godot is not installed", !model.mcpSuggestions(product).contains { $0.name == "godot" })
+        check("the palette offers to install a missing app", model.paletteCommands {}.contains { $0.id == "app-godot" })
+        model.installedAppsPreview = ["godot", "firefox"]
+        let names = model.mcpSuggestions(product).map(\.name)
+        check("an installed Godot adds its MCP server to a Godot game's MCP tab, and Firefox's does not", names.contains("godot") && !names.contains("firefox-devtools"),
+              names.joined(separator: ", "))
+        model.installedAppsPreview = nil
+        model.mcpSuggestionCache[product.id] = nil
+        try? FileManager.default.removeItem(at: folder)
+    }
+
     /// A keys file carries a Keychain secret to another install: sealed, readable only by its owner, and back in the
     /// Keychain after import.
     private static func keysFileChecks(model: AppModel) async {

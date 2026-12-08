@@ -189,6 +189,8 @@ enum Snapshot {
             Shot(name: "toolbox") { model in
                 // Skills are read from a folder inside the snapshot data, so the picture is the same on every Mac.
                 model.agentHome = model.store.location.directory.appending(path: "snapshot-home")
+                // The same apps count as installed on every Mac.
+                model.installedAppsPreview = ["claude-desktop", "firefox", "vscode"]
                 model.route = .toolbox
             },
             Shot(name: "sheet-skills") { model in
@@ -672,6 +674,7 @@ enum Snapshot {
                     }
                     model.essentialsMissingPreview = nil
                     model.localSitesPreview = nil
+                    model.installedAppsPreview = nil
                     shot.prepare(model)
                     try? await Task.sleep(for: .seconds(shot.wait))
                     capture(to: "\(dir)/\(shot.name)-\(mode).png")

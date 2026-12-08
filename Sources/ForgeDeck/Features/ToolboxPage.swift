@@ -154,9 +154,10 @@ struct ToolboxPage: View {
         let _ = model.toolsVersion
         let _ = model.skillsVersion
         Page {
-            PageHeader(title: "Toolbox", subtitle: "Command-line tools and agent skills that save AI tokens or check your repositories. \(Brand.name) finds them and installs them when you ask. Nothing installs on its own. Tools run against a repository from that product's page.") {
+            PageHeader(title: "Toolbox", subtitle: "Apps your agents can drive, command-line tools, and agent skills that save AI tokens or check your repositories. \(Brand.name) finds them and installs them when you ask. Nothing installs on its own. Tools run against a repository from that product's page.") {
                 IconButton(.sync, label: "Check again for installed tools and skills") { model.toolsVersion += 1; model.skillsVersion += 1; model.refreshMCP() }
             }
+            AppsSection()
             MCPSection()
             SkillsSection()
             ForEach(ToolCategory.allCases, id: \.self) { category in

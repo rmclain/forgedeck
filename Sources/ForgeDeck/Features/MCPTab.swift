@@ -19,13 +19,15 @@ extension AppModel {
     /// The folder is read once per version of the product; a refresh of the configs keeps it.
     func mcpSuggestions(_ product: Product) -> [MCPSuggestion] {
         let all: [MCPSuggestion]
-        if let cached = mcpSuggestionCache[product.id], cached.product == product {
+        let apps = installedApps
+        if let cached = mcpSuggestionCache[product.id], cached.product == product, cached.apps == apps {
             all = cached.suggestions
         } else {
             // A demo product's folder is not real: its stack alone decides, and Add stays off for it.
             let signals = MCPSuggestions.signals(folders: product.isDemo ? [] : product.checkouts.map(\.path), stack: product.stack + product.tags)
-            all = MCPSuggestions.suggestions(signals, robloxStudioInstalled: FileManager.default.isExecutableFile(atPath: MCPSuggestions.robloxStudioPath))
-            mcpSuggestionCache[product.id] = (product, all)
+            all = MCPSuggestions.suggestions(signals, robloxStudioInstalled: FileManager.default.isExecutableFile(atPath: MCPSuggestions.robloxStudioPath),
+                                             apps: MCPApps.servers(installed: apps, signals: signals))
+            mcpSuggestionCache[product.id] = (product, apps, all)
         }
         return MCPSuggestions.available(all, program: portfolio.agentProgram(for: product), loaded: mcpSessionServers(product).map(\.entry))
     }

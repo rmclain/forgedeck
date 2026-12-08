@@ -206,6 +206,12 @@ extension AppModel {
             commands.append(PaletteCommand(id: "essentials", label: Homebrew.isInstalled ? "Install Agent Essentials (ffmpeg, ImageMagick, jq…)" : "Install Homebrew",
                                            group: Brand.name, icon: .download) { self.paletteOpen = false; self.installEssentials() })
         }
+        for app in MCPApps.catalog where !installedApps.contains(app.id) {
+            commands.append(PaletteCommand(id: "app-\(app.id)", label: "\(app.installCommand == nil ? "Get" : "Install") \(app.name)", group: "Toolbox", icon: .download) {
+                self.paletteOpen = false
+                self.installApp(app)
+            })
+        }
         commands.append(PaletteCommand(id: "keys-export", label: "Export Keys…", group: "Secrets", icon: .key) { self.paletteOpen = false; self.sheet = .keys(.export) })
         commands.append(PaletteCommand(id: "keys-import", label: "Import Keys…", group: "Secrets", icon: .key) { self.paletteOpen = false; self.chooseKeysFile() })
         if LocalSite.app != nil {

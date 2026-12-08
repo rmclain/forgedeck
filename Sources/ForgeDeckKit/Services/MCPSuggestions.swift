@@ -40,6 +40,11 @@ public enum MCPSuggestions {
         public var sentry = false
         public var vercel = false
         public var hasCode = false
+        /// A game: an engine project or game libraries. Godot projects also set `godot`.
+        public var game = false
+        public var godot = false
+        /// Visual or media work: 3D, video, animation, design.
+        public var design = false
 
         public init() {}
     }
@@ -65,8 +70,10 @@ public enum MCPSuggestions {
                                       kind: .url, target: "https://mcp.vercel.com", signsIn: true)
 
     /// The catalog's servers that fit, best first. `robloxStudioInstalled` keeps the Studio server to Macs that have it.
-    public static func suggestions(_ signals: Signals, robloxStudioInstalled: Bool) -> [MCPSuggestion] {
+    /// `apps` are the servers of installed apps that fit (MCPApps.servers); each is listed once.
+    public static func suggestions(_ signals: Signals, robloxStudioInstalled: Bool, apps: [MCPSuggestion] = []) -> [MCPSuggestion] {
         var out: [MCPSuggestion] = []
+
         if signals.apple { out.append(xcode) }
         if signals.roblox, robloxStudioInstalled { out.append(roblox) }
         if signals.web { out += [playwright, devtools] }
@@ -75,6 +82,8 @@ public enum MCPSuggestions {
         if signals.sentry { out.append(sentry) }
         if signals.vercel { out.append(vercel) }
         if signals.hasCode { out.append(context7) }
+        var seen = Set(out.map(\.name))
+        for app in apps where seen.insert(app.name).inserted { out.append(app) }
         return out
     }
 
@@ -114,6 +123,9 @@ public enum MCPSuggestions {
         if words.contains("supabase") { signals.supabase = true }
         if words.contains("stripe") { signals.stripe = true }
         if words.contains("vercel") { signals.vercel = true }
+        if !words.isDisjoint(with: ["game", "games", "unity", "godot", "phaser", "three.js", "threejs", "bevy", "love2d", "pixi", "babylon", "unreal"]) { signals.game = true }
+        if words.contains("godot") { signals.godot = true }
+        if !words.isDisjoint(with: ["design", "3d", "blender", "video", "animation", "media", "figma", "motion"]) { signals.design = true }
         for folder in folders {
             let root = URL(fileURLWithPath: folder)
             func exists(_ name: String) -> Bool { fm.fileExists(atPath: root.appending(path: name).path) }
@@ -124,6 +136,8 @@ public enum MCPSuggestions {
             }
             if exists("default.project.json") || exists("aftman.toml") || exists("rokit.toml") || exists("wally.toml") { signals.roblox = true }
             if exists("vercel.json") || exists(".vercel") { signals.vercel = true }
+            if exists("project.godot") { signals.godot = true; signals.game = true }
+            if exists("ProjectSettings/ProjectVersion.txt") { signals.game = true }
             if exists("supabase/config.toml") { signals.supabase = true }
             if exists("wp-content") || exists("style.css") && exists("functions.php") { signals.web = true }
             if let data = fm.contents(atPath: root.appending(path: "package.json").path), data.count < 1_000_000,
@@ -135,6 +149,8 @@ public enum MCPSuggestions {
                 if deps.contains(where: { $0.hasPrefix("@supabase/") }) { signals.supabase = true }
                 if deps.contains("stripe") || deps.contains("@stripe/stripe-js") { signals.stripe = true }
                 if deps.contains(where: { $0.hasPrefix("@sentry/") }) { signals.sentry = true }
+                if !deps.isDisjoint(with: ["phaser", "three", "pixi.js", "@babylonjs/core", "kaplay", "kaboom", "excalibur"]) { signals.game = true }
+                if !deps.isDisjoint(with: ["remotion", "@remotion/cli", "three", "@react-three/fiber"]) { signals.design = true }
             }
         }
         return signals

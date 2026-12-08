@@ -299,7 +299,19 @@ final class AppModel {
     /// Set while a start waits for a server left from before to exit.
     var remoteWaiting = false
     @ObservationIgnored var mcpCache: [UUID: (product: Product, info: MCPProductInfo)] = [:]
-    @ObservationIgnored var mcpSuggestionCache: [UUID: (product: Product, suggestions: [MCPSuggestion])] = [:]
+    @ObservationIgnored var mcpSuggestionCache: [UUID: (product: Product, apps: Set<String>, suggestions: [MCPSuggestion])] = [:]
+    @ObservationIgnored private var installedAppsRead: (version: Int, ids: Set<String>)?
+    /// Snapshots and the self-test set which apps count as installed.
+    @ObservationIgnored var installedAppsPreview: Set<String>?
+    @ObservationIgnored var appFitsCache: (products: [Product], fits: [String: [String]])?
+    /// Toolbox apps found in Applications, read again when the Toolbox checks again or an install ends.
+    var installedApps: Set<String> {
+        if let installedAppsPreview { return installedAppsPreview }
+        if let read = installedAppsRead, read.version == toolsVersion { return read.ids }
+        let ids = Set(MCPApps.catalog.filter { MCPApps.location($0) != nil }.map(\.id))
+        installedAppsRead = (toolsVersion, ids)
+        return ids
+    }
     @ObservationIgnored var playCache: [UUID: (product: Product, sites: [LocalSite], options: [PlayOption])] = [:]
     @ObservationIgnored private var localSitesRead: (stamp: [Date?], sites: [LocalSite])?
     /// Sites made with Local, read again whenever Local changes its site list or statuses, so a site made or started
