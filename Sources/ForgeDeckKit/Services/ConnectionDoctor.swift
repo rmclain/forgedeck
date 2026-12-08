@@ -160,7 +160,7 @@ public struct ConnectionDoctor: Sendable {
     /// The local tools ForgeDeck can use.
     public func toolchain() async -> [DoctorStep] {
         var steps: [DoctorStep] = []
-        for (name, why) in [("git", "Git status and history"), ("ssh", "SSH probes"), ("gh", "optional: import a GitHub token"),
+        for (name, why) in [("git", "Git status and history"), ("ssh", "SSH probes"), ("brew", "optional: installs the agent essentials"), ("gh", "optional: import a GitHub token"),
                             ("docker", "optional: container status"), ("op", "optional: 1Password references")] {
             if let url = ExecutableLocator.find(name) {
                 steps.append(DoctorStep(name, .pass, url.path))

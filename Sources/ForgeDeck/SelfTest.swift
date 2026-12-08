@@ -116,6 +116,8 @@ enum SelfTest {
             skillChecks(model: model)
             await mcpChecks(model: model)
             await runSetupPlayChecks(model: model)
+            await planEditingChecks(model: model)
+            essentialsChecks(model: model)
             await cloneChecks(model: model)
             check("the palette never lists a secret", !model.paletteCommands {}.contains { $0.label.contains("selftest-value") })
             model.removeDemo()
@@ -460,6 +462,76 @@ enum SelfTest {
               "approved=\(saved?.isApproved == true) pending=\(model.pendingRunSetupPlay != nil) sheet=\(String(describing: model.sheet))")
         _ = await wait(10) { model.runLogs.allSatisfy { $0.task == nil || $0.exitCode != nil } }
         model.sheet = nil
+        model.remove(model.product(product.id) ?? product)
+    }
+
+    /// The first-run card's tools: what is missing is what the palette and the button offer to install.
+    private static func essentialsChecks(model: AppModel) {
+        let missing = Toolbox.missingEssentials()
+        let commands = model.paletteCommands(openSettings: {})
+        check("the agent essentials are offered when one is missing, and not when all are installed",
+              commands.contains { $0.id == "essentials" } == !missing.isEmpty
+              && Toolbox.essentials.allSatisfy { spec in Toolbox.catalog.contains { $0.id == spec.id } },
+              "missing=\(missing.map(\.id).joined(separator: ","))")
+        model.essentialsMissingPreview = ["ffmpeg"]
+        model.essentialsDismissed = false
+        let offered = !model.missingEssentials.isEmpty
+        model.essentialsDismissed = true
+        check("an existing portfolio is offered the missing essentials until the card is closed",
+              offered && model.missingEssentials.map(\.id) == ["ffmpeg"] && model.essentialsDismissed
+              && !UserDefaults.standard.bool(forKey: "essentials.dismissed"), "a test run never saves the choice")
+        model.essentialsDismissed = false
+        model.essentialsMissingPreview = nil
+        let hints = Toolbox.agentHints()
+        check("installed essentials are named in the agent's context", Toolbox.essentials.filter { $0.agentHint != nil && Toolbox.status($0).isUsable }
+              .allSatisfy { spec in hints.contains(spec.agentHint!) })
+    }
+
+    /// A plan is edited at any point: the person rewrites a step, a running task's agent adds and changes later tasks
+    /// through its checkpoint (once, and never a step the person wrote), and an audit starts a plan of its own.
+    private static func planEditingChecks(model: AppModel) async {
+        let root = FileManager.default.temporaryDirectory.appending(path: "forgedeck-planedit-\(UUID().uuidString.prefix(8))")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appending(path: "selftest-planedit")
+        let request = GenesisRequest(name: "Selftest Plan Edit", idea: "", parent: root.path, folder: "selftest-planedit", starter: GenesisStarter.find("empty"))
+        guard await model.createProject(request) == nil,
+              let product = model.products.first(where: { $0.checkouts.first?.path == folder.path }),
+              let plan = model.beginPlan("dark mode", issue: nil, in: product) else {
+            return check("a product for the plan editing checks", false)
+        }
+        let planFile = folder.appending(path: FeaturePlans.relativePath)
+        try? FileManager.default.createDirectory(at: planFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(#"{"plan": "\#(plan.id.uuidString)", "title": "Dark mode", "steps": [{"id": "1", "title": "Variables"}, {"id": "2", "title": "Palette"}, {"id": "3", "title": "Switcher"}, {"id": "4", "title": "Docs"}]}"#.utf8).write(to: planFile)
+        await model.reloadAgentFiles(model.product(product.id) ?? product)
+        guard let ready = model.plan(plan.id, in: product.id), ready.phase == .ready else { return check("the plan for the editing checks is ready", false) }
+        let edited = model.editPlanStep(ready, step: "4", title: "Docs page", detail: "Acceptance: it builds", in: model.product(product.id) ?? product)
+        let step = model.plan(plan.id, in: product.id)?.steps.first { $0.id == "4" }
+        check("the person edits a step's title and detail", edited && step?.title == "Docs page" && step?.detail == "Acceptance: it builds" && step?.editedByPerson == true)
+
+        model.updatePlan(plan.id, in: product.id) { $0.phase = .executing; $0.steps[0].doneAt = .now }
+        let running = model.plan(plan.id, in: product.id)!
+        let checkpoint = PlanWorkspace.Checkpoint(plan: plan.id, revision: PlanWorkspace.revision(running), task: "2", run: UUID(), status: .working, summary: "Palette",
+                                                  planChanges: PlanChanges(add: [.init(title: "Chart colors")],
+                                                                           edit: [.init(task: "3", detail: "Also auto"), .init(task: "4", title: "Agent docs")]))
+        let report = PlanWorkspace.Report(checkpoint: checkpoint, written: .now, checkoutPath: folder.path)
+        model.applyAgentPlanChanges([report], to: product.id)
+        let changed = model.plan(plan.id, in: product.id)
+        check("a running task's agent adds a task after it and changes a later one, but not one the person edited",
+              changed?.steps.map(\.title) == ["Variables", "Palette", "Chart colors", "Switcher", "Docs page"]
+              && changed?.steps[2].addedByTask == "2" && changed?.steps[3].detail == "Also auto" && changed?.steps[3].editedByTask == "2"
+              && model.toast?.text.contains("added task") == true,
+              changed?.steps.map(\.title).joined(separator: ", ") ?? "none")
+        let taskFile = folder.appending(path: PlanWorkspace.path(changed!) + "/tasks/" + PlanWorkspace.taskName(changed!.steps[2]))
+        model.applyAgentPlanChanges([report], to: product.id)
+        check("the agent's changes apply once, and the new task gets its task file",
+              model.plan(plan.id, in: product.id)?.steps.count == 5 && FileManager.default.fileExists(atPath: taskFile.path))
+
+        model.setProductType(.saas, for: model.product(product.id) ?? product)
+        let audit = model.beginAuditPlan(.security, focus: "Payments", in: model.product(product.id) ?? product)
+        check("a security audit starts a plan of its own that waits for the agent's findings",
+              audit?.audit == PlanReviewFocus.security.rawValue && audit?.phase == .planning && audit?.name == "Security audit"
+              && audit?.request.contains("Payments") == true && audit?.request.contains("tenant isolation") == true)
         model.remove(model.product(product.id) ?? product)
     }
 

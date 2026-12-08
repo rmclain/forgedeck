@@ -309,6 +309,8 @@ final class AppModel {
     var skipQuitConfirmation = false
     /// A recipe Play asked to approve. It runs as soon as it is saved.
     var pendingPlay: (productID: UUID, recipeID: UUID, url: String?)?
+    /// The Plans tab's plan type: nil for a feature brief, else the audit to plan from.
+    var planType: PlanReviewFocus?
     /// Play opened the run setup review. Saving a Play command there runs it at once.
     var pendingRunSetupPlay: UUID?
 
@@ -332,6 +334,17 @@ final class AppModel {
     var toolsVersion = 0
     /// Tools being installed in the background, by catalog id.
     var installingTools: Set<String> = []
+    /// The person closed the agent essentials card on the Overview. It doesn't come back; the Toolbox still lists them.
+    var essentialsDismissed = !Runtime.isAutomated && UserDefaults.standard.bool(forKey: "essentials.dismissed") {
+        didSet { if !Runtime.isAutomated { UserDefaults.standard.set(essentialsDismissed, forKey: "essentials.dismissed") } }
+    }
+    /// Snapshots only: the essentials to show as missing, since this Mac may have them all.
+    var essentialsMissingPreview: [String]?
+    /// The agent essentials not on this Mac.
+    var missingEssentials: [ToolSpec] {
+        if let ids = essentialsMissingPreview { return Toolbox.essentials.filter { ids.contains($0.id) } }
+        return Toolbox.missingEssentials()
+    }
     /// The skill repository being downloaded, as owner/repo.
     var fetchingSkills: String?
     /// Bumped after skills are added or removed, so the Toolbox reads the folders again.
@@ -606,6 +619,8 @@ final class AppModel {
         do { try PlanWorkspace.archive(checkpoints, product: latest) }
         catch { show("Could not preserve checkpoint history: \(error.localizedDescription)", isError: true) }
         planCheckpoints[product.id] = checkpoints
+        // Tasks the agent added or changed go in before progress is applied, so the next task dispatched is the right one.
+        applyAgentPlanChanges(checkpoints, to: product.id)
         applyPlanProgress(PlanWorkspace.completionReports(gatedReports(checkpoints, productID: product.id)), to: product.id)
         resumePausedTasks(checkpoints, in: product.id)
         applyIssueReports(issueReports, to: product.id)

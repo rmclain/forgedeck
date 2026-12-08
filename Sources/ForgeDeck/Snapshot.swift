@@ -95,6 +95,16 @@ enum Snapshot {
                 model.route = .product(product.id)
                 model.productTab = .plans
             })
+            shots.append(Shot(name: "overview-essentials") { model in
+                // An existing portfolio on a Mac without some of the tools skills call.
+                model.essentialsMissingPreview = ["ffmpeg", "imagemagick", "pandoc", "poppler"]
+                model.route = .overview
+            })
+            shots.append(Shot(name: "product-plans-audit") { model in
+                model.planType = .security
+                model.route = .product(product.id)
+                model.productTab = .plans
+            })
             shots.append(Shot(name: "product-plans-skills-first") { model in
                 // A new project's kickoff plan, held back while the person picks skills.
                 var plan = FeaturePlan(request: "# Subscription Desk kickoff\nBuild a subscription dashboard for small SaaS teams.")
@@ -310,6 +320,28 @@ enum Snapshot {
                 plan.critique = PlanCritique(status: .running, critic: "agy", lens: .plugin, started: model.now.addingTimeInterval(-180), focuses: [.security, .experience])
                 model.update(lumen.id) { p in
                     if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i] = plan }
+                }
+                model.sheet = nil
+                DispatchQueue.main.async { model.sheet = .plan(productID: lumen.id, planID: plan.id) }
+            },
+            Shot(name: "sheet-plan-agent-changes") { model in
+                // A running plan where task 1's agent added a task after it and changed task 3 (once: the shot runs in both modes).
+                model.planType = nil
+                guard let lumen = model.products.first(where: { $0.slug == "lumen" }),
+                      var plan = lumen.plans?.first(where: { $0.phase == .ready || $0.steps.contains { $0.addedByTask != nil } }),
+                      plan.steps.count >= 3 else { return }
+                if !plan.steps.contains(where: { $0.addedByTask != nil }) {
+                    plan.phase = .executing
+                    plan.steps[0].doneAt = .now
+                    plan.steps[0].summary = "Colors moved to CSS variables."
+                    var added = FeaturePlan.Step(id: "1a", title: "Move the chart colors to the same variables",
+                                                 detail: "Task 1 found the charts keep their own palette. Acceptance: charts follow the theme.")
+                    added.addedByTask = plan.steps[0].id
+                    plan.steps.insert(added, at: 1)
+                    plan.steps[3].editedByTask = plan.steps[0].id
+                    model.update(lumen.id) { p in
+                        if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i] = plan }
+                    }
                 }
                 model.sheet = nil
                 DispatchQueue.main.async { model.sheet = .plan(productID: lumen.id, planID: plan.id) }
@@ -560,6 +592,7 @@ enum Snapshot {
                         model.usagePanelVisible = false
                         model.toast = nil
                     }
+                    model.essentialsMissingPreview = nil
                     shot.prepare(model)
                     try? await Task.sleep(for: .seconds(shot.wait))
                     capture(to: "\(dir)/\(shot.name)-\(mode).png")
