@@ -206,6 +206,9 @@ extension AppModel {
             commands.append(PaletteCommand(id: "essentials", label: Homebrew.isInstalled ? "Install Agent Essentials (ffmpeg, ImageMagick, jq…)" : "Install Homebrew",
                                            group: Brand.name, icon: .download) { self.paletteOpen = false; self.installEssentials() })
         }
+        if LocalSite.app != nil {
+            commands.append(PaletteCommand(id: "local-app", label: "Open Local (WordPress Sites)", group: "Local", icon: .globe) { self.paletteOpen = false; self.openLocalApp() })
+        }
         commands.append(PaletteCommand(id: "doctor", label: "Run Toolchain Doctor", group: Brand.name, icon: .stethoscope) { self.paletteOpen = false; self.sheet = .doctor(.toolchain) })
         if isRemoteRunning {
             commands.append(PaletteCommand(id: "remote-show", label: "Show Forge Remote Terminal", group: "Forge Remote", icon: .remote) { self.paletteOpen = false; self.showRemoteTerminal() })

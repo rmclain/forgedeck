@@ -53,7 +53,7 @@ extension AppModel {
             if let error = saveVariable(draft) { return show("Could not save the token: \(error)", isError: true) }
             hash = LeadsSetup.hash(token)
         }
-        let site = localSites.first { $0.contains(checkout.path) }
+        let site = localSites.first { $0.contains(checkout.path) } ?? LocalSite.sites(for: product, in: localSites).first?.site
         let prompt = LeadsSetup.prompt(for: product, environment: environment, checkout: checkout, tokenVariable: key, tokenHash: hash,
                                        cli: cliCommand, localSite: site)
         startSetupAgent(product, checkout: checkout, prompt: prompt, title: "Set Up Leads", audit: "leads.setup")

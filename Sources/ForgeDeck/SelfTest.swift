@@ -118,6 +118,7 @@ enum SelfTest {
             await runSetupPlayChecks(model: model)
             await planEditingChecks(model: model)
             essentialsChecks(model: model)
+        localSiteChecks(model: model)
             await cloneChecks(model: model)
             check("the palette never lists a secret", !model.paletteCommands {}.contains { $0.label.contains("selftest-value") })
             model.removeDemo()
@@ -466,6 +467,27 @@ enum SelfTest {
     }
 
     /// The first-run card's tools: what is missing is what the palette and the button offer to install.
+    /// A plugin linked into a Local site: Play opens that site, and a site made in Local shows up without a restart.
+    private static func localSiteChecks(model: AppModel) {
+        var product = Product(name: "WP selftest")
+        var checkout = LocalCheckout()
+        checkout.path = "/Users/me/code/wp-selftest"
+        product.checkouts = [checkout]
+        var link = InstallLink()
+        link.checkoutID = checkout.id
+        link.destinationFolder = "/Users/me/Local Sites/fresh/app/public/wp-content/plugins"
+        link.linkName = "wp-selftest"
+        link.kind = .wordpressPlugin
+        product.installLinks = [link]
+        model.localSitesPreview = []
+        check("with no Local site, Play has no site to open", model.playOptions(product).isEmpty)
+        model.localSitesPreview = [LocalSite(id: "f1", name: "Fresh", path: "/Users/me/Local Sites/fresh", domain: "fresh.local", status: "halted")]
+        let url = model.playOptions(product).first?.url
+        check("a site made in Local shows up for Play without a restart", url == "http://fresh.local/wp-admin/", url ?? "none")
+        check("Play knows that site is stopped", url.flatMap { LocalSite.site(serving: $0, in: model.localSites) }?.isStopped == true)
+        model.localSitesPreview = nil
+    }
+
     private static func essentialsChecks(model: AppModel) {
         let missing = Toolbox.missingEssentials()
         let commands = model.paletteCommands(openSettings: {})

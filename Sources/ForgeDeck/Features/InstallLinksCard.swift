@@ -115,6 +115,13 @@ struct InstallLinksCard: View {
                         .menuStyle(.button).buttonStyle(.kit(.primary, compact: true)).fixedSize()
                         .help("Local WordPress sites on this Mac that do not have this \(packages.first?.1.kind == .wordpressTheme ? "theme" : "plugin") yet")
                     }
+                    if !packages.isEmpty {
+                        Button(LocalSite.app == nil ? "Get Local…" : "New Site in Local…") { model.openLocalApp() }
+                            .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo)
+                            .help(LocalSite.app == nil
+                                  ? "Local by WP Engine runs WordPress sites on this Mac. Opens its download page."
+                                  : "Opens Local. Make a site there (Create a new site); it shows up under Link into Site as soon as Local saves it.")
+                    }
                     if let checkout = product.primaryCheckout {
                         Button("Link into Folder…") { model.linkIntoFolder(product, checkout: checkout) }
                             .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo)
@@ -123,8 +130,8 @@ struct InstallLinksCard: View {
                 .padding(Space.lg)
                 ForEach(product.installLinks) { link in row(link) }
                 if product.installLinks.isEmpty && adoptable.isEmpty && !suggestions.contains(where: \.hasCopy) {
-                    Text(sites.isEmpty ? "No local WordPress site was found in ~/Local Sites, ~/Sites, or your code folders. Use Link into Folder for another location."
-                                       : "Not linked into any of the \(sites.count) local sites yet. Use Link into Site.")
+                    Text(sites.isEmpty ? "No local WordPress site was found in ~/Local Sites, ~/Sites, or your code folders. Make one with New Site in Local, or use Link into Folder for another location."
+                                       : "Not linked into any of the \(sites.count) local sites yet. Use Link into Site, then Play opens that site's admin.")
                         .kitType(.label, Ink.text2).padding(.horizontal, Space.lg).padding(.bottom, Space.md)
                 }
                 ForEach(adoptable, id: \.linkPath) { link in
@@ -152,8 +159,13 @@ struct InstallLinksCard: View {
     private func row(_ link: InstallLink) -> some View {
         let checkout = product.checkout(id: link.checkoutID)
         let state = checkout.map { InstallLinks.state(of: link, checkout: $0) } ?? .sourceMissing
+        let local = product.isDemo ? nil : model.localSites.first { $0.contains(link.destinationFolder) }
         return ActionRow(icon: .link, tone: state.tone, title: "\(link.siteName.isEmpty ? (link.destinationFolder as NSString).lastPathComponent : link.siteName) · \(link.linkName)",
-                         subtitle: detail(state, link)) {
+                         subtitle: (local.map { "\($0.domain)\($0.isStopped ? ", stopped in Local" : "") · " } ?? "") + detail(state, link)) {
+            if let local, local.isStopped {
+                Button("Start in Local") { model.openLocalApp() }.buttonStyle(.kit(.link)).fixedSize()
+                    .help("\(local.name) is stopped. Opens Local, where you start it; Play then opens its admin.")
+            }
             StatusPill(state.title, tone: state.tone)
             switch state {
             case .notLinked, .broken:

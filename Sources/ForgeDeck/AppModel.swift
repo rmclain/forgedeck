@@ -297,9 +297,20 @@ final class AppModel {
     var remoteWaiting = false
     @ObservationIgnored var mcpCache: [UUID: (product: Product, info: MCPProductInfo)] = [:]
     @ObservationIgnored var mcpSuggestionCache: [UUID: (product: Product, suggestions: [MCPSuggestion])] = [:]
-    @ObservationIgnored var playCache: [UUID: (product: Product, options: [PlayOption])] = [:]
-    /// Sites made with Local, read once at launch. Play opens a plugin's site from here.
-    @ObservationIgnored lazy var localSites: [LocalSite] = Runtime.isAutomated ? [] : LocalSite.load()
+    @ObservationIgnored var playCache: [UUID: (product: Product, sites: [LocalSite], options: [PlayOption])] = [:]
+    @ObservationIgnored private var localSitesRead: (stamp: [Date?], sites: [LocalSite])?
+    /// Sites made with Local, read again whenever Local changes its site list or statuses, so a site made or started
+    /// in Local shows up without restarting. Play opens a plugin's site from here. Snapshots set a preview.
+    @ObservationIgnored var localSitesPreview: [LocalSite]?
+    var localSites: [LocalSite] {
+        if let localSitesPreview { return localSitesPreview }
+        guard !Runtime.isAutomated else { return [] }
+        let stamp = LocalSite.stamp()
+        if let read = localSitesRead, read.stamp == stamp { return read.sites }
+        let sites = LocalSite.load()
+        localSitesRead = (stamp, sites)
+        return sites
+    }
     // Updates
     var updateStatus: UpdateCheck?
     var availableUpdate: AppRelease?

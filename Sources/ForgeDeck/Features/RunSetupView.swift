@@ -20,7 +20,7 @@ extension AppModel {
     func setUpRun(_ product: Product, checkout wanted: LocalCheckout? = nil) {
         guard !product.isDemo else { return show("\(product.name) is a demo product. There is nothing to set up.", isError: true) }
         guard let checkout = checkout(for: product, wanted) else { return }
-        let site = localSites.first { $0.contains(checkout.path) }
+        let site = localSites.first { $0.contains(checkout.path) } ?? LocalSite.sites(for: product, in: localSites).first?.site
         let prompt = RunSetup.prompt(for: product, checkout: checkout, cli: cliCommand, localSite: site)
         startSetupAgent(product, checkout: checkout, prompt: prompt, title: "Set Up Run", audit: "run.setup")
     }

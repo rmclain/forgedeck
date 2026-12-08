@@ -144,12 +144,9 @@ public enum PlayPlanner {
                 out.append(PlayOption(kind: .desktop, title: recipe.label, suggestion: recipe))
             }
         }
-        // A WordPress plugin or theme inside a Local site: open that site's admin.
-        for checkout in product.checkouts {
-            if let site = localSites.first(where: { $0.contains(checkout.path) }) {
-                let isPlugin = checkout.path.contains("/wp-content/")
-                out.append(PlayOption(kind: .site, title: "Open \(site.domain)\(isPlugin ? " Admin" : "")", url: site.url(admin: isPlugin)))
-            }
+        // A WordPress plugin or theme in a Local site, inside it or linked into it: open that site's admin.
+        for found in LocalSite.sites(for: product, in: localSites) {
+            out.append(PlayOption(kind: .site, title: "Open \(found.site.domain)\(found.isPackage ? " Admin" : "")", url: found.site.url(admin: found.isPackage)))
         }
         if !out.contains(where: { $0.kind == .site }), let developmentURL, !out.contains(where: { $0.url == developmentURL }) {
             out.append(PlayOption(kind: .site, title: "Open Local Site", url: developmentURL))
@@ -289,14 +286,54 @@ public enum DesktopProject {
 
 /// A site made with Local by WP Engine, read from its sites.json. Read only.
 public struct LocalSite: Sendable, Equatable {
+    public var id = ""
     public var name: String
     public var path: String
     public var domain: String
+    /// "running" or "halted", from Local's site-statuses.json. nil when Local hasn't recorded one.
+    public var status: String?
 
-    public init(name: String, path: String, domain: String) {
+    public init(id: String = "", name: String, path: String, domain: String, status: String? = nil) {
+        self.id = id
         self.name = name
         self.path = path
         self.domain = domain
+        self.status = status
+    }
+
+    /// Only a site Local says is halted counts as stopped: an unknown status may still be serving.
+    public var isStopped: Bool { status == "halted" }
+
+    /// The site's WordPress folder: Local keeps it in app/public.
+    public var publicFolder: String { (path as NSString).appendingPathComponent("app/public") }
+
+    /// Sites that load this product: a checkout inside the site, or an install link into it. `isPackage` is true for
+    /// a plugin or theme (open the admin), false for a checkout that is the whole site.
+    public static func sites(for product: Product, in sites: [LocalSite]) -> [(site: LocalSite, isPackage: Bool)] {
+        var out: [(site: LocalSite, isPackage: Bool)] = []
+        for checkout in product.checkouts {
+            if let site = sites.first(where: { $0.contains(checkout.path) }) { out.append((site, checkout.path.contains("/wp-content/"))) }
+        }
+        for link in product.installLinks where link.kind != .folder {
+            if let site = sites.first(where: { $0.contains(link.destinationFolder) }), !out.contains(where: { $0.site == site }) {
+                out.append((site, true))
+            }
+        }
+        return out
+    }
+
+    /// The site Play's URL belongs to, to say when it is stopped.
+    public static func site(serving url: String, in sites: [LocalSite]) -> LocalSite? {
+        guard let host = URL(string: url)?.host?.lowercased() else { return nil }
+        return sites.first { $0.domain.lowercased() == host }
+    }
+
+    public static var statusFile: URL { defaultFile.deletingLastPathComponent().appending(path: "site-statuses.json") }
+
+    /// Local by WP Engine, when it is in Applications.
+    public static var app: URL? {
+        ["/Applications/Local.app", NSHomeDirectory() + "/Applications/Local.app"]
+            .first { FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
     }
 
     public func contains(_ folder: String) -> Bool {
@@ -310,19 +347,26 @@ public struct LocalSite: Sendable, Equatable {
         URL(fileURLWithPath: NSHomeDirectory()).appending(path: "Library/Application Support/Local/sites.json")
     }
 
-    public static func parse(_ data: Data, home: String = NSHomeDirectory()) -> [LocalSite] {
+    public static func parse(_ data: Data, statuses: Data? = nil, home: String = NSHomeDirectory()) -> [LocalSite] {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
-        return root.values.compactMap { value -> LocalSite? in
+        let status = statuses.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        return root.compactMap { key, value -> LocalSite? in
             guard let site = value as? [String: Any], let path = site["path"] as? String, let domain = site["domain"] as? String,
                   !domain.isEmpty, domain.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }) else { return nil }
             let expanded = path.hasPrefix("~") ? home + path.dropFirst() : path
-            return LocalSite(name: site["name"] as? String ?? domain, path: expanded, domain: domain)
+            let id = site["id"] as? String ?? key
+            return LocalSite(id: id, name: site["name"] as? String ?? domain, path: expanded, domain: domain, status: status[id] as? String)
         }
         .sorted { $0.path.count > $1.path.count }
     }
 
-    public static func load(from file: URL = defaultFile) -> [LocalSite] {
+    public static func load(from file: URL = defaultFile, statuses: URL = statusFile) -> [LocalSite] {
         guard let data = try? Data(contentsOf: file) else { return [] }
-        return parse(data)
+        return parse(data, statuses: try? Data(contentsOf: statuses))
+    }
+
+    /// When Local last changed its site list or statuses, so a reader can load them again only when they change.
+    public static func stamp(file: URL = defaultFile, statuses: URL = statusFile) -> [Date?] {
+        [file, statuses].map { (try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate]) as? Date }
     }
 }

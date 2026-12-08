@@ -65,9 +65,10 @@ extension AppModel {
 
     /// Launch options, worked out once per version of the product. Menus ask for them on every render.
     func playOptions(_ product: Product) -> [PlayOption] {
-        if let cached = playCache[product.id], cached.product == product { return cached.options }
-        let options = PlayPlanner.options(for: product, localSites: localSites)
-        playCache[product.id] = (product, options)
+        let sites = localSites
+        if let cached = playCache[product.id], cached.product == product, cached.sites == sites { return cached.options }
+        let options = PlayPlanner.options(for: product, localSites: sites)
+        playCache[product.id] = (product, sites, options)
         return options
     }
 
@@ -87,6 +88,11 @@ extension AppModel {
             return
         }
         guard let option = wanted ?? playOptions(product).first else {
+            if product.checkouts.contains(where: { InstallLinks.package(at: $0.path) != nil }) {
+                route = .product(product.id)
+                productTab = .development
+                return show("Link \(product.name) into a local WordPress site first (Install links). Then Play opens that site's admin.")
+            }
             return show("\(Brand.name) found nothing to launch in \(product.name). Add a recipe in its Actions tab.", isError: true)
         }
         var recipeID = option.recipeID
@@ -95,6 +101,12 @@ extension AppModel {
             recipeID = suggestion.id
         }
         guard let recipeID else {
+            // A Local site that is stopped would show an error page: open Local to start it instead.
+            if let url = option.url, let site = LocalSite.site(serving: url, in: localSites), site.isStopped {
+                openLocalApp()
+                record("product.play", product: product, detail: "local.stopped")
+                return show("\(site.name) is stopped in Local. Start it there, then press Play again.")
+            }
             if let url = option.url { openLink(url) }
             record("product.play", product: product, detail: "open=\(option.title)")
             return
@@ -109,6 +121,15 @@ extension AppModel {
         run(recipe, in: current)
         record("product.play", product: current, detail: "recipe=\(recipe.label)")
         if let url = option.url { openWhenUp(url, label: recipe.label) }
+    }
+
+    /// Opens Local by WP Engine, to start a site or make a new one. Its sites show up here as soon as it saves them.
+    func openLocalApp() {
+        guard let app = LocalSite.app else {
+            openLink("https://localwp.com/")
+            return show("Local isn't installed. Its download page is open: it runs WordPress sites on this Mac.")
+        }
+        NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
     }
 
     /// Called after a recipe is saved. Runs it when Play was waiting for the approval.

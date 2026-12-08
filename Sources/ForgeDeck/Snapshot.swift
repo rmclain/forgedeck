@@ -134,6 +134,36 @@ enum Snapshot {
                 model.selectedGitHubIssues = []
             })
         }
+        if let beacon = model.products.first(where: { $0.slug == "beacon" }) {
+            shots.append(Shot(name: "product-install-links") { model in
+                // A WordPress plugin linked into a Local site that is stopped. Real folders in the data folder, not demo
+                // data, so the card shows what it shows for a real plugin.
+                let base = model.store.location.directory.appending(path: "shot-wp")
+                let plugin = base.appending(path: "code/beacon-forms"), plugins = base.appending(path: "Local Sites/beacon/app/public/wp-content/plugins")
+                try? FileManager.default.createDirectory(at: plugin, withIntermediateDirectories: true)
+                try? FileManager.default.createDirectory(at: plugins, withIntermediateDirectories: true)
+                try? Data("<?php\n/*\n * Plugin Name: Beacon Forms\n * Version: 1.4.0\n */\n".utf8).write(to: plugin.appending(path: "beacon-forms.php"))
+                try? FileManager.default.createSymbolicLink(atPath: plugins.appending(path: "beacon-forms").path, withDestinationPath: plugin.path)
+                model.localSitesPreview = [LocalSite(id: "b1", name: "Beacon", path: base.appending(path: "Local Sites/beacon").path,
+                                                     domain: "beacon.local", status: "halted")]
+                model.update(beacon.id) { product in
+                    product.isDemo = false
+                    var checkout = LocalCheckout()
+                    checkout.name = "beacon-forms"
+                    checkout.path = plugin.path
+                    product.checkouts = [checkout]
+                    var link = InstallLink()
+                    link.checkoutID = checkout.id
+                    link.destinationFolder = plugins.path
+                    link.linkName = "beacon-forms"
+                    link.kind = .wordpressPlugin
+                    link.siteName = "Beacon"
+                    product.installLinks = [link]
+                }
+                model.route = .product(beacon.id)
+                model.productTab = .development
+            })
+        }
         if let orbit = model.products.first(where: { $0.slug == "orbit-crm" }) {
             shots.append(Shot(name: "product-unknown-production") { $0.route = .product(orbit.id); $0.productTab = .development })
         }
@@ -606,6 +636,7 @@ enum Snapshot {
                         model.toast = nil
                     }
                     model.essentialsMissingPreview = nil
+                    model.localSitesPreview = nil
                     shot.prepare(model)
                     try? await Task.sleep(for: .seconds(shot.wait))
                     capture(to: "\(dir)/\(shot.name)-\(mode).png")
