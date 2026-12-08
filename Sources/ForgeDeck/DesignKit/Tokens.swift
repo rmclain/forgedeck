@@ -191,6 +191,7 @@ enum KitIcon: String {
     case key = "key"
     case check = "checkmark"
     case play = "play"
+    case pause = "pause"
     case chart = "chart.bar"
     case link = "link"
     case shield = "shield"

@@ -12,6 +12,8 @@ enum Snapshot {
         var name: String
         var wait: Double = 0.7
         var prepare: @MainActor (AppModel) -> Void
+        /// Runs after the capture, to undo what only this shot needs, so later shots look as they would.
+        var cleanup: (@MainActor (AppModel) -> Void)?
     }
 
     /// Agents board rows for the screenshot: one waiting on you, one out of usage with a switch suggested, one working.
@@ -75,10 +77,16 @@ enum Snapshot {
             })
             shots.append(Shot(name: "product-plans-executing") { model in
                 // The ready demo plan, running: step 1 done, step 2 working, step 3's checkpoint unreadable.
-                guard var plan = (model.product(product.id)?.plans ?? []).first(where: { $0.phase == .ready }), plan.steps.count >= 3 else { return }
+                guard var plan = (model.product(product.id)?.plans ?? []).first(where: { $0.phase == .ready || $0.phase == .executing }),
+                      plan.steps.count >= 3 else { return }
                 plan.phase = .executing
                 plan.steps[0].doneAt = .now
                 plan.steps[0].summary = "Colors moved to CSS variables."
+                // Its check passed: a small Checked mark in the row, not a line under it.
+                var gate = TaskGate(run: UUID())
+                gate.verify = .passed
+                gate.verifySummary = "Run Tests passed"
+                plan.steps[0].gate = gate
                 model.update(product.id) { p in
                     if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i] = plan }
                 }
@@ -92,8 +100,20 @@ enum Snapshot {
                 model.planCheckpointProblems[product.id] = [.init(plan: plan.id, task: plan.steps[2].id,
                                                                    problem: "task-\(plan.steps[2].id).json is not in the checkpoint format: \"revision\" is missing.",
                                                                    written: .now)]
+                // Step 2 runs in a terminal here, so it offers Pause.
+                if let idle = TerminalLaunch.command(["/bin/sleep", "30"], kind: .agent, title: "Task: \(plan.steps[1].title)", in: NSTemporaryDirectory()) {
+                    let session = model.terminals.open(idle, productID: product.id, checkoutID: nil)
+                    model.taskRuns[session.id] = TaskRun(productID: product.id, planID: plan.id, stepID: plan.steps[1].id, program: "claude",
+                                                         run: working.run, sessionID: session.id)
+                    model.terminals.isVisible = false
+                }
                 model.route = .product(product.id)
                 model.productTab = .plans
+            } cleanup: { model in
+                for (id, _) in model.taskRuns {
+                    if let session = model.terminals.sessions.first(where: { $0.id == id }) { model.terminals.close(session) }
+                }
+                model.taskRuns = [:]
             })
             shots.append(Shot(name: "overview-essentials") { model in
                 // An existing portfolio on a Mac without some of the tools skills call.
@@ -121,6 +141,38 @@ enum Snapshot {
                 model.selectedGitHubIssues = []
             })
         }
+        if let beacon = model.products.first(where: { $0.slug == "beacon" }) {
+            shots.append(Shot(name: "product-install-links") { model in
+                // A WordPress plugin linked into a Local site that is stopped. Real folders in the data folder, not demo
+                // data, so the card shows what it shows for a real plugin.
+                let base = model.store.location.directory.appending(path: "shot-wp")
+                let plugin = base.appending(path: "code/beacon-forms"), plugins = base.appending(path: "Local Sites/beacon/app/public/wp-content/plugins")
+                try? FileManager.default.createDirectory(at: plugin, withIntermediateDirectories: true)
+                try? FileManager.default.createDirectory(at: plugins, withIntermediateDirectories: true)
+                try? Data("<?php\n/*\n * Plugin Name: Beacon Forms\n * Version: 1.4.0\n */\n".utf8).write(to: plugin.appending(path: "beacon-forms.php"))
+                try? FileManager.default.createSymbolicLink(atPath: plugins.appending(path: "beacon-forms").path, withDestinationPath: plugin.path)
+                model.localSitesPreview = [LocalSite(id: "b1", name: "Beacon", path: base.appending(path: "Local Sites/beacon").path,
+                                                     domain: "beacon.local", status: "halted")]
+                model.update(beacon.id) { product in
+                    product.isDemo = false
+                    var checkout = LocalCheckout()
+                    checkout.name = "beacon-forms"
+                    checkout.path = plugin.path
+                    product.checkouts = [checkout]
+                    var link = InstallLink()
+                    link.checkoutID = checkout.id
+                    link.destinationFolder = plugins.path
+                    link.linkName = "beacon-forms"
+                    link.kind = .wordpressPlugin
+                    link.siteName = "Beacon"
+                    product.installLinks = [link]
+                }
+                model.route = .product(beacon.id)
+                model.productTab = .development
+            } cleanup: { model in
+                model.update(beacon.id) { $0 = beacon }
+            })
+        }
         if let orbit = model.products.first(where: { $0.slug == "orbit-crm" }) {
             shots.append(Shot(name: "product-unknown-production") { $0.route = .product(orbit.id); $0.productTab = .development })
         }
@@ -137,6 +189,8 @@ enum Snapshot {
             Shot(name: "toolbox") { model in
                 // Skills are read from a folder inside the snapshot data, so the picture is the same on every Mac.
                 model.agentHome = model.store.location.directory.appending(path: "snapshot-home")
+                // The same apps count as installed on every Mac.
+                model.installedAppsPreview = ["claude-desktop", "firefox", "vscode"]
                 model.route = .toolbox
             },
             Shot(name: "sheet-skills") { model in
@@ -157,6 +211,32 @@ enum Snapshot {
             },
             Shot(name: "sheet-release-channel") { model in
                 if let lumen = model.products.first(where: { $0.slug == "lumen" }) { model.sheet = .releaseChannel(lumen.id) }
+            },
+            Shot(name: "sheet-keys-export") { model in
+                // Two real (not demo) Keychain secrets, like the Leads companion token, to seal into a keys file.
+                for key in ["FORGEDECK_COMPANION_TOKEN", "STRIPE_SECRET_KEY"] where !model.portfolio.variables.contains(where: { $0.key == key }) {
+                    var draft = VariableDraft()
+                    draft.key = key
+                    draft.value = "shot-value"
+                    _ = model.saveVariable(draft)
+                }
+                model.route = .secrets
+                model.sheet = .keys(.export)
+            },
+            Shot(name: "sheet-keys-import") { model in
+                let url = model.store.location.directory.appending(path: "From Studio Mac.\(KeyBundle.fileExtension)")
+                if !FileManager.default.fileExists(atPath: url.path) {
+                    let items = ["FORGEDECK_COMPANION_TOKEN", "STRIPE_SECRET_KEY", "POSTHOG_KEY"].map { key in
+                        var variable = VariableDefinition()
+                        variable.key = key
+                        variable.isSecret = true
+                        variable.credential = .keychain()
+                        return KeyBundle.Item(variable: variable, value: "shot-value")
+                    }
+                    try? KeyBundle.seal(items, passphrase: "harbor velvet quartz ninety", rounds: 20_000).write(to: url)
+                }
+                model.route = .secrets
+                model.sheet = .keys(.importFile(url))
             },
             Shot(name: "sheet-env-proposals") { model in
                 if let lumen = model.products.first(where: { $0.slug == "lumen" }) { model.sheet = .environmentProposals(lumen.id) }
@@ -593,9 +673,12 @@ enum Snapshot {
                         model.toast = nil
                     }
                     model.essentialsMissingPreview = nil
+                    model.localSitesPreview = nil
+                    model.installedAppsPreview = nil
                     shot.prepare(model)
                     try? await Task.sleep(for: .seconds(shot.wait))
                     capture(to: "\(dir)/\(shot.name)-\(mode).png")
+                    shot.cleanup?(model)
                 }
                 model.sheet = nil
                 model.paletteOpen = false

@@ -159,6 +159,7 @@ extension AppModel {
             guard let session = terminals.sessions.first(where: { $0.id == id }) else {
                 // The person or the plan closed it.
                 taskRuns[id] = nil
+                pausedTasks.remove(id)
                 agentStates[id] = nil
                 overseerSuggestions[id] = nil
                 tailStamps[id] = nil
@@ -223,7 +224,7 @@ extension AppModel {
 
     private func reactToStates(_ now: Date) async {
         for (id, status) in agentStates {
-            guard let run = taskRuns[id] else { continue }
+            guard let run = taskRuns[id], !pausedTasks.contains(id) else { continue }
             switch status.state {
             case .outOfUsage(let reset): await handleLimit(run, resetsAt: reset, now: now)
             case .waitingOnYou(let question): await answerIfKnown(run, question: question)
@@ -231,6 +232,45 @@ extension AppModel {
             default: break
             }
         }
+    }
+
+    // MARK: Pause and resume
+
+    /// The terminal running the plan's current task, while it runs.
+    func runningTask(_ plan: FeaturePlan) -> (run: TaskRun, session: TerminalSession)? {
+        for run in taskRuns.values where run.planID == plan.id {
+            if let session = terminals.sessions.first(where: { $0.id == run.sessionID }), session.isRunning { return (run, session) }
+        }
+        return nil
+    }
+
+    func isTaskPaused(_ plan: FeaturePlan) -> Bool {
+        runningTask(plan).map { pausedTasks.contains($0.session.id) } ?? false
+    }
+
+    /// Stops the agent's current turn, as Esc does in its terminal. Its session and context stay open for Resume.
+    func pauseTask(_ plan: FeaturePlan, in product: Product) {
+        guard !product.isDemo, let (run, session) = runningTask(plan) else {
+            return show("That task isn't running in a terminal here.", isError: true)
+        }
+        session.send(TaskPause.interrupt)
+        pausedTasks.insert(session.id)
+        record("plan.task.pause", product: product, detail: "task=\(run.stepID)")
+        show("Paused task \(run.stepID). \(AgentCatalog.name(run.program)) stopped where it was and waits at its prompt. Resume tells it to carry on.")
+    }
+
+    func resumeTask(_ plan: FeaturePlan, in product: Product) {
+        guard !product.isDemo, let (run, session) = runningTask(plan) else {
+            return show("That task isn't running in a terminal here. Use Restart to pick it up in a fresh session.", isError: true)
+        }
+        pausedTasks.remove(session.id)
+        session.view.pasteText(TaskPause.resumeLine(task: run.stepID))
+        Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            session.send("\r")
+        }
+        record("plan.task.resume.manual", product: product, detail: "task=\(run.stepID)")
+        show("Resumed task \(run.stepID).")
     }
 
     // MARK: Out of usage

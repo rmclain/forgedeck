@@ -164,6 +164,10 @@ struct SettingsView: View {
                             Button("Import…") { model.importConfiguration() }
                         }
                     }
+                    LabeledContent("Keys") {
+                        Text("The configuration export leaves secrets out. Move them with Secrets Vault › Move Keys, sealed with a passphrase.")
+                            .foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                    }
                     LabeledContent("Cached observations") { Button("Clear Cache") { model.clearCache() } }
                     LabeledContent("Demo products") {
                         HStack {

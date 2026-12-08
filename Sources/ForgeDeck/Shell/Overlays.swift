@@ -56,6 +56,14 @@ extension AppModel {
                 self.route = .product(product.id)
                 self.productTab = .plans
             })
+            for plan in product.plans ?? [] where runningTask(plan) != nil {
+                let paused = isTaskPaused(plan)
+                commands.append(PaletteCommand(id: "pause-\(plan.id)", label: "\(paused ? "Resume" : "Pause") Task · \(plan.name)", group: "Plans",
+                                               icon: paused ? .play : .pause) {
+                    self.paletteOpen = false
+                    if paused { self.resumeTask(plan, in: product) } else { self.pauseTask(plan, in: product) }
+                })
+            }
             commands.append(PaletteCommand(id: "memory-\(product.id)", label: "Memory · \(product.name)", group: "Memory", icon: .memory) {
                 self.paletteOpen = false
                 self.route = .product(product.id)
@@ -197,6 +205,17 @@ extension AppModel {
         if !Toolbox.missingEssentials().isEmpty {
             commands.append(PaletteCommand(id: "essentials", label: Homebrew.isInstalled ? "Install Agent Essentials (ffmpeg, ImageMagick, jq…)" : "Install Homebrew",
                                            group: Brand.name, icon: .download) { self.paletteOpen = false; self.installEssentials() })
+        }
+        for app in MCPApps.catalog where !installedApps.contains(app.id) {
+            commands.append(PaletteCommand(id: "app-\(app.id)", label: "\(app.installCommand == nil ? "Get" : "Install") \(app.name)", group: "Toolbox", icon: .download) {
+                self.paletteOpen = false
+                self.installApp(app)
+            })
+        }
+        commands.append(PaletteCommand(id: "keys-export", label: "Export Keys…", group: "Secrets", icon: .key) { self.paletteOpen = false; self.sheet = .keys(.export) })
+        commands.append(PaletteCommand(id: "keys-import", label: "Import Keys…", group: "Secrets", icon: .key) { self.paletteOpen = false; self.chooseKeysFile() })
+        if LocalSite.app != nil {
+            commands.append(PaletteCommand(id: "local-app", label: "Open Local (WordPress Sites)", group: "Local", icon: .globe) { self.paletteOpen = false; self.openLocalApp() })
         }
         commands.append(PaletteCommand(id: "doctor", label: "Run Toolchain Doctor", group: Brand.name, icon: .stethoscope) { self.paletteOpen = false; self.sheet = .doctor(.toolchain) })
         if isRemoteRunning {
@@ -439,6 +458,7 @@ struct SheetHost: View {
                     case .blueprint(let product): BlueprintSheet(productID: product)
                     case .plan(let product, let plan): PlanSheet(productID: product, planID: plan)
                     case .groupProposals: GroupProposalsSheet()
+                    case .keys(let mode): KeysSheet(mode: mode)
                     }
                 }
                 .id(sheet.id)

@@ -879,7 +879,7 @@ extension AppModel {
     func exportConfiguration() {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "forgedeck-export.json"
-        panel.message = "Secrets are not exported. Each credential becomes a placeholder to fill in again."
+        panel.message = "Secrets are not exported. Each credential becomes a placeholder. Move the values with Export Keys in the Secrets Vault."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try PortfolioExporter.export(portfolio).write(to: url, options: .atomic)

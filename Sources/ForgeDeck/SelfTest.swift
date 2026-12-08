@@ -118,6 +118,9 @@ enum SelfTest {
             await runSetupPlayChecks(model: model)
             await planEditingChecks(model: model)
             essentialsChecks(model: model)
+            localSiteChecks(model: model)
+            appChecks(model: model)
+            await keysFileChecks(model: model)
             await cloneChecks(model: model)
             check("the palette never lists a secret", !model.paletteCommands {}.contains { $0.label.contains("selftest-value") })
             model.removeDemo()
@@ -466,6 +469,74 @@ enum SelfTest {
     }
 
     /// The first-run card's tools: what is missing is what the palette and the button offer to install.
+    /// An installed app's MCP server shows up in the MCP tab of a product it fits, and only once it is installed.
+    private static func appChecks(model: AppModel) {
+        let folder = model.store.location.directory.appending(path: "selftest-godot-game")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? Data("[gd_resource]".utf8).write(to: folder.appending(path: "project.godot"))
+        var product = Product(name: "Godot selftest")
+        var checkout = LocalCheckout()
+        checkout.path = folder.path
+        product.checkouts = [checkout]
+        model.installedAppsPreview = []
+        check("no Godot server while Godot is not installed", !model.mcpSuggestions(product).contains { $0.name == "godot" })
+        check("the palette offers to install a missing app", model.paletteCommands {}.contains { $0.id == "app-godot" })
+        model.installedAppsPreview = ["godot", "firefox"]
+        let names = model.mcpSuggestions(product).map(\.name)
+        check("an installed Godot adds its MCP server to a Godot game's MCP tab, and Firefox's does not", names.contains("godot") && !names.contains("firefox-devtools"),
+              names.joined(separator: ", "))
+        model.installedAppsPreview = nil
+        model.mcpSuggestionCache[product.id] = nil
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// A keys file carries a Keychain secret to another install: sealed, readable only by its owner, and back in the
+    /// Keychain after import.
+    private static func keysFileChecks(model: AppModel) async {
+        var draft = VariableDraft()
+        draft.key = "KEYS_SELFTEST_TOKEN"
+        draft.value = "keys-selftest-value-8c1f"
+        draft.allowedTiers = [.development]
+        check("a secret to move saves", model.saveVariable(draft) == nil)
+        guard let variable = model.portfolio.variables.first(where: { $0.key == draft.key }), let locator = variable.credential?.locator else { return }
+        let url = model.store.location.directory.appending(path: "selftest.\(KeyBundle.fileExtension)")
+        let passphrase = "harbor velvet quartz ninety"
+        let exported = await model.exportKeys(passphrase: passphrase, to: url)
+        let data = (try? Data(contentsOf: url)) ?? Data()
+        let mode = (try? FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int) ?? 0
+        check("Export Keys writes a sealed file only its owner can read", exported == nil && !data.isEmpty && mode == 0o600
+              && !String(decoding: data, as: UTF8.self).contains(draft.value) && !String(decoding: data, as: UTF8.self).contains(draft.key),
+              exported ?? "mode \(String(mode, radix: 8))")
+        try? model.keychain.delete(locator)
+        check("a wrong passphrase imports nothing", model.importKeys(url, passphrase: passphrase + "!", replace: false) != nil && !model.keychain.exists(locator))
+        check("Import Keys puts the value back in the Keychain", model.importKeys(url, passphrase: passphrase, replace: false) == nil
+              && (try? model.keychain.read(locator)) == draft.value)
+        try? model.keychain.delete(locator)
+        model.portfolio.variables.removeAll { $0.id == variable.id }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// A plugin linked into a Local site: Play opens that site, and a site made in Local shows up without a restart.
+    private static func localSiteChecks(model: AppModel) {
+        var product = Product(name: "WP selftest")
+        var checkout = LocalCheckout()
+        checkout.path = "/Users/me/code/wp-selftest"
+        product.checkouts = [checkout]
+        var link = InstallLink()
+        link.checkoutID = checkout.id
+        link.destinationFolder = "/Users/me/Local Sites/fresh/app/public/wp-content/plugins"
+        link.linkName = "wp-selftest"
+        link.kind = .wordpressPlugin
+        product.installLinks = [link]
+        model.localSitesPreview = []
+        check("with no Local site, Play has no site to open", model.playOptions(product).isEmpty)
+        model.localSitesPreview = [LocalSite(id: "f1", name: "Fresh", path: "/Users/me/Local Sites/fresh", domain: "fresh.local", status: "halted")]
+        let url = model.playOptions(product).first?.url
+        check("a site made in Local shows up for Play without a restart", url == "http://fresh.local/wp-admin/", url ?? "none")
+        check("Play knows that site is stopped", url.flatMap { LocalSite.site(serving: $0, in: model.localSites) }?.isStopped == true)
+        model.localSitesPreview = nil
+    }
+
     private static func essentialsChecks(model: AppModel) {
         let missing = Toolbox.missingEssentials()
         let commands = model.paletteCommands(openSettings: {})
@@ -829,6 +900,22 @@ enum SelfTest {
             }
         } else {
             check("a task session for the checkpoint poll", false)
+        }
+
+        // Pause presses Esc in the task's terminal and the overseer leaves it alone; Resume types the carry-on line.
+        if let catLaunch = TerminalLaunch.command(["/bin/cat"], kind: .agent, title: "Task: Pause · Selftest", in: folder.path) {
+            let session = model.terminals.open(catLaunch, productID: product.id, checkoutID: product.primaryCheckout?.id)
+            model.taskRuns[session.id] = TaskRun(productID: product.id, planID: plan.id, stepID: "1", program: "claude", run: UUID(), sessionID: session.id)
+            try? await Task.sleep(for: .milliseconds(400))
+            model.pauseTask(current()!, in: model.product(product.id) ?? product)
+            let escaped = await wait(5) { session.text.contains("^[") }
+            check("Pause sends Esc to the running task and marks it paused", model.isTaskPaused(current()!) && escaped, session.text)
+            model.resumeTask(current()!, in: model.product(product.id) ?? product)
+            let resumed = await wait(5) { session.text.contains("Resume task 1 where you stopped") }
+            check("Resume tells the agent to carry on in the same session", !model.isTaskPaused(current()!) && resumed, session.text)
+            model.terminals.close(session)
+            await model.superviseTick()
+            check("a closed task forgets its pause", model.pausedTasks.isEmpty && model.runningTask(current()!) == nil)
         }
 
         // The check command runs before a reported task counts.

@@ -670,6 +670,12 @@ struct SecretsPage: View {
             AdaptiveColumns {
                 VStack(alignment: .leading, spacing: 0) {
                     CardHeader(title: "Variables", subtitle: "\(variables.count)") {
+                        Menu("Move Keys") {
+                            Button("Export Keys…") { model.sheet = .keys(.export) }
+                            Button("Import Keys…") { model.chooseKeysFile() }
+                        }
+                        .menuStyle(.button).buttonStyle(.kit(.secondary, compact: true)).fixedSize()
+                        .help("Seal this Mac's Keychain secrets into a passphrase-protected file, or import one from another \(Brand.name)")
                         Button("Add Variable") { model.sheet = .variable(VariableDraft()) }.buttonStyle(.kit(.secondary, compact: true))
                     }
                     .padding(Space.lg)

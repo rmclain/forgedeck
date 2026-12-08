@@ -730,7 +730,18 @@ struct PlanRows: View {
                         if step.id == next, !step.isDone, let agent = step.agent {
                             Text(AgentCatalog.name(agent)).kitType(.meta, Ink.text3).lineLimit(1).fixedSize()
                         }
-                        Text(status.words).kitType(.meta, Ink.tone(status.tone)).lineLimit(1).fixedSize()
+                        if step.isDone, let gate = step.gate, gate.allPassed, let line = gate.line {
+                            HStack(spacing: Space.xs) {
+                                Icon(.check, size: 9)
+                                Text("Checked")
+                            }
+                            .kitType(.meta, Ink.text3).fixedSize()
+                            .help(line)
+                            .accessibilityLabel("Checked: \(line)")
+                        }
+                        let paused = step.id == next && !step.isDone && model.isTaskPaused(plan)
+                        Text(paused ? "Paused by you" : status.words)
+                            .kitType(.meta, paused ? Ink.text2 : Ink.tone(status.tone)).lineLimit(1).fixedSize()
                         if step.id == next, step.gate?.verify == .failed, !step.isDone {
                             Button("Send Back") { model.sendBackFailedCheck(plan, step: step, in: product) }
                                 .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
@@ -746,6 +757,17 @@ struct PlanRows: View {
                                 .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
                                 .help("Start a fresh agent session for task \(step.id)")
                         } else if step.id == next {
+                            if model.runningTask(plan) != nil {
+                                if paused {
+                                    Button("Resume") { model.resumeTask(plan, in: product) }
+                                        .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                                        .help("Tell task \(step.id)'s agent to carry on where it stopped, in the same session")
+                                } else {
+                                    Button("Pause") { model.pauseTask(plan, in: product) }
+                                        .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                                        .help("Stop task \(step.id)'s agent where it is, as Esc does in its terminal. Its session stays open; Resume carries on.")
+                                }
+                            }
                             Button("Restart") { model.restartPlanTask(plan, in: product) }
                                 .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
                                 .help("Close task \(step.id)'s terminal and pick the task up again in a fresh session, from its checkpoint. Use it when the agent's context is full.")
@@ -766,8 +788,10 @@ struct PlanRows: View {
         .padding(.top, Space.xs)
     }
 
-    /// The task's check and review, else the overseer's latest note on it.
+    /// The task's check and review, else the overseer's latest note on it. Checks that all passed show as a mark
+    /// in the row instead, so a finished plan reads as one line per task.
     private func overseerLine(_ step: FeaturePlan.Step) -> String? {
+        if step.isDone, step.gate?.allPassed == true { return nil }
         if let gate = step.gate?.line { return gate }
         if step.reviewOf != nil, !step.isDone { return "Added by the review of task \(step.reviewOf ?? "")" }
         guard !step.isDone, let last = step.overseerNotes?.last else { return nil }

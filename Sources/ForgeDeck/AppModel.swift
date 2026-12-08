@@ -134,6 +134,8 @@ enum SheetKind: Identifiable {
     case plan(productID: UUID, planID: UUID)
     /// Sidebar groups ForgeMaster or a request suggested, for the person to accept.
     case groupProposals
+    /// Export or import a passphrase-sealed keys file.
+    case keys(KeysMode)
 
     var id: String {
         switch self {
@@ -162,6 +164,7 @@ enum SheetKind: Identifiable {
         case .blueprint(let product): "blueprint-\(product)"
         case .plan(_, let plan): "plan-\(plan)"
         case .groupProposals: "group-proposals"
+        case .keys(let mode): "keys-\(mode.id)"
         }
     }
 }
@@ -296,10 +299,33 @@ final class AppModel {
     /// Set while a start waits for a server left from before to exit.
     var remoteWaiting = false
     @ObservationIgnored var mcpCache: [UUID: (product: Product, info: MCPProductInfo)] = [:]
-    @ObservationIgnored var mcpSuggestionCache: [UUID: (product: Product, suggestions: [MCPSuggestion])] = [:]
-    @ObservationIgnored var playCache: [UUID: (product: Product, options: [PlayOption])] = [:]
-    /// Sites made with Local, read once at launch. Play opens a plugin's site from here.
-    @ObservationIgnored lazy var localSites: [LocalSite] = Runtime.isAutomated ? [] : LocalSite.load()
+    @ObservationIgnored var mcpSuggestionCache: [UUID: (product: Product, apps: Set<String>, suggestions: [MCPSuggestion])] = [:]
+    @ObservationIgnored private var installedAppsRead: (version: Int, ids: Set<String>)?
+    /// Snapshots and the self-test set which apps count as installed.
+    @ObservationIgnored var installedAppsPreview: Set<String>?
+    @ObservationIgnored var appFitsCache: (products: [Product], fits: [String: [String]])?
+    /// Toolbox apps found in Applications, read again when the Toolbox checks again or an install ends.
+    var installedApps: Set<String> {
+        if let installedAppsPreview { return installedAppsPreview }
+        if let read = installedAppsRead, read.version == toolsVersion { return read.ids }
+        let ids = Set(MCPApps.catalog.filter { MCPApps.location($0) != nil }.map(\.id))
+        installedAppsRead = (toolsVersion, ids)
+        return ids
+    }
+    @ObservationIgnored var playCache: [UUID: (product: Product, sites: [LocalSite], options: [PlayOption])] = [:]
+    @ObservationIgnored private var localSitesRead: (stamp: [Date?], sites: [LocalSite])?
+    /// Sites made with Local, read again whenever Local changes its site list or statuses, so a site made or started
+    /// in Local shows up without restarting. Play opens a plugin's site from here. Snapshots set a preview.
+    @ObservationIgnored var localSitesPreview: [LocalSite]?
+    var localSites: [LocalSite] {
+        if let localSitesPreview { return localSitesPreview }
+        guard !Runtime.isAutomated else { return [] }
+        let stamp = LocalSite.stamp()
+        if let read = localSitesRead, read.stamp == stamp { return read.sites }
+        let sites = LocalSite.load()
+        localSitesRead = (stamp, sites)
+        return sites
+    }
     // Updates
     var updateStatus: UpdateCheck?
     var availableUpdate: AppRelease?
@@ -376,6 +402,8 @@ final class AppModel {
     var now = Date.now
     // Overseer: the plan tasks running in terminals here, what each is doing, and what the overseer did about it.
     var taskRuns: [UUID: TaskRun] = [:]
+    /// Task terminals the person paused, by session. The overseer leaves them alone until Resume.
+    var pausedTasks: Set<UUID> = []
     /// Every other agent running in a terminal here (Start Agent, setup agents, Forge Remote, an agent typed into a
     /// shell), by session, with its program. The overseer reads these terminals itself.
     var agentSessions: [UUID: String] = [:]

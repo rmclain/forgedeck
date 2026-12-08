@@ -31,7 +31,12 @@ struct EssentialsCard: View {
                 }
                 .background(Ink.panel, in: RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous).strokeBorder(Ink.line, lineWidth: Metric.hairline))
-                Text("Each installs with Homebrew, in the background. More tools are in the Toolbox.").kitType(.meta, Ink.text3)
+                HStack(spacing: Space.sm) {
+                    Text("Each installs with Homebrew, in the background. Apps agents can drive, like Blender, Firefox, Figma, and Godot, are in the Toolbox.")
+                        .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: Space.sm)
+                    Button("Browse Apps") { model.go(.toolbox) }.buttonStyle(.kit(.link)).fixedSize()
+                }
             }
         }
         .frame(maxWidth: dismissible ? .infinity : 640)

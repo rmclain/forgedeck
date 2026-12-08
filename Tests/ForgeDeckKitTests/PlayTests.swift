@@ -153,6 +153,40 @@ import Testing
         #expect(options[0].recipeID == nil && options[0].suggestion == nil)
     }
 
+    @Test func aPluginLinkedIntoALocalSiteOpensThatSiteAdmin() {
+        var product = Product(name: "Plugin")
+        var checkout = LocalCheckout()
+        checkout.path = "/Users/me/code/my-plugin"
+        product.checkouts = [checkout]
+        let site = LocalSite(id: "a1", name: "Shop", path: "/Users/me/Local Sites/shopsite", domain: "shopsite.local", status: "running")
+        #expect(PlayPlanner.options(for: product, localSites: [site]).isEmpty, "not linked yet")
+        var link = InstallLink()
+        link.checkoutID = checkout.id
+        link.destinationFolder = "/Users/me/Local Sites/shopsite/app/public/wp-content/plugins"
+        link.linkName = "my-plugin"
+        link.kind = .wordpressPlugin
+        product.installLinks = [link]
+        let options = PlayPlanner.options(for: product, localSites: [site])
+        #expect(options.map(\.url) == ["http://shopsite.local/wp-admin/"])
+        #expect(LocalSite.site(serving: options[0].url ?? "", in: [site]) == site)
+        link.kind = .folder
+        product.installLinks = [link]
+        #expect(PlayPlanner.options(for: product, localSites: [site]).isEmpty, "a plain folder link is not a WordPress package")
+    }
+
+    @Test func localSiteStatusesComeFromLocalsOwnFile() {
+        let sites = Data(#"{"a1":{"id":"a1","name":"Shop","path":"~/Local Sites/shop","domain":"shop.local"},"b2":{"id":"b2","name":"Blog","path":"~/Local Sites/blog","domain":"blog.local"},"c3":{"id":"c3","name":"New","path":"~/Local Sites/new","domain":"new.local"}}"#.utf8)
+        let statuses = Data(#"{"a1":"running","b2":"halted"}"#.utf8)
+        let parsed = LocalSite.parse(sites, statuses: statuses, home: "/Users/me")
+        let byName = Dictionary(uniqueKeysWithValues: parsed.map { ($0.name, $0) })
+        #expect(byName["Shop"]?.isStopped == false)
+        #expect(byName["Blog"]?.isStopped == true)
+        #expect(byName["New"]?.isStopped == false, "no status yet: not called stopped")
+        #expect(byName["Shop"]?.path == "/Users/me/Local Sites/shop")
+        #expect(byName["Shop"]?.publicFolder == "/Users/me/Local Sites/shop/app/public")
+        #expect(LocalSite.parse(sites, home: "/Users/me").count == 3, "statuses are optional")
+    }
+
     @Test func desktopAppsGetAnUnapprovedLaunchSuggestion() throws {
         let swift = try project(["Package.swift": "let p = Package(targets: [.executableTarget(name: \"App\")])"])
         let mac = try project(["Package.swift": "executableTarget", "build.sh": "if [[ $1 == --open ]]; then open; fi"])
