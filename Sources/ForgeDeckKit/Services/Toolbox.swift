@@ -6,10 +6,11 @@ import Foundation
 // and confirm the command. Each action is an argument array; nothing goes through a shell.
 
 public enum ToolCategory: String, CaseIterable, Sendable, Codable {
-    case tokens, repoHealth, git, usage
+    case essentials, tokens, repoHealth, git, usage
 
     public var title: String {
         switch self {
+        case .essentials: "Agent essentials"
         case .tokens: "Save tokens"
         case .repoHealth: "Repository health"
         case .git: "Git"
@@ -19,6 +20,7 @@ public enum ToolCategory: String, CaseIterable, Sendable, Codable {
 
     public var blurb: String {
         switch self {
+        case .essentials: "Programs that agent skills call: video and images, PDFs and documents, JSON, GitHub, and the runtimes skills are written in."
         case .tokens: "Let an agent find code by structure instead of reading whole files."
         case .repoHealth: "Find leaked secrets, vulnerable dependencies, and what a codebase is made of."
         case .git: "Read changes and history more easily."
@@ -83,7 +85,7 @@ public struct ToolSpec: Sendable, Identifiable, Hashable {
 }
 
 public enum Toolbox {
-    public static let catalog: [ToolSpec] = [
+    public static let catalog: [ToolSpec] = essentials + [
         ToolSpec(id: "repomix", name: "Repomix", category: .tokens,
                  summary: "Packs a repository into one AI-friendly file. --compress keeps signatures and drops bodies.",
                  why: "ForgeDeck builds its repo maps from it. The token tree shows which folders eat the budget.",
@@ -170,6 +172,48 @@ public enum Toolbox {
                  homepage: "https://github.com/oraios/serena", executable: nil, npxPackage: nil,
                  install: [], actions: []),
     ]
+
+    /// The programs agent skills most often call. Each installs with Homebrew in one step and needs no setup.
+    public static let essentials: [ToolSpec] = [
+        essential("ffmpeg", "FFmpeg", "ffmpeg", "Converts, trims, and inspects video and audio, and pulls frames out of a recording.",
+                  "Skills that make GIFs, read a screen recording, or cut a clip call it.", "https://ffmpeg.org",
+                  "`ffmpeg` and `ffprobe` are installed for video and audio."),
+        essential("imagemagick", "ImageMagick", "magick", "Resizes, crops, converts, and composes images.",
+                  "Icon, screenshot, and asset skills call it to make every size and format.", "https://imagemagick.org",
+                  "`magick` (ImageMagick) is installed for image conversion and resizing."),
+        essential("jq", "jq", "jq", "Reads and reshapes JSON on the command line.",
+                  "An agent pulls one field out of a large JSON file or API reply instead of reading all of it.", "https://jqlang.org",
+                  "`jq` is installed for reading JSON."),
+        essential("gh", "GitHub CLI", "gh", "Issues, pull requests, releases, and Actions runs from the command line.",
+                  "Agents read issues and CI logs and open pull requests with it. Sign in once with gh auth login.", "https://cli.github.com",
+                  "`gh` (GitHub CLI) is installed for issues, pull requests, and CI."),
+        essential("node", "Node.js", "node", "Runs JavaScript and brings npm and npx.",
+                  "Many skills and MCP servers start with npx, and web projects need it to build.", "https://nodejs.org",
+                  nil),
+        essential("uv", "uv", "uv", "Installs Python and runs Python tools and scripts in their own environments.",
+                  "Python skills run with uv run or uvx without touching the system Python.", "https://docs.astral.sh/uv",
+                  "`uv` is installed: run Python scripts and tools with `uv run` or `uvx`."),
+        essential("pandoc", "Pandoc", "pandoc", "Converts between Markdown, Word, HTML, PDF, and more.",
+                  "Document skills turn a .docx into Markdown an agent can read, and back.", "https://pandoc.org",
+                  "`pandoc` is installed for converting documents."),
+        essential("poppler", "Poppler", "pdftotext", "Reads text and images out of PDFs (pdftotext, pdftoppm).",
+                  "An agent reads a PDF as text, or a page as an image, instead of guessing.", "https://poppler.freedesktop.org",
+                  "`pdftotext` and `pdftoppm` (Poppler) are installed for reading PDFs."),
+        essential("git-lfs", "Git LFS", "git-lfs", "Stores large files such as images, models, and game assets outside Git's history.",
+                  "Without it, a clone of a repository that uses LFS has pointer files instead of its assets.", "https://git-lfs.com",
+                  nil),
+    ]
+
+    private static func essential(_ id: String, _ name: String, _ executable: String, _ summary: String, _ why: String,
+                                  _ homepage: String, _ hint: String?) -> ToolSpec {
+        ToolSpec(id: id, name: name, category: .essentials, summary: summary, why: why, homepage: homepage, executable: executable,
+                 npxPackage: nil, install: [InstallOption(method: .brew, command: ["brew", "install", id])], actions: [], agentHint: hint)
+    }
+
+    /// The essentials not found on this Mac.
+    public static func missingEssentials(environment: [String: String] = [:]) -> [ToolSpec] {
+        essentials.filter { status($0, environment: environment) == .missing }
+    }
 
     public static func spec(_ id: String) -> ToolSpec? { catalog.first { $0.id == id } }
 

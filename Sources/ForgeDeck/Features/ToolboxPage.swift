@@ -4,16 +4,64 @@ import SwiftUI
 extension AppModel {
     /// Installs a tool in the background. The card shows progress; the output is kept in a run log and opens only if the install fails.
     func install(_ spec: ToolSpec) {
-        guard let command = Toolbox.installCommand(spec) else {
-            return show("No installer for \(spec.name) is available here. See \(spec.homepage).", isError: true)
+        Task { await installNow(spec) }
+    }
+
+    /// Installs the agent essentials that are missing, one after another: Homebrew installs one formula at a time.
+    func installEssentials(_ specs: [ToolSpec] = Toolbox.missingEssentials()) {
+        guard Homebrew.isInstalled else { return installHomebrew() }
+        let wanted = specs.filter { !installingTools.contains($0.id) }
+        guard !wanted.isEmpty else { return show("Every agent essential is installed.") }
+        // Marked at once, so each card shows it is queued.
+        installingTools.formUnion(wanted.map(\.id))
+        record("tool.essentials", detail: "tools=\(wanted.map(\.id).joined(separator: ","))")
+        Task {
+            var failed: [String] = []
+            for spec in wanted {
+                installingTools.remove(spec.id)
+                if await installNow(spec, quiet: true) == false { failed.append(spec.name) }
+            }
+            if failed.isEmpty { show("Installed \(wanted.count == 1 ? wanted[0].name : "\(wanted.count) agent essentials").") }
+            else { show("\(failed.joined(separator: ", ")) did not install. Their output is under Terminals & Actions.", isError: true) }
         }
-        guard !installingTools.contains(spec.id) else { return }
+    }
+
+    /// Homebrew's own installer, downloaded and run in a terminal: it asks for the person's password.
+    func installHomebrew() {
+        guard !Homebrew.isInstalled else { return show("Homebrew is installed.") }
+        show("Downloading the Homebrew installer…")
+        Task {
+            do {
+                let script = try await Homebrew.downloadInstaller(to: FileManager.default.temporaryDirectory.appending(path: "forgedeck-homebrew"))
+                guard let launch = TerminalLaunch.command(Homebrew.installArguments(script: script), kind: .command,
+                                                          title: "Install Homebrew", in: NSHomeDirectory()) else { return }
+                let session = terminals.open(launch, productID: nil, checkoutID: nil)
+                session.onExit = { _ in
+                    self.toolsVersion += 1
+                    if Homebrew.isInstalled { self.show("Homebrew is installed. Install the agent essentials next.") }
+                }
+                record("tool.homebrew", detail: "installer=official")
+                show("The Homebrew installer is open in a terminal. It asks for your Mac password.")
+            } catch {
+                show(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    /// Installs one tool and reports whether it worked. `quiet` leaves the summary to the caller.
+    @discardableResult
+    func installNow(_ spec: ToolSpec, quiet: Bool = false) async -> Bool {
+        guard let command = Toolbox.installCommand(spec) else {
+            show("No installer for \(spec.name) is available here. See \(spec.homepage).", isError: true)
+            return false
+        }
+        guard !installingTools.contains(spec.id) else { return false }
         let via = command.first.map { ($0 as NSString).lastPathComponent } ?? ""
         installingTools.insert(spec.id)
         runLogs.append(RunLog(title: "Install \(spec.name)", productName: "this Mac"))
         let id = runLogs[runLogs.count - 1].id
         show("Installing \(spec.name) with \(via) in the background…")
-        runLogs[runLogs.count - 1].task = Task {
+        let task = Task { () -> Int32 in
             let output: String
             let code: Int32
             do {
@@ -34,12 +82,15 @@ extension AppModel {
                 runLogs[index].isRunning = false
             }
             if code == 0 {
-                show("Installed \(spec.name).")
-            } else {
+                if !quiet { show("Installed \(spec.name).") }
+            } else if !quiet {
                 show("\(spec.name) did not install. The output is open.", isError: true)
                 if sheet == nil { sheet = .runLog(id) }
             }
+            return code
         }
+        runLogs[runLogs.count - 1].task = Task { _ = await task.value }
+        return await task.value == 0
     }
 
     /// Runs a tool action and shows its output in the run log sheet.
@@ -110,9 +161,13 @@ struct ToolboxPage: View {
             SkillsSection()
             ForEach(ToolCategory.allCases, id: \.self) { category in
                 VStack(alignment: .leading, spacing: Space.md) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(category.title).kitType(.cardTitle)
-                        Text(category.blurb).kitType(.label, Ink.text2)
+                    HStack(alignment: .bottom, spacing: Space.md) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(category.title).kitType(.cardTitle)
+                            Text(category.blurb).kitType(.label, Ink.text2)
+                        }
+                        Spacer(minLength: Space.md)
+                        if category == .essentials { EssentialsButton() }
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: Space.md, alignment: .top)], spacing: Space.md) {
                         ForEach(Toolbox.catalog.filter { $0.category == category }) { spec in card(spec) }

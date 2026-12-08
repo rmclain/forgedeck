@@ -395,6 +395,7 @@ struct FirstRun: View {
                     Button("Check This Mac's Tools") { model.sheet = .doctor(.toolchain) }.buttonStyle(.kit(.secondary))
                 }
                 .padding(.top, -64)
+                EssentialsCard().padding(.horizontal, Space.xxl)
             }
             .frame(maxWidth: .infinity)
             .padding(.top, Space.section)

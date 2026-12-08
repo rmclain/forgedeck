@@ -194,6 +194,10 @@ extension AppModel {
             commands.append(PaletteCommand(id: "ctx-\(tier.rawValue)", label: "Switch to \(tier.title)", group: "Environment", icon: .globe,
                                            kbd: tier == .production || context == .production ? "⌘⇧E" : "", isProduction: tier.isProduction) { self.context = tier })
         }
+        if !Toolbox.missingEssentials().isEmpty {
+            commands.append(PaletteCommand(id: "essentials", label: Homebrew.isInstalled ? "Install Agent Essentials (ffmpeg, ImageMagick, jq…)" : "Install Homebrew",
+                                           group: Brand.name, icon: .download) { self.paletteOpen = false; self.installEssentials() })
+        }
         commands.append(PaletteCommand(id: "doctor", label: "Run Toolchain Doctor", group: Brand.name, icon: .stethoscope) { self.paletteOpen = false; self.sheet = .doctor(.toolchain) })
         if isRemoteRunning {
             commands.append(PaletteCommand(id: "remote-show", label: "Show Forge Remote Terminal", group: "Forge Remote", icon: .remote) { self.paletteOpen = false; self.showRemoteTerminal() })

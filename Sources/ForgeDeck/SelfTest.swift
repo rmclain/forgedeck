@@ -117,6 +117,7 @@ enum SelfTest {
             await mcpChecks(model: model)
             await runSetupPlayChecks(model: model)
             await planEditingChecks(model: model)
+            essentialsChecks(model: model)
             await cloneChecks(model: model)
             check("the palette never lists a secret", !model.paletteCommands {}.contains { $0.label.contains("selftest-value") })
             model.removeDemo()
@@ -462,6 +463,19 @@ enum SelfTest {
         _ = await wait(10) { model.runLogs.allSatisfy { $0.task == nil || $0.exitCode != nil } }
         model.sheet = nil
         model.remove(model.product(product.id) ?? product)
+    }
+
+    /// The first-run card's tools: what is missing is what the palette and the button offer to install.
+    private static func essentialsChecks(model: AppModel) {
+        let missing = Toolbox.missingEssentials()
+        let commands = model.paletteCommands(openSettings: {})
+        check("the agent essentials are offered when one is missing, and not when all are installed",
+              commands.contains { $0.id == "essentials" } == !missing.isEmpty
+              && Toolbox.essentials.allSatisfy { spec in Toolbox.catalog.contains { $0.id == spec.id } },
+              "missing=\(missing.map(\.id).joined(separator: ","))")
+        let hints = Toolbox.agentHints()
+        check("installed essentials are named in the agent's context", Toolbox.essentials.filter { $0.agentHint != nil && Toolbox.status($0).isUsable }
+              .allSatisfy { spec in hints.contains(spec.agentHint!) })
     }
 
     /// A plan is edited at any point: the person rewrites a step, a running task's agent adds and changes later tasks
