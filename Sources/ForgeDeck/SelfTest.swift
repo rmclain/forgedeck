@@ -831,6 +831,22 @@ enum SelfTest {
             check("a task session for the checkpoint poll", false)
         }
 
+        // Pause presses Esc in the task's terminal and the overseer leaves it alone; Resume types the carry-on line.
+        if let catLaunch = TerminalLaunch.command(["/bin/cat"], kind: .agent, title: "Task: Pause · Selftest", in: folder.path) {
+            let session = model.terminals.open(catLaunch, productID: product.id, checkoutID: product.primaryCheckout?.id)
+            model.taskRuns[session.id] = TaskRun(productID: product.id, planID: plan.id, stepID: "1", program: "claude", run: UUID(), sessionID: session.id)
+            try? await Task.sleep(for: .milliseconds(400))
+            model.pauseTask(current()!, in: model.product(product.id) ?? product)
+            let escaped = await wait(5) { session.text.contains("^[") }
+            check("Pause sends Esc to the running task and marks it paused", model.isTaskPaused(current()!) && escaped, session.text)
+            model.resumeTask(current()!, in: model.product(product.id) ?? product)
+            let resumed = await wait(5) { session.text.contains("Resume task 1 where you stopped") }
+            check("Resume tells the agent to carry on in the same session", !model.isTaskPaused(current()!) && resumed, session.text)
+            model.terminals.close(session)
+            await model.superviseTick()
+            check("a closed task forgets its pause", model.pausedTasks.isEmpty && model.runningTask(current()!) == nil)
+        }
+
         // The check command runs before a reported task counts.
         var recipe = ActionRecipe()
         recipe.label = "Run Tests"

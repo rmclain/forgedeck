@@ -75,10 +75,16 @@ enum Snapshot {
             })
             shots.append(Shot(name: "product-plans-executing") { model in
                 // The ready demo plan, running: step 1 done, step 2 working, step 3's checkpoint unreadable.
-                guard var plan = (model.product(product.id)?.plans ?? []).first(where: { $0.phase == .ready }), plan.steps.count >= 3 else { return }
+                guard var plan = (model.product(product.id)?.plans ?? []).first(where: { $0.phase == .ready || $0.phase == .executing }),
+                      plan.steps.count >= 3 else { return }
                 plan.phase = .executing
                 plan.steps[0].doneAt = .now
                 plan.steps[0].summary = "Colors moved to CSS variables."
+                // Its check passed: a small Checked mark in the row, not a line under it.
+                var gate = TaskGate(run: UUID())
+                gate.verify = .passed
+                gate.verifySummary = "Run Tests passed"
+                plan.steps[0].gate = gate
                 model.update(product.id) { p in
                     if let i = p.plans?.firstIndex(where: { $0.id == plan.id }) { p.plans![i] = plan }
                 }
@@ -92,6 +98,13 @@ enum Snapshot {
                 model.planCheckpointProblems[product.id] = [.init(plan: plan.id, task: plan.steps[2].id,
                                                                    problem: "task-\(plan.steps[2].id).json is not in the checkpoint format: \"revision\" is missing.",
                                                                    written: .now)]
+                // Step 2 runs in a terminal here, so it offers Pause.
+                if let idle = TerminalLaunch.command(["/bin/sleep", "30"], kind: .agent, title: "Task: \(plan.steps[1].title)", in: NSTemporaryDirectory()) {
+                    let session = model.terminals.open(idle, productID: product.id, checkoutID: nil)
+                    model.taskRuns[session.id] = TaskRun(productID: product.id, planID: plan.id, stepID: plan.steps[1].id, program: "claude",
+                                                         run: working.run, sessionID: session.id)
+                    model.terminals.isVisible = false
+                }
                 model.route = .product(product.id)
                 model.productTab = .plans
             })

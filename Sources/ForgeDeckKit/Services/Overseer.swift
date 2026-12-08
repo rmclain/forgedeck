@@ -468,6 +468,13 @@ public struct TaskGate: Codable, Hashable, Sendable {
     /// A review that has not reported in this long is skipped, so a plan never waits on it forever.
     public static let reviewTimeout: TimeInterval = 40 * 60
 
+    /// Every check that ran has finished and none failed: the row shows a small mark instead of a line.
+    public var allPassed: Bool {
+        guard verify != nil || review != nil else { return false }
+        let fine: Set<Status?> = [nil, .passed, .skipped]
+        return fine.contains(verify) && fine.contains(review)
+    }
+
     /// Short words for the step row.
     public var line: String? {
         var parts: [String] = []
@@ -476,6 +483,17 @@ public struct TaskGate: Codable, Hashable, Sendable {
             parts.append(review == .running ? "Review by \(AgentCatalog.name(reviewer ?? "")) running…" : summary)
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+// MARK: Pausing a running task
+
+/// The person pauses a running task: ForgeDeck presses Esc in its terminal, which stops every supported agent's
+/// current turn and leaves it at its prompt with its context. Resume types a line that tells it to carry on.
+public enum TaskPause {
+    public static let interrupt = "\u{1b}"
+    public static func resumeLine(task: String) -> String {
+        "Resume task \(task) where you stopped: check `git status`, then continue from your last step and update the checkpoint as before."
     }
 }
 

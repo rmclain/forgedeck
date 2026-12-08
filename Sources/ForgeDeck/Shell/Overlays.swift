@@ -56,6 +56,14 @@ extension AppModel {
                 self.route = .product(product.id)
                 self.productTab = .plans
             })
+            for plan in product.plans ?? [] where runningTask(plan) != nil {
+                let paused = isTaskPaused(plan)
+                commands.append(PaletteCommand(id: "pause-\(plan.id)", label: "\(paused ? "Resume" : "Pause") Task · \(plan.name)", group: "Plans",
+                                               icon: paused ? .play : .pause) {
+                    self.paletteOpen = false
+                    if paused { self.resumeTask(plan, in: product) } else { self.pauseTask(plan, in: product) }
+                })
+            }
             commands.append(PaletteCommand(id: "memory-\(product.id)", label: "Memory · \(product.name)", group: "Memory", icon: .memory) {
                 self.paletteOpen = false
                 self.route = .product(product.id)
