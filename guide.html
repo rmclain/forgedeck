@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en" data-type="software" data-radius="sharp" data-buttons="arrow">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Getting Started with ForgeDeck — Startup &amp; Onboarding Guide</title>
+<meta name="description" content="Step-by-step onboarding guide for ForgeDeck: install on macOS, add products, connect GitHub and the Keychain Secrets Vault, run autonomous feature plans, sync repos, and wire up the CLI and MCP server.">
+<link rel="icon" href="img/favicon-64.png" type="image/png" sizes="64x64">
+<link rel="icon" href="img/icon.png" type="image/png" sizes="256x256">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<meta name="theme-color" content="#0d0a08">
+<link rel="canonical" href="https://rmclain.github.io/forgedeck/guide.html">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400..700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/system.css">
+<link rel="stylesheet" href="assets/ui/cards.css">
+<link rel="stylesheet" href="assets/layout/layout.css">
+<style>
+:root {
+  --p-bg: #0d0a08; --p-surface: #18120e; --p-ink: #f4eee7; --p-muted: #9a948d;
+  --p-accent: #ff7a1f; --p-accent-ink: #0d0a08; --p-action: #ff7a1f; --p-action-ink: #0d0a08;
+  --font-display: "Urbanist", system-ui, sans-serif;
+  --font-text: "Urbanist", system-ui, sans-serif;
+  --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+body { background: var(--p-bg); color: var(--p-ink); font-family: var(--font-text); line-height: 1.6; }
+.guide-hero { padding: 112px 0 48px; border-bottom: 1px solid var(--line); }
+.guide-hero h1 { font-size: clamp(2rem, 4.5vw, 3.4rem); letter-spacing: -0.03em; line-height: 1.1; margin: 12px 0 16px; max-width: 18ch; }
+.guide-hero p { color: var(--p-muted); font-size: 1.125rem; max-width: 62ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--p-accent); }
+.guide-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 48px; padding: 48px 0 96px; align-items: start; }
+@media (max-width: 900px) { .guide-layout { grid-template-columns: 1fr; gap: 32px; } .guide-toc { position: static !important; } }
+.guide-toc { position: sticky; top: 88px; display: grid; gap: 8px; padding: 16px; background: var(--p-surface); border: 1px solid var(--line); }
+.guide-toc strong { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--p-muted); margin-bottom: 4px; }
+.guide-toc a { color: var(--p-ink); text-decoration: none; font-size: 0.92rem; padding: 4px 0; border-left: 2px solid transparent; padding-left: 10px; opacity: 0.85; }
+.guide-toc a:hover { color: var(--p-accent); border-left-color: var(--p-accent); opacity: 1; }
+.guide-body { display: grid; gap: 48px; }
+.step-card { background: var(--p-surface); border: 1px solid var(--line); padding: 28px 32px; display: grid; gap: 16px; scroll-margin-top: 88px; }
+.step-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.step-num { font-family: var(--font-mono); font-size: 0.82rem; color: var(--p-accent); background: rgb(255 122 31 / .12); padding: 3px 9px; border: 1px solid rgb(255 122 31 / .3); }
+.step-card h2 { font-size: 1.55rem; letter-spacing: -0.02em; margin: 0; }
+.step-card p { color: #d8d1c9; margin: 0; max-width: 72ch; }
+.step-card ul, .step-card ol { margin: 0; padding-left: 20px; color: #d8d1c9; display: grid; gap: 8px; }
+.step-card li strong { color: var(--p-ink); }
+.code-block { background: #0d0a08; border: 1px solid var(--line); padding: 14px 16px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.85rem; line-height: 1.65; color: #f4eee7; margin: 4px 0; }
+.code-block .c { color: #8a857f; }
+.callout { border-left: 3px solid var(--p-accent); background: rgb(255 122 31 / .07); padding: 12px 16px; font-size: 0.94rem; color: #e8dfd5; }
+.cmd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.cmd-group { background: #0d0a08; border: 1px solid var(--line); padding: 16px; display: grid; gap: 8px; align-content: start; }
+.cmd-group h3 { font-size: 0.9rem; font-family: var(--font-mono); color: var(--p-accent); margin: 0 0 4px; text-transform: uppercase; letter-spacing: 0.05em; }
+.cmd-group code { display: block; font-family: var(--font-mono); font-size: 0.82rem; color: var(--p-ink); }
+.cmd-group span { display: block; font-size: 0.84rem; color: var(--p-muted); margin-bottom: 6px; }
+.guide-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav__bar">
+    <a class="nav__logo" href="index.html"><img src="img/icon.png" alt="" width="28" height="28">ForgeDeck</a>
+    <nav class="nav__links" aria-label="Main">
+      <div class="nav__item"><a class="nav__link" href="index.html">Home</a></div>
+      <div class="nav__item"><a class="nav__link" href="index.html#plans">Plans</a></div>
+      <div class="nav__item"><a class="nav__link" href="index.html#deploys">Deploys</a></div>
+      <div class="nav__item"><a class="nav__link" href="guide.html" aria-current="page" style="color: var(--p-accent);">Start Guide</a></div>
+    </nav>
+    <div class="nav__actions">
+      <a class="btn btn--primary" href="https://github.com/rmclain/forgedeck/releases/latest">Download</a>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="guide-hero">
+    <div class="wrap">
+      <div class="eyebrow">Startup &amp; Onboarding Guide · ForgeDeck 0.25.0</div>
+      <h1>Up and running in five minutes</h1>
+      <p>ForgeDeck is a local-only macOS app that keeps every product's repositories, environments, secrets, CI runs, and AI coding agents in one window. Follow these steps to go from first launch to autonomous feature plans and remote control.</p>
+      <div class="guide-actions">
+        <a class="btn btn--primary" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck</a>
+        <a class="btn" href="index.html">Back to Overview</a>
+      </div>
+    </div>
+  </section>
+
+  <div class="wrap guide-layout">
+    <aside class="guide-toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <a href="#install">1. Install &amp; launch</a>
+      <a href="#products">2. Add your products</a>
+      <a href="#github-secrets">3. GitHub &amp; Secrets Vault</a>
+      <a href="#play-env">4. Play &amp; environments</a>
+      <a href="#plans">5. Autonomous plans</a>
+      <a href="#git-sync">6. Git &amp; CI repo sync</a>
+      <a href="#cli-mcp">7. CLI, MCP &amp; Remote</a>
+      <a href="#cheatsheet">Command cheat sheet</a>
+    </aside>
+
+    <div class="guide-body">
+      <article class="step-card" id="install">
+        <div class="step-head"><span class="step-num">STEP 01</span><h2>Install &amp; launch</h2></div>
+        <p>ForgeDeck runs on <strong>macOS 26 or later</strong> (universal binary for Apple silicon and Intel). Releases are signed with a Developer ID and notarized by Apple.</p>
+        <ol>
+          <li>Download the latest <code>ForgeDeck-*.zip</code> from <a href="https://github.com/rmclain/forgedeck/releases/latest">GitHub Releases</a>.</li>
+          <li>Unzip and drag <strong>ForgeDeck.app</strong> into <code>/Applications</code> (or <code>~/Applications</code>).</li>
+          <li>Open ForgeDeck. Future updates download and install from inside the app (<strong>Settings › Diagnostics › Check for Updates</strong>).</li>
+        </ol>
+        <div class="callout">Want to explore safely first? Open <strong>Settings › Data</strong> and click <strong>Add 3 Demo Products</strong>. Demo fixtures are clearly labeled and never touch your disk or network.</div>
+      </article>
+
+      <article class="step-card" id="products">
+        <div class="step-head"><span class="step-num">STEP 02</span><h2>Add your products</h2></div>
+        <p>Press <strong>⌘N</strong> (or click <strong>+ Add Product</strong>) to bring your projects into ForgeDeck. You can also drag any project folder straight onto the window.</p>
+        <ul>
+          <li><strong>Scan a folder:</strong> Point ForgeDeck at <code>~/Projects</code> or <code>~/Code</code>. It detects Git repos, worktrees, stacks, and WordPress plugins/themes, then shows an import review before saving.</li>
+          <li><strong>Paste a GitHub URL:</strong> Track a remote repository even before cloning it locally; clone it later with one click.</li>
+          <li><strong>Connect an SSH host:</strong> Track a server from <code>~/.ssh/config</code> with read-only health probes.</li>
+          <li><strong>New Project (Starter Kits):</strong> Pick from 10 starter kits, let your coding agent write a blueprint, review the stack, and scaffold cleanly.</li>
+        </ul>
+      </article>
+
+      <article class="step-card" id="github-secrets">
+        <div class="step-head"><span class="step-num">STEP 03</span><h2>Connect GitHub &amp; Secrets Vault</h2></div>
+        <p>All data stays on your Mac in <code>~/Library/Application Support/ForgeDeck/</code>. Secret values are stored only in the <strong>macOS Keychain</strong>—never written to JSON files, exports, logs, or agent prompts.</p>
+        <ul>
+          <li><strong>GitHub:</strong> Open <strong>Connections</strong> (or <strong>Settings</strong>) and click <strong>Import from gh CLI</strong> (or paste a read-only personal access token) to pull PRs, CI runs, and deployments.</li>
+          <li><strong>Secrets Vault:</strong> Add variables scoped to a product, environment, or profile. Mark production secrets as <strong>Production</strong> so they require <strong>Touch ID</strong> before any command or reveal can read them.</li>
+          <li><strong>Moving between Macs:</strong> Use <strong>Export Keys</strong> in the Secrets Vault to seal your Keychain items into an AES-GCM passphrase-encrypted file, then <strong>Import Keys</strong> on your other Mac.</li>
+        </ul>
+      </article>
+
+      <article class="step-card" id="play-env">
+        <div class="step-head"><span class="step-num">STEP 04</span><h2>Set up Play, environments &amp; skills</h2></div>
+        <p>Open any product from the sidebar. Daily-driver tabs (<strong>Overview, Plans, Issues, Development, Memory, Actions, MCP, Secrets</strong>) sit right at the top, with <strong>Environments, Leads, Connections, Activity, Settings</strong> under <strong>More ▾</strong>.</p>
+        <ul>
+          <li><strong>Play button (⌘⇧P):</strong> Click <strong>Set Up Run</strong> to have your agent inspect the repo and propose dev server / test commands in <code>.forgedeck/run.json</code>. Review and approve once; Play launches it from then on.</li>
+          <li><strong>WordPress plugins:</strong> If you use Local, ForgeDeck detects your Local sites and lets you symlink plugins/themes in one click under <strong>Development › Install links</strong>.</li>
+          <li><strong>Environments:</strong> Ask your agent to propose staging/production URLs in <code>.forgedeck/environments.json</code>, then review them on the Overview tab so ForgeDeck verifies what is actually deployed.</li>
+          <li><strong>Skills &amp; Memory:</strong> Use <strong>Development › Skills › Suggest</strong> to discover relevant agent skills/plugins, and keep lasting project rules in the <strong>Memory</strong> tab (automatically injected into every agent session).</li>
+        </ul>
+      </article>
+
+      <article class="step-card" id="plans">
+        <div class="step-head"><span class="step-num">STEP 05</span><h2>Run feature plans autonomously</h2></div>
+        <p>Instead of one giant chat that drifts and runs out of context, ForgeDeck breaks features into small, tested tasks—each running in a fresh agent session.</p>
+        <ol>
+          <li>Open a product's <strong>Plans</strong> tab, write or paste a feature brief (your draft stays saved even if you switch tabs), and click <strong>Create Plan</strong>.</li>
+          <li>Optional: click <strong>Audit Plan</strong> to have a <em>second</em> agent critique the plan for UX, security, or edge cases before any code changes.</li>
+          <li>Review the checklist, untick optional steps, add notes, and click <strong>Approve &amp; Execute</strong>.</li>
+          <li>Toggle <strong>Continue automatically</strong> (or add plans to the overnight <strong>Queue</strong> in <strong>ForgeMaster</strong>):
+            <ul>
+              <li>ForgeDeck runs your project's verification check after each task finishes and sends failures back automatically.</li>
+              <li>If an agent hits its usage limit, ForgeDeck commits WIP safely and hands off to the next installed agent with headroom.</li>
+              <li>If a task stops to ask a question or asks to test/verify something, <strong>ForgeMaster</strong> answers from <code>decisions.md</code> / Memory—and if memory doesn't cover it, an <strong>Autonomous Helper Agent</strong> runs the test/check and replies so the run never stalls (while always stopping for human-only boundaries like secrets, logins, payments, or production deploys).</li>
+            </ul>
+          </li>
+        </ol>
+      </article>
+
+      <article class="step-card" id="git-sync">
+        <div class="step-head"><span class="step-num">STEP 06</span><h2>Keep repositories synced on Git &amp; CI</h2></div>
+        <p>Open <strong>Tools › Git &amp; CI</strong> in the sidebar to see every local checkout, uncommitted count, ahead/behind status, stashes, and CI runs in one table.</p>
+        <ul>
+          <li>Click <strong>Fetch All</strong> to refresh upstream ahead/behind counts across every real Git repository.</li>
+          <li>Click <strong>Sync Repos…</strong> to review dirty, ahead, or behind repos (non-Git folders, missing folders, detached HEADs, and conflicted repos are automatically skipped).</li>
+          <li>Hold to confirm: an agent iterates through each selected repo one by one—committing legitimate changes, running <code>git pull --rebase</code>, and pushing—while refusing to commit secrets, never force-pushing <code>main</code>/<code>master</code>, aborting cleanly on rebase conflicts, and leaving stashes untouched.</li>
+        </ul>
+      </article>
+
+      <article class="step-card" id="cli-mcp">
+        <div class="step-head"><span class="step-num">STEP 07</span><h2>Install the CLI, MCP server &amp; Forge Remote</h2></div>
+        <p>Open <strong>Settings › Command Line</strong> (<strong>⌘,</strong>):</p>
+        <ol>
+          <li>Click <strong>Install in ~/.local/bin</strong> to link <code>forgedeck</code> to the signed app binary (shares Keychain access).</li>
+          <li>Click <strong>Install</strong> under <strong>Agent skill</strong> so Claude Code gets the <code>forgedeck</code> skill plus <code>/products</code> and <code>/product</code> commands.</li>
+          <li>Browse <strong>Commands &amp; MCP</strong> (grouped by category with 1-click Copy) or copy the <code>.mcp.json</code> snippet to connect ForgeDeck's built-in 23-tool stdio MCP server to Claude, Codex, Cursor, Antigravity, or OpenCode:</li>
+        </ol>
+        <pre class="code-block">{
+  "mcpServers": {
+    "forgedeck": {
+      "command": "/Users/&lt;you&gt;/.local/bin/forgedeck",
+      "args": ["mcp-server"]
+    }
+  }
+}</pre>
+        <p>To drive all your projects from your phone, turn on <strong>Settings › Forge Remote</strong>. ForgeDeck starts a dedicated Claude Code Remote Control workspace with the <code>forgedeck</code> skill and built-in MCP server pre-wired.</p>
+      </article>
+
+      <article class="step-card" id="cheatsheet">
+        <div class="step-head"><span class="step-num">REFERENCE</span><h2>Command cheat sheet</h2></div>
+        <div class="cmd-grid">
+          <div class="cmd-group">
+            <h3>Portfolio &amp; Attention</h3>
+            <code>forgedeck list [--json]</code><span>List every tracked product</span>
+            <code>forgedeck find &lt;words&gt;</code><span>Resolve a product by name or number</span>
+            <code>forgedeck status [&lt;product&gt;]</code><span>Active plans, or one product's drift</span>
+            <code>forgedeck attention [--json]</code><span>Everything blocked, waiting, or ready</span>
+          </div>
+          <div class="cmd-group">
+            <h3>Plans &amp; Issues</h3>
+            <code>forgedeck plan list --all</code><span>Every plan across the portfolio</span>
+            <code>forgedeck plan show &lt;product&gt;</code><span>Steps, gates, checkpoints &amp; critiques</span>
+            <code>forgedeck plan step add|edit|remove|move</code><span>Edit plan steps from terminal or MCP</span>
+            <code>forgedeck issue list|add|done|plan</code><span>Manage local/GitHub issues</span>
+          </div>
+          <div class="cmd-group">
+            <h3>Agents &amp; Terminals</h3>
+            <code>forgedeck agents [--json]</code><span>Live agent states, usage &amp; queue</span>
+            <code>forgedeck terminal list|tail|send</code><span>Inspect or answer any live terminal</span>
+            <code>forgedeck request approve|pause|resume</code><span>Control plan runs remotely</span>
+            <code>forgedeck request switch &lt;p&gt; &lt;agent&gt;</code><span>Hand off a task to another agent</span>
+          </div>
+          <div class="cmd-group">
+            <h3>Git, Secrets &amp; MCP</h3>
+            <code>forgedeck git status|fetch|sync</code><span>Check or batch-sync real Git repos</span>
+            <code>forgedeck actions list|run &lt;p&gt; &lt;label&gt;</code><span>Run approved local actions</span>
+            <code>forgedeck exec --product ... -- &lt;cmd&gt;</code><span>Run a command with Keychain secrets</span>
+            <code>forgedeck mcp-server</code><span>Start the stdio MCP server</span>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+</main>
+
+<footer class="footer closing footer--dark ground-inverse">
+  <div class="wrap">
+    <div class="footer__legal" style="padding: 32px 0;">
+      <span>&copy; 2026 ForgeDeck</span>
+      <a href="index.html" style="color: var(--p-muted); text-decoration: none;">Home</a>
+      <a href="https://github.com/rmclain/forgedeck" style="color: var(--p-muted); text-decoration: none;">GitHub</a>
+      <a href="https://github.com/rmclain/forgedeck/releases/latest" style="color: var(--p-accent); text-decoration: none;">Latest Release</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
