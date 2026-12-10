@@ -425,6 +425,18 @@ ForgeDeck rewrites these files when products change. On your phone, open the Cla
 
 Settings › Command Line › Agent skill › **Install** puts the same skill in `~/.claude/skills/forgedeck`, so any Claude Code session on this Mac can find a product and its context when you mention it, without loading anything first, along with the `/products` and `/product` commands. ForgeDeck updates its own copy when it opens. It never replaces a `forgedeck` skill that ForgeDeck did not write, skips a `products` or `product` skill of yours, and Remove deletes only its own copies.
 
+### Answer your agents while you are away
+
+When an agent in one of ForgeDeck's terminals stops to ask something (a permission prompt, a multiple-choice question, or a question in words) and you are not at the Mac, start a Forge Session on your phone and ask "what needs me?".
+
+- `forgedeck attention` lists everything waiting on you. A `question` row shows the agent's question, its numbered choices, and the command that answers it. `your_turn` is an agent that finished and waits for its next message. It also lists plans ready to approve, failed checks, and alerts.
+- `forgedeck reply <terminal id | product> <answer>` answers. On a menu, give the choice's number or its words ("yes", "no"); it is pressed as that key. Anything else is typed and sent with Return. `--esc` leaves a menu first so you can type instead. By product name it picks the one terminal of that product waiting on you; when two are, it asks which. Answers that look like a secret are refused.
+- `forgedeck plan show <product> <plan>` numbers a plan's questions (Q2.1 is step 2's first question) with the agent's prediction. `forgedeck request approve <product> <plan> --answer "2.1=WCAG AAA"` approves it with your answers; unanswered questions keep the prediction.
+- Ask the session to "tell me when an agent needs me". It runs `forgedeck attention --wait`, which returns as soon as something new waits on you (up to 9 minutes by default, `--timeout` for another limit), so the Claude app notifies you when the turn ends.
+- The same works over MCP: `get_attention` (with `wait_seconds`), `reply_to_agent`, and `control_plan` with `answers`.
+
+Production actions and remote writes still wait for you at the Mac.
+
 ## Let a repository propose its environments
 
 An agent (or you) can describe where a product runs in `.forgedeck/environments.json` in its folder:

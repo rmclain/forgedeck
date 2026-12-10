@@ -58,6 +58,8 @@ extension AppModel {
             let rows: [JSONValue] = list.map { session in
                 let owner = session.productID.flatMap { self.product($0) }
                 let taskRun = taskRuns[session.id]
+                let needsPerson = session.isRunning && agentStates[session.id]?.state.needsPerson == true
+                let prompt = needsPerson ? AgentPrompt.read(session.text) : nil
                 let stateLabel: String
                 let exitCode: JSONValue
                 switch session.state {
@@ -89,6 +91,9 @@ extension AppModel {
                     "startedAt": .string(ISO8601DateFormatter().string(from: session.startedAt)),
                     "planID": taskRun.map { .string($0.planID.uuidString) } ?? .null,
                     "stepID": taskRun.map { .string($0.stepID) } ?? .null,
+                    "needsPerson": .bool(needsPerson),
+                    "prompt": prompt?.jsonValue ?? .null,
+                    "isForgeRemote": .bool(session.id == remoteSessionID),
                 ])
             }
             return .success(data: .array(rows))
@@ -159,6 +164,9 @@ extension AppModel {
             overseerNote("Sent input to \u{201C}\(session.title)\u{201D} from \(from).", product: owner)
             return .success("Sent input to \(session.title).")
 
+        case "terminal.reply":
+            return replyToAgent(p, source: source, from: from)
+
         case "terminal.close":
             guard let session = resolveTerminal(sessionRef: p["session"]?.stringValue, productRef: p["product"]?.stringValue) else {
                 return .failure("No matching terminal session found.")
@@ -192,9 +200,18 @@ extension AppModel {
                 setPlanReview(plan, review, in: product)
             }
             let note = p["note"]?.stringValue ?? ""
+            var answers: [String: String] = [:]
+            for case let (key, .string(text)) in p["answers"]?.objectValue ?? [:] { answers[key] = text }
+            let unknown = FeaturePlans.unknownAnswers(answers, in: plan)
+            guard unknown.isEmpty else {
+                return .failure("Plan \"\(plan.name)\" has no question \(unknown.joined(separator: ", ")). `\(Brand.cliName) plan show` numbers them.")
+            }
+            if answers.values.contains(where: Redactor.looksLikeSecret) {
+                return .failure("Refused: an answer looks like it contains a secret. Use the Secrets Vault.")
+            }
             let existingNotes = Dictionary(uniqueKeysWithValues: plan.steps.compactMap { step in step.note.map { (step.id, $0) } })
-            executePlan(plan.id, in: product, skipped: skipped, notes: existingNotes, note: note)
-            record("plan.approve", product: product, detail: "plan=\(plan.id.uuidString.prefix(8)) source=\(source)")
+            executePlan(plan.id, in: product, skipped: skipped, notes: existingNotes, note: note, answers: answers)
+            record("plan.approve", product: product, detail: "plan=\(plan.id.uuidString.prefix(8)) answers=\(answers.count) source=\(source)")
             return .success("Approved and started plan \"\(plan.name)\" in \(product.name).",
                             data: .object(["planID": .string(plan.id.uuidString), "name": .string(plan.name)]))
 
@@ -711,5 +728,92 @@ extension AppModel {
             }
         }
         return found
+    }
+}
+
+// MARK: Answering an agent from away
+
+extension AppModel {
+    /// Answers the agent waiting in one terminal: a menu choice as its digit, anything else typed and sent with Return.
+    /// `escape` presses Esc first, to leave a menu and type instead.
+    func replyToAgent(_ p: [String: JSONValue], source: String, from: String) -> IPCResponse {
+        let session: TerminalSession
+        switch waitingTerminal(ref: p["session"]?.stringValue ?? p["product"]?.stringValue) {
+        case .success(let found): session = found
+        case .failure(let why): return .failure(why.description)
+        }
+        guard session.isRunning else { return .failure("Terminal \"\(session.title)\" is no longer running.") }
+        guard session.id != remoteSessionID else { return .failure("Refused: that is the Forge Remote session itself.") }
+        let owner = session.productID.flatMap { self.product($0) }
+        let escape = p["escape"]?.boolValue == true
+        let answer = (p["answer"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if escape { session.send("\u{1b}") }
+        guard !answer.isEmpty else {
+            guard escape else { return .failure("Give an answer.") }
+            record("terminal.reply", product: owner, detail: "key=esc source=\(source)")
+            return .success("Pressed esc in \(session.title).")
+        }
+        guard answer.count <= 4_000 else { return .failure("Answers must be 4,000 characters or fewer.") }
+        if Redactor.looksLikeSecret(answer) { return .failure("Refused: the answer looks like it contains a secret. Use the Secrets Vault.") }
+
+        // After Esc the menu is gone, so the answer is typed.
+        let prompt = escape ? AgentPrompt(question: "") : (AgentPrompt.read(session.text) ?? AgentPrompt(question: ""))
+        let reply: AgentPrompt.Reply
+        do { reply = try prompt.reply(to: answer) } catch { return .failure(String(describing: error)) }
+
+        let message: String
+        switch reply {
+        case .key(let key):
+            session.send(key)
+            let label = prompt.choices.first { String($0.number) == key }?.label ?? ""
+            message = "Chose \(key). \(label) in \(session.title)."
+            record("terminal.reply", product: owner, detail: "choice=\(key) source=\(source)")
+        case .text(let text):
+            let clean = text.replacingOccurrences(of: "\n", with: " ")
+            Task {
+                if escape { try? await Task.sleep(for: .milliseconds(300)) }
+                session.view.pasteText(clean)
+                try? await Task.sleep(for: .milliseconds(300))
+                session.send("\r")
+            }
+            message = "Sent your answer to \(session.title)."
+            record("terminal.reply", product: owner, detail: "chars=\(clean.count) source=\(source)")
+        }
+        overseerNote("Answered \u{201C}\(session.title)\u{201D} from \(from).", product: owner)
+        return .success(message, data: .object([
+            "session": .string(String(session.id.uuidString.prefix(8)).lowercased()),
+            "title": .string(session.title),
+            "question": .string(prompt.question),
+        ]))
+    }
+
+    struct ReplyTargetError: Error, CustomStringConvertible { var description: String }
+
+    /// The terminal a reply goes to: a session id prefix, or the one terminal of a product that waits on the person.
+    /// Two waiting terminals in one product is a question back, never a guess.
+    func waitingTerminal(ref: String?) -> Result<TerminalSession, ReplyTargetError> {
+        guard let ref = ref?.trimmingCharacters(in: .whitespaces), !ref.isEmpty else {
+            return .failure(ReplyTargetError(description: "Name a terminal id or a product."))
+        }
+        let lower = ref.lowercased()
+        let byID = terminals.sessions.filter { $0.id.uuidString.lowercased().hasPrefix(lower) }
+        if byID.count == 1 { return .success(byID[0]) }
+        guard let product = findProduct(ref) else {
+            return .failure(ReplyTargetError(description: "No terminal or product matches \"\(ref)\". Run `\(Brand.cliName) attention`."))
+        }
+        let running = terminals.sessions(for: product.id).filter { $0.isRunning && $0.id != remoteSessionID }
+        let waiting = running.filter { agentStates[$0.id]?.state.needsPerson == true }
+        let asking = waiting.filter { if case .waitingOnYou = agentStates[$0.id]?.state { true } else { false } }
+        for group in [asking, waiting] where !group.isEmpty {
+            guard group.count == 1 else {
+                let list = group.map { "\($0.id.uuidString.prefix(8).lowercased()) (\($0.title))" }.joined(separator: ", ")
+                return .failure(ReplyTargetError(description: "\(group.count) terminals of \(product.name) wait on you: \(list). Reply to one by its id."))
+            }
+            return .success(group[0])
+        }
+        if running.count == 1 { return .success(running[0]) }
+        return .failure(ReplyTargetError(description: running.isEmpty
+            ? "\(product.name) has no running terminal."
+            : "No terminal of \(product.name) is waiting on you. Run `\(Brand.cliName) terminal list \(product.slug)` and reply by id."))
     }
 }

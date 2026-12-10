@@ -48,7 +48,7 @@ public enum CLIExit {
 
 public struct CLI: Sendable {
     public static let version = "0.25.0"
-    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "terminal", "alerts", "attention", "git", "mcp", "releases", "audit", "refresh", "notes", "mcp-server", "help", "version"]
+    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "terminal", "alerts", "attention", "reply", "git", "mcp", "releases", "audit", "refresh", "notes", "mcp-server", "help", "version"]
 
     public var store: PortfolioStore
     public var io: CLIOutput
@@ -112,7 +112,9 @@ public struct CLI: Sendable {
       \(Brand.cliName) plan show <product> [<plan id>] [--json]  (steps, gates, checkpoints, critique findings)
       \(Brand.cliName) plan step add|edit|remove|move <product> [<plan id>] ...  (edit plan steps)
       \(Brand.cliName) plan critique|review|mark-done|send-back|done|reopen|delete|config|fix-checkpoint <product> ...
-      \(Brand.cliName) attention [--json]         (everything blocked, waiting, failed-check, ready for review, or alerting)
+      \(Brand.cliName) attention [--json]         (everything blocked, waiting, asking a question, failed-check, ready for review, or alerting)
+      \(Brand.cliName) attention --wait [--timeout S] [--json]  (wait until something new needs you, up to S seconds, default 540)
+      \(Brand.cliName) reply <session id | product> <answer> [--esc]  (answer an agent's question: a choice number, its words, or text)
       \(Brand.cliName) git status [--json] | git fetch | git sync [<product> | --all] [--stop]
       \(Brand.cliName) pack <product> [--related] [--checkout <name>]
       \(Brand.cliName) agent <product> [--agent claude|codex|opencode|gemini|agy] [--model <name>] [--print]
@@ -129,7 +131,7 @@ public struct CLI: Sendable {
       \(Brand.cliName) refresh [<product>]        (ask ForgeDeck to refresh Git, GitHub, and health checks)
       \(Brand.cliName) notes add <text> [--product <product>]  (add a quick note to a product's Issues)
       \(Brand.cliName) request switch <product> <agent>     (continue the product's running task with another agent)
-      \(Brand.cliName) request approve <product> [<plan id>] [--skip id,...] [--auto-continue] [--review]
+      \(Brand.cliName) request approve <product> [<plan id>] [--skip id,...] [--answer <step>.<n>=<text>]... [--auto-continue] [--review]
       \(Brand.cliName) request start-task <product> [<plan id>] [--agent <name>]
       \(Brand.cliName) request pause|resume|restart <product> [<plan id>]
       \(Brand.cliName) request queue|unqueue <product> [<plan id>]
@@ -228,6 +230,8 @@ public struct CLI: Sendable {
         var positional: [String] = []
         var flags: [String: String] = [:]
         var switches: Set<String> = []
+        /// Every value of a flag given more than once, in order. `flags` keeps the last.
+        var repeated: [String: [String]] = [:]
         var rest: [String] = []
 
         init(_ arguments: [String], valueFlags: Set<String>) {
@@ -242,6 +246,7 @@ public struct CLI: Sendable {
                     let name = String(argument.dropFirst(2))
                     if valueFlags.contains(name), index + 1 < arguments.count {
                         flags[name] = arguments[index + 1]
+                        repeated[name, default: []].append(arguments[index + 1])
                         index += 1
                     } else {
                         switches.insert(name)
@@ -285,7 +290,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief", "lines", "hours", "limit", "skip", "focus", "note", "phase", "title", "detail", "on-limit", "offset"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief", "lines", "hours", "limit", "skip", "focus", "note", "phase", "title", "detail", "on-limit", "offset", "answer", "timeout"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -318,7 +323,8 @@ public struct CLI: Sendable {
         case "request": return request(args)
         case "terminal": return terminal(args)
         case "alerts": return alerts(args)
-        case "attention": return attentionCommand(args)
+        case "attention": return await attentionCommand(args)
+        case "reply": return reply(args)
         case "git": return gitCommand(args)
         case "mcp": return mcp(args)
         case "releases": return releases(args)
@@ -1017,7 +1023,7 @@ public struct CLI: Sendable {
         if let extended = extendedRequest(args, source: source) { return extended }
         let usage = """
         usage: \(Brand.cliName) request switch <product> <agent>
-               \(Brand.cliName) request approve <product> [<plan id>] [--skip id,...] [--auto-continue] [--review]
+               \(Brand.cliName) request approve <product> [<plan id>] [--skip id,...] [--answer <step>.<n>=<text>]... [--auto-continue] [--review]
                \(Brand.cliName) request start-task <product> [<plan id>] [--agent <name>]
                \(Brand.cliName) request pause|resume|restart <product> [<plan id>]
                \(Brand.cliName) request queue|unqueue <product> [<plan id>]

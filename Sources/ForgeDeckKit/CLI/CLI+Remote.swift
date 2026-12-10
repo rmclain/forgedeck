@@ -72,10 +72,19 @@ extension CLI {
         switch sub {
         case "approve":
             guard let slug = rest.first else {
-                io.err("usage: \(Brand.cliName) request approve <product> [<plan id>] [--skip id,...] [--auto-continue] [--review]")
+                io.err("usage: \(Brand.cliName) request approve <product> [<plan id>] [--skip id,...] [--answer <step>.<n>=<text>]... [--auto-continue] [--review]")
                 return CLIExit.usage
             }
             var params: [String: JSONValue] = ["product": .string(slug)]
+            var answers: [String: JSONValue] = [:]
+            for given in args.repeated["answer"] ?? [] {
+                guard let parsed = FeaturePlans.answerArgument(given) else {
+                    io.err("error: give an answer as <step>.<question number>=<text>, like --answer \"2.1=WCAG AAA\". `\(Brand.cliName) plan show \(slug)` numbers the questions.")
+                    return CLIExit.usage
+                }
+                answers[parsed.key] = .string(parsed.answer)
+            }
+            if !answers.isEmpty { params["answers"] = .object(answers) }
             if rest.count > 1 { params["plan"] = .string(rest[1]) }
             if let skip = args.flags["skip"] {
                 params["skip"] = .array(skip.split(separator: ",").map { .string(String($0).trimmingCharacters(in: .whitespaces)) })
@@ -296,6 +305,11 @@ extension CLI {
                 let mark = step.isDone ? "✓" : step.isSkipped ? "–" : "○"
                 io.out("  \(mark) \(step.id). \(step.title)" + (step.optional == true ? " (optional)" : ""))
                 if let gate = step.gate?.line { io.out("      gate: \(gate)") }
+                for (n, question) in (step.questions ?? []).enumerated() {
+                    let others = (question.choices ?? []).isEmpty ? "" : " (or: \((question.choices ?? []).joined(separator: " / ")))"
+                    io.out("      Q\(step.id).\(n + 1): \(question.question)")
+                    io.out("        " + (question.answer.map { "answered: \($0)" } ?? "if no one answers: \(question.prediction)\(others)"))
+                }
                 if let cp = checkpoints.last(where: { $0.checkpoint.task == step.id })?.checkpoint {
                     io.out("      checkpoint (\(cp.status.rawValue)): \(cp.summary)")
                     if !cp.blockers.isEmpty { io.out("      blockers: \(cp.blockers.joined(separator: "; "))") }
@@ -461,35 +475,64 @@ extension CLI {
         }
     }
 
-    // MARK: attention (portfolio-wide blocked / waiting / ready / alerts rollup)
+    // MARK: attention (portfolio-wide blocked / waiting / asking / ready / alerts rollup)
 
-    func attentionCommand(_ args: Arguments) -> Int32 {
-        guard let portfolio = loadPortfolio() else { return CLIExit.failure }
+    struct AttentionItem: Encodable, Hashable {
+        var kind: String
+        var product: String
+        var title: String
+        var detail: String
+        var id: String?
+        /// The terminal to answer, when an agent waits at its prompt.
+        var session: String?
+        /// What the agent on screen asks, with any numbered choices.
+        var prompt: AgentPrompt?
+        /// The command that answers it.
+        var reply: String?
+
+        /// The same thing waiting across two looks, even when its wording changed a little.
+        var key: String { [kind, product, id ?? "", session ?? "", prompt?.question ?? title].joined(separator: "|") }
+    }
+
+    /// Everything that needs the person, and whether the app answered for its live terminals.
+    func attentionItems(portfolio: Portfolio, source: String) -> (items: [AttentionItem], appRunning: Bool) {
         let cache = store.loadCache()
         let overseer = OverseerStatus.read(store.location)
         let work = WorkStatus.make(portfolio: portfolio, overseer: overseer)
-
-        struct AttentionItem: Encodable {
-            var kind: String
-            var product: String
-            var title: String
-            var detail: String
-            var id: String?
-        }
         var items: [AttentionItem] = []
 
-        // 1. Blocked / waiting / out-of-usage / idle tasks from live overseer
+        // 1. Agents in the app's terminals that are asking something or finished their turn. Only the running app sees them.
+        let terminals = callApp("terminal.list", source: source)
+        let rows = terminals?.ok == true ? (terminals?.data?.arrayValue ?? []) : []
+        var answeredPlans = Set<String>()
+        for row in rows where row["needsPerson"]?.boolValue == true && row["isForgeRemote"]?.boolValue != true {
+            let sid = row["shortID"]?.stringValue ?? ""
+            let slug = row["productSlug"]?.stringValue ?? "portfolio"
+            let state = row["state"]?.stringValue ?? ""
+            let prompt = AgentPrompt(json: row["prompt"])
+            if let plan = row["planID"]?.stringValue { answeredPlans.insert(String(plan.prefix(8)).lowercased()) }
+            let asking = prompt.map { $0.question.isEmpty ? "Waiting on a choice" : $0.question } ?? state
+            let detail = prompt.map { $0.choices.isEmpty ? "" : $0.choiceLine } ?? (row["activity"]?.stringValue ?? "")
+            items.append(AttentionItem(kind: prompt == nil ? "your_turn" : "question", product: slug,
+                                       title: "\(row["title"]?.stringValue ?? "Terminal") · \(asking)",
+                                       detail: detail, id: nil, session: sid, prompt: prompt,
+                                       reply: "\(Brand.cliName) reply \(sid) \(prompt?.choices.isEmpty == false ? "<number>" : "\"<answer>\"")"))
+        }
+
+        // 2. Blocked / waiting / out-of-usage / idle plan tasks from the overseer, unless a live terminal above already shows it.
         for plan in work.plans {
             guard let state = plan.state else { continue }
+            let short = String(plan.planID.uuidString.prefix(8)).lowercased()
             let lower = state.lowercased()
+            guard !(answeredPlans.contains(short) && lower.contains("waiting")) else { continue }
             if lower.contains("waiting") || lower.contains("blocked") || lower.contains("usage") || lower.contains("idle") || lower.contains("stopped") {
                 items.append(AttentionItem(kind: "task", product: plan.slug,
                                            title: "\(plan.plan) · Task \(plan.stepID) (\(state))",
-                                           detail: plan.detail ?? state,
-                                           id: String(plan.planID.uuidString.prefix(8)).lowercased()))
+                                           detail: plan.detail ?? state, id: short,
+                                           reply: lower.contains("waiting") ? "\(Brand.cliName) reply \(plan.slug) \"<answer>\"" : nil))
             }
         }
-        // 2. Failed verification checks, unreadable checkpoints, ready plans, and unreviewed critiques
+        // 3. Failed verification checks, unreadable checkpoints, ready plans, and unreviewed critiques
         for product in portfolio.products where !product.isDemo && !product.isArchived {
             let inspect = PlanWorkspace.inspect(product)
             for prob in inspect.problems {
@@ -499,43 +542,116 @@ extension CLI {
                                            id: String(prob.plan.uuidString.prefix(8)).lowercased()))
             }
             for plan in product.plans ?? [] {
+                let short = String(plan.id.uuidString.prefix(8)).lowercased()
                 if plan.phase == .ready {
                     let findings = (plan.critique?.findings ?? []).filter { $0.used != true }.count
+                    let questions = plan.steps.reduce(0) { $0 + ($1.questions ?? []).filter { $0.answer == nil }.count }
                     items.append(AttentionItem(kind: "plan_ready", product: product.slug,
                                                title: "Plan ready to review: \(plan.name)",
-                                               detail: "\(plan.steps.count) steps" + (findings > 0 ? " · \(findings) unreviewed critique findings" : ""),
-                                               id: String(plan.id.uuidString.prefix(8)).lowercased()))
+                                               detail: "\(plan.steps.count) steps" + (findings > 0 ? " · \(findings) unreviewed critique findings" : "")
+                                                   + (questions > 0 ? " · \(questions) open question\(questions == 1 ? "" : "s") with predictions" : ""),
+                                               id: short,
+                                               reply: "\(Brand.cliName) plan show \(product.slug) \(short), then \(Brand.cliName) request approve \(product.slug) \(short)"
+                                                   + (questions > 0 ? " [--answer <step>.<n>=<text>]" : "")))
                 } else if plan.phase == .executing {
                     for step in plan.steps where step.gate?.verify == .failed {
                         items.append(AttentionItem(kind: "check_failed", product: product.slug,
                                                    title: "\(plan.name) · Task \(step.id) check failed",
-                                                   detail: step.gate?.verifySummary ?? "Verification check failed",
-                                                   id: String(plan.id.uuidString.prefix(8)).lowercased()))
+                                                   detail: step.gate?.verifySummary ?? "Verification check failed", id: short))
                     }
                 }
             }
         }
-        // 3. Open incidents needing attention
+        // 4. Open incidents needing attention
         for incident in cache.incidents where incident.needsAttention() {
             items.append(AttentionItem(kind: "alert", product: incident.productID.flatMap { portfolio.product(id: $0)?.slug } ?? "portfolio",
                                        title: incident.title, detail: incident.detail,
                                        id: String(incident.id.uuidString.prefix(8)).lowercased()))
         }
+        return (items, terminals != nil)
+    }
 
-        if args.switches.contains("json") {
+    /// The longest `attention --wait` waits: under the ten minutes an agent's shell command may run.
+    static let attentionWaitDefault = 540
+    static let attentionWaitMax = 3_600
+
+    func attentionCommand(_ args: Arguments) async -> Int32 {
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+        let asJSON = args.switches.contains("json")
+        guard let portfolio = loadPortfolio() else { return CLIExit.failure }
+        var (items, appRunning) = attentionItems(portfolio: portfolio, source: source)
+
+        if args.switches.contains("wait") {
+            let limit = min(Self.attentionWaitMax, max(5, args.flags["timeout"].flatMap(Int.init) ?? Self.attentionWaitDefault))
+            let seen = Set(items.map(\.key))
+            let deadline = Date.now.addingTimeInterval(TimeInterval(limit))
+            var fresh: [AttentionItem] = []
+            while fresh.isEmpty, Date.now < deadline {
+                try? await Task.sleep(for: .seconds(min(5, max(0.5, deadline.timeIntervalSinceNow))))
+                guard let current = loadPortfolio() else { return CLIExit.failure }
+                (items, appRunning) = attentionItems(portfolio: current, source: source)
+                fresh = items.filter { !seen.contains($0.key) }
+            }
+            if asJSON {
+                struct Waited: Encodable { var timedOut: Bool; var appRunning: Bool; var new: [AttentionItem]; var items: [AttentionItem] }
+                io.out(json(Waited(timedOut: fresh.isEmpty, appRunning: appRunning, new: fresh, items: items)))
+                return CLIExit.ok
+            }
+            if fresh.isEmpty {
+                io.out("Nothing new needs you after \(limit / 60 > 0 ? "\(limit / 60) min" : "\(limit) s"). \(items.count) item\(items.count == 1 ? "" : "s") still open.")
+                return CLIExit.ok
+            }
+            io.out("New:")
+            printAttention(fresh)
+            return CLIExit.ok
+        }
+
+        if asJSON {
             io.out(json(items))
             return CLIExit.ok
+        }
+        if !appRunning {
+            io.out("(\(Brand.name) is not running, so agents in its terminals were not checked.)")
         }
         if items.isEmpty {
             io.out("Nothing blocked or waiting on you across the portfolio.")
             return CLIExit.ok
         }
+        printAttention(items)
+        return CLIExit.ok
+    }
+
+    private func printAttention(_ items: [AttentionItem]) {
         for item in items {
-            let ref = item.id.map { " [\($0)]" } ?? ""
+            let ref = (item.session ?? item.id).map { " [\($0)]" } ?? ""
             io.out("\(item.kind.padding(toLength: 12, withPad: " ", startingAt: 0))  \(item.product.padding(toLength: 16, withPad: " ", startingAt: 0))  \(item.title)\(ref)")
             if !item.detail.isEmpty { io.out("              \(item.detail)") }
+            if let reply = item.reply { io.out("              → \(reply)") }
         }
-        return CLIExit.ok
+    }
+
+    // MARK: reply (answer an agent waiting at its prompt)
+
+    func reply(_ args: Arguments) -> Int32 {
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+        let asJSON = args.switches.contains("json")
+        let usage = "usage: \(Brand.cliName) reply <session id | product> <answer | -> [--esc]   (a choice number, its words, or text)"
+        guard let target = args.positional.first else {
+            io.err(usage)
+            return CLIExit.usage
+        }
+        var answer = args.positional.dropFirst().joined(separator: " ")
+        if answer == "-" { answer = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) }
+        let escape = args.switches.contains("esc")
+        guard escape || !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            io.err(usage)
+            return CLIExit.usage
+        }
+        var params: [String: JSONValue] = ["session": .string(target), "product": .string(target)]
+        if !answer.isEmpty { params["answer"] = .string(answer) }
+        if escape { params["escape"] = .bool(true) }
+        guard let response = requireApp("terminal.reply", params: params, source: source) else { return CLIExit.failure }
+        return printIPC(response, asJSON: asJSON)
     }
 
     // MARK: git status | fetch | sync

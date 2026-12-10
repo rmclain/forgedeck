@@ -191,8 +191,10 @@ public struct ForgeDeckMCPServer: Sendable {
              ]),
              readOnly: true, idempotent: true),
         tool(name: "get_attention",
-             description: "Portfolio-wide rollup of everything blocked, waiting on user, failed verification checks, unreadable checkpoints, ready plans, and open alerts.",
-             inputSchema: schema(properties: [:]), readOnly: true, idempotent: true),
+             description: "Portfolio-wide rollup of everything waiting on the person: agents asking a question in a terminal (with the question, its numbered choices, and the reply command), blocked or stopped plan tasks, failed checks, unreadable checkpoints, ready plans, and open alerts. With wait_seconds, waits until something new needs the person and returns only once it does or the time runs out.",
+             inputSchema: schema(properties: [
+                "wait_seconds": prop("integer", "Optional. Wait up to this many seconds (max 300) for something new; returns {timedOut, new, items}."),
+             ]), readOnly: true, idempotent: true),
         tool(name: "get_plan",
              description: "Inspect one plan in detail: steps, completion/skip state, verification & review gates, checkpoints, critique findings, and overseer notes.",
              inputSchema: schema(properties: [
@@ -222,6 +224,14 @@ public struct ForgeDeckMCPServer: Sendable {
                 "lines": prop("integer", "Number of lines to return (default 60, max 400)"),
              ], required: ["target"]),
              readOnly: true, idempotent: true),
+        tool(name: "reply_to_agent",
+             description: "Answer an agent waiting in a ForgeDeck terminal. On a numbered menu (permission prompt, multiple choice) give the choice number or its words; it is pressed as a key. Otherwise the text is typed and sent with Return. Set escape to leave a menu first and type instead.",
+             inputSchema: schema(properties: [
+                "target": prop("string", "Terminal session ID prefix (from get_attention) or product slug"),
+                "answer": prop("string", "Choice number, choice words, or the text to send"),
+                "escape": prop("boolean", "Press Esc before answering (leave a menu to type instead). Alone, just presses Esc."),
+             ], required: ["target"]),
+             readOnly: false),
         tool(name: "list_alerts",
              description: "List open (or all) incidents/alerts across the portfolio or for one product.",
              inputSchema: schema(properties: [
@@ -275,6 +285,8 @@ public struct ForgeDeckMCPServer: Sendable {
                 "auto_continue": prop("boolean", "Enable/disable auto-continue"),
                 "review": prop("boolean", "Enable peer review on approve"),
                 "note": prop("string", "Optional note on approve"),
+                "answers": .object(["type": .string("object"), "additionalProperties": .object(["type": .string("string")]),
+                                    "description": .string("On approve: answers to step questions, keyed \"<step>.<question number>\" like {\"2.1\": \"WCAG AAA\"}. Unanswered questions keep the agent's prediction.")]),
              ], required: ["product", "action"]),
              readOnly: false),
         tool(name: "edit_plan",
@@ -423,7 +435,9 @@ public struct ForgeDeckMCPServer: Sendable {
             return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
 
         case "get_attention":
-            let r = await callCLI(["attention", "--json"])
+            var cliArgs = ["attention", "--json"]
+            if let wait = args["wait_seconds"]?.intValue, wait > 0 { cliArgs += ["--wait", "--timeout", String(min(300, wait))] }
+            let r = await callCLI(cliArgs)
             return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
 
         case "get_plan":
@@ -457,6 +471,13 @@ public struct ForgeDeckMCPServer: Sendable {
             return toolFromIPC(callIPC("terminal.tail", params: [
                 "session": .string(target), "product": .string(target), "lines": .int(lines),
             ]))
+
+        case "reply_to_agent":
+            guard let target = args["target"]?.stringValue else { return toolError("Missing target") }
+            var params: [String: JSONValue] = ["session": .string(target), "product": .string(target)]
+            if let answer = args["answer"]?.stringValue { params["answer"] = .string(answer) }
+            if args["escape"]?.boolValue == true { params["escape"] = .bool(true) }
+            return toolFromIPC(callIPC("terminal.reply", params: params))
 
         case "list_alerts":
             var cliArgs = ["alerts", "--json"]
@@ -549,6 +570,16 @@ public struct ForgeDeckMCPServer: Sendable {
             }
             if let rev = args["review"]?.boolValue { params["review"] = .bool(rev) }
             if let note = args["note"]?.stringValue { params["note"] = .string(note) }
+            if let given = args["answers"]?.objectValue, !given.isEmpty {
+                var answers: [String: JSONValue] = [:]
+                for case let (ref, .string(text)) in given {
+                    guard let parsed = FeaturePlans.answerArgument("\(ref)=\(text)") else {
+                        return toolError("Answer keys look like \"2.1\" (step 2, question 1). get_plan lists the questions.")
+                    }
+                    answers[parsed.key] = .string(parsed.answer)
+                }
+                params["answers"] = .object(answers)
+            }
             if action == "done" || action == "reopen" {
                 params["done"] = .bool(action == "done")
                 return toolFromIPC(callIPC("plan.done", params: params))

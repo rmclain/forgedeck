@@ -975,6 +975,34 @@ enum SelfTest {
         check("an answer that names no source is no answer", ForgeMaster.parseAnswer("I don't know.", sources: []) == nil)
         model.forgeMasterRunner = nil
 
+        // Answering an agent from away: `forgedeck reply` finds the one terminal waiting on you and types the answer.
+        if let cat = TerminalLaunch.command(["/bin/cat"], kind: .agent, title: "Agent · Away", in: folder.path) {
+            let session = model.terminals.open(cat, productID: product.id, checkoutID: product.primaryCheckout?.id)
+            model.agentStates[session.id] = AgentStatus(state: .waitingOnYou("Use the shared module?"), since: .now)
+            if case .success(let found) = model.waitingTerminal(ref: product.slug) {
+                check("a reply by product goes to the terminal that waits on you", found.id == session.id)
+            } else {
+                check("a reply by product goes to the terminal that waits on you", false)
+            }
+            let sent = model.replyToAgent(["product": .string(product.slug), "answer": .string("yes, the shared one")], source: "remote", from: "a remote session")
+            let typed = await wait(5) { session.text.contains("yes, the shared one") }
+            check("the answer is typed into the waiting agent", sent.ok && typed, sent.error ?? session.text)
+            let secret = model.replyToAgent(["session": .string(session.id.uuidString), "answer": .string("ghp_" + String(repeating: "x", count: 30))],
+                                            source: "remote", from: "a remote session")
+            check("an answer that looks like a secret is refused", !secret.ok)
+            let other = model.terminals.open(cat, productID: product.id, checkoutID: product.primaryCheckout?.id)
+            model.agentStates[other.id] = AgentStatus(state: .waitingOnYou("Which file?"), since: .now)
+            if case .failure(let why) = model.waitingTerminal(ref: product.slug) {
+                check("two waiting terminals in one product ask which, never guess", why.description.contains("wait on you"))
+            } else {
+                check("two waiting terminals in one product ask which, never guess", false)
+            }
+            model.agentStates[session.id] = nil
+            model.agentStates[other.id] = nil
+            model.terminals.close(session)
+            model.terminals.close(other)
+        }
+
         // A request from the command line or a remote session.
         model.sheet = nil
         try? OverseerInbox.add(.init(kind: .groups, groups: [product.slug: "Selftest Group"], source: "remote"), location: model.store.location)
