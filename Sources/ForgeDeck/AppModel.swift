@@ -429,6 +429,13 @@ final class AppModel {
     @ObservationIgnored var checkResults: [UUID: TaskCheck.Result] = [:]
     /// Set by the self-test to run ForgeMaster without a real agent.
     @ObservationIgnored var forgeMasterRunner: (any ProcessRunning)?
+    /// Local Unix socket IPC server for synchronous CLI & MCP control while the app runs.
+    @ObservationIgnored var ipcServer: IPCServer?
+    /// Persisted draft text per product so switching tabs never loses in-progress plans or issues.
+    var planBriefDrafts: [UUID: String] = [:]
+    var planImportDrafts: [UUID: String] = [:]
+    var planFocusDrafts: [UUID: String] = [:]
+    var issueDrafts: [UUID: String] = [:]
 
     var saveTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
@@ -467,6 +474,9 @@ final class AppModel {
         if remoteSettings.enabled { startRemote(showTerminal: false) }
         watchIssueInbox()
         startOverseer()
+        startIPCServer()
+        // Preload installed Claude plugins once in the background so "Suggest Skills" never stalls before opening the terminal.
+        Task { [weak self] in await self?.loadInstalledPlugins() }
         NotesPanelController.shared.registerHotKey(model: self)
         pollTask = Task { [weak self] in
             // Local Git state first: it is cheap and works offline.
@@ -658,25 +668,53 @@ final class AppModel {
         if skillFiles[product.id] != skillFile { skillFiles[product.id] = skillFile }
     }
 
-    /// While a setup agent runs, picks up what it writes within a second. One watch per product; it ends when
-    /// `isActive` turns false (then reads once more) or after 45 minutes without a change.
+    /// Fast-path reload for `.forgedeck/skills.json` only so suggestions appear in the UI immediately.
+    func reloadSkillFiles(_ product: Product) async {
+        let product = self.product(product.id) ?? product
+        guard !product.isDemo else { return }
+        let skillFile = await Task.detached { SkillSuggestions.read(product) }.value
+        if skillFiles[product.id] != skillFile { skillFiles[product.id] = skillFile }
+    }
+
+    /// While a setup agent runs, picks up what it writes within ~300ms for top-level `.forgedeck/*.json` files
+    /// (skills, run, environments, plan, blueprint) and ~1.2s for deeper plan checkpoints.
     func watchAgentFiles(_ product: Product, while isActive: @escaping @MainActor () -> Bool) {
         guard !product.isDemo else { return }
         agentFileWatches[product.id]?.cancel()
         agentFileWatches[product.id] = Task { [weak self] in
-            var stamps = await Task.detached { AgentFiles.stamps(product) }.value
+            var fullStamps = await Task.detached { AgentFiles.stamps(product) }.value
+            var fastStamps = await Task.detached { AgentFiles.fastStamps(product) }.value
             var lastChange = Date.now
+            var tick = 0
             while !Task.isCancelled, isActive(), Date.now.timeIntervalSince(lastChange) < 45 * 60 {
-                try? await Task.sleep(for: .seconds(1))
-                let current = await Task.detached { AgentFiles.stamps(product) }.value
-                let changed = AgentFiles.changed(from: stamps, to: current)
-                guard !changed.isEmpty, let self else { continue }
-                stamps = current
-                lastChange = .now
-                await self.agentFilesChanged(product, changed)
+                try? await Task.sleep(for: .milliseconds(300))
+                tick += 1
+                if tick % 4 == 0 {
+                    let current = await Task.detached { AgentFiles.stamps(product) }.value
+                    let changed = AgentFiles.changed(from: fullStamps, to: current)
+                    guard !changed.isEmpty, let self else { continue }
+                    fullStamps = current
+                    fastStamps = await Task.detached { AgentFiles.fastStamps(product) }.value
+                    lastChange = .now
+                    await self.agentFilesChanged(product, changed)
+                } else {
+                    let currentFast = await Task.detached { AgentFiles.fastStamps(product) }.value
+                    let changed = AgentFiles.changed(from: fastStamps, to: currentFast)
+                    guard !changed.isEmpty, let self else { continue }
+                    fastStamps = currentFast
+                    for (k, v) in currentFast { fullStamps[k] = v }
+                    lastChange = .now
+                    await self.agentFilesChanged(product, changed)
+                }
             }
             guard !Task.isCancelled, let self else { return }
-            await self.reloadAgentFiles(product)
+            let finalStamps = await Task.detached { AgentFiles.stamps(product) }.value
+            let finalChanged = AgentFiles.changed(from: fullStamps, to: finalStamps)
+            if !finalChanged.isEmpty {
+                await self.agentFilesChanged(product, finalChanged)
+            } else {
+                await self.reloadAgentFiles(product)
+            }
             self.agentFileWatches[product.id] = nil
         }
     }
@@ -684,7 +722,13 @@ final class AppModel {
     private func agentFilesChanged(_ product: Product, _ changed: Set<String>) async {
         let before = skillSuggestions(product).filter(\.isValid).count
         let hadBlueprint = blueprintFiles[product.id]?.isApprovable == true
-        await reloadAgentFiles(product)
+        // Fast-path skills first so the Skills card updates immediately without waiting for PlanWorkspace.inspect.
+        if changed.contains(SkillSuggestions.relativePath) {
+            await reloadSkillFiles(product)
+        }
+        if changed != [SkillSuggestions.relativePath] {
+            await reloadAgentFiles(product)
+        }
         if changed.contains(BlueprintCheck.relativePath), !hadBlueprint, let current = self.product(product.id), current.genesis?.approvedStack == nil,
            let blueprint = blueprintFiles[product.id]?.blueprint, blueprintFiles[product.id]?.isApprovable == true {
             show("The blueprint for \(product.name) is ready: \(blueprint.stack.name). Review it on the Overview.")

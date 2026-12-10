@@ -109,6 +109,7 @@ extension AppModel {
         if !Runtime.isAutomated { saveNow() }
         remoteStopping = true
         endRemoteActivity()
+        stopIPCServer()
         terminals.shutDown()
     }
 

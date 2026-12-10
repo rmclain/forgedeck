@@ -54,7 +54,10 @@ extension AppModel {
             let session = terminals.open(launch, productID: product.id, checkoutID: checkout.id)
             session.onExit = { [weak self] _ in
                 guard let self else { return }
-                Task { await self.refresh(product, announce: false) }
+                Task {
+                    await self.reloadAgentFiles(product)
+                    await self.refresh(product, announce: false)
+                }
             }
             watchAgentFiles(product) { [weak session] in session?.isRunning == true }
             self.session(program, product: product, checkout: checkout, command: audit)

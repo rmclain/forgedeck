@@ -124,15 +124,21 @@ public enum ForgeDeckSkill {
 
         ## The agents across every product (ForgeMaster)
 
-        When the person asks what their agents are doing, what is stuck, or how much usage is left, run `\(tool) agents`: \
+        When the person asks what their agents are doing, what is stuck, or how much usage is left, run `\(tool) agents` or `\(tool) terminal list`: \
         each plan task an agent is on, its state in words (working, waiting on you, out of usage, blocked), the usage left per \
-        agent, and the overnight queue. Answer from it in a few lines. To act, queue a request; \(Brand.name) checks it and \
-        does it as if the person pressed the button:
+        agent, and the overnight queue. Use `\(tool) terminal tail <session-id|slug> --lines 60` to read what a stuck or waiting terminal actually printed, \
+        and `\(tool) plan show <slug> [<plan-id>]` to inspect steps, gates, checkpoints, and critique findings. Answer in a few lines. To act:
+        - `\(tool) request approve <slug> [<plan-id>] [--auto-continue] --from remote`: approve and start a ready plan.
+        - `\(tool) request start-task <slug> [<plan-id>] [--agent <name>] --from remote`: start the next task on an executing plan.
+        - `\(tool) request pause|resume|restart <slug> --from remote`: pause, resume, or restart the running task.
         - `\(tool) request switch <slug> <agent> --from remote`: continue the product's running task with another agent.
-        - `\(tool) request queue <slug> --from remote`, then `\(tool) request start-queue [HH:MM] --from remote`: run plans overnight.
-        - `\(tool) request answer <slug> "<answer>" --from remote`: answer the question a stopped task asked.
+        - `\(tool) request queue|unqueue <slug> --from remote`, `\(tool) request start-queue [HH:MM] --from remote`, `\(tool) request stop-queue --from remote`: manage the overnight queue.
+        - `\(tool) request answer <slug> "<answer>" --from remote` or `\(tool) terminal send <id|slug> "<text>" --from remote`: answer a waiting task or session.
+        - `\(tool) actions run <slug> "<label>"`: run an approved, non-production local action (tests, build, Play).
+        - `\(tool) issue done|reopen|plan <slug> <id>...`: close, reopen, or start a plan from local issues.
+        - `\(tool) alerts` / `\(tool) alerts ack|snooze <id>` / `\(tool) refresh [<slug>]`: inspect or triage incidents and refresh status.
         - `\(tool) request groups <slug>=<Group>... --from remote`: suggest sidebar groups; the person accepts them in the app.
-        Only make a request the person asked for. Say what you queued.
+        Only make a request the person asked for. Say what you did.
 
         ## Rules
 
@@ -159,9 +165,9 @@ public enum ForgeDeckSkill {
     /// `doctor` (which may reach SSH hosts) are left out, so those still ask.
     public static func allowedCommands(cli: String) -> [String] {
         let tool = cli.contains(" ") ? "\"\(cli)\"" : cli
-        let bare = ["find", "list", "usage", "agents"].map { "\(tool) \($0)" }
-        let withArguments = ["find", "list", "context", "memory", "status", "links", "leads", "skills", "issue list", "plan list", "plan check", "env check", "run check", "blueprint check",
-                             "agents"]
+        let bare = ["find", "list", "usage", "agents", "alerts", "mcp", "audit", "terminal list"].map { "\(tool) \($0)" }
+        let withArguments = ["find", "list", "context", "memory", "status", "links", "leads", "skills", "issue list", "plan list", "plan show", "plan check", "env check", "run check", "blueprint check",
+                             "agents", "usage", "alerts", "mcp", "releases", "audit", "actions list", "terminal list", "terminal tail"]
             .map { "\(tool) \($0) *" }
         return (bare + withArguments + ["\(tool) ci * --brief"]).sorted()
     }

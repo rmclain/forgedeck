@@ -1,0 +1,559 @@
+import Foundation
+
+// Extended CLI commands for remote agent control: live terminal inspection/control, detailed plan inspection,
+// plan & queue lifecycle control, issue triage, approved local recipe execution, alerts, MCP inventory,
+// releases, audit logs, refresh, and quick notes.
+
+extension CLI {
+    private func callApp(_ method: String, params: [String: JSONValue] = [:], source: String = "cli") -> IPCResponse? {
+        RemoteIPC.call(IPCRequest(method: method, params: params.isEmpty ? nil : params, source: source), location: store.location)
+    }
+
+    private func requireApp(_ method: String, params: [String: JSONValue] = [:], source: String = "cli") -> IPCResponse? {
+        guard let response = callApp(method, params: params, source: source) else {
+            io.err("error: \(Brand.name) is not running (or its IPC socket is unavailable). Open \(Brand.name) first.")
+            return nil
+        }
+        return response
+    }
+
+    private func printIPC(_ response: IPCResponse, asJSON: Bool) -> Int32 {
+        if asJSON {
+            io.out(json(response))
+            return response.ok ? CLIExit.ok : CLIExit.failure
+        }
+        if response.ok {
+            if let message = response.message { io.out(message) }
+            return CLIExit.ok
+        } else {
+            io.err("error: \(response.error ?? "request failed")")
+            return CLIExit.failure
+        }
+    }
+
+    // MARK: Live Overseer Bridge
+
+    func tryLiveOverseerRequest(_ request: OverseerInbox.Request) -> Int32? {
+        let method: String
+        var params: [String: JSONValue] = [:]
+        switch request.kind {
+        case .switchAgent:
+            method = "task.switch_agent"
+            if let p = request.product { params["product"] = .string(p) }
+            if let a = request.agent { params["agent"] = .string(a) }
+        case .queue:
+            method = "queue.add"
+            if let p = request.product { params["product"] = .string(p) }
+            if let plan = request.plan { params["plan"] = .string(plan.uuidString) }
+        case .startQueue:
+            method = "queue.start"
+            if let at = request.at {
+                let c = Calendar.current.dateComponents([.hour, .minute], from: at)
+                if let h = c.hour, let m = c.minute { params["at"] = .string(String(format: "%02d:%02d", h, m)) }
+            }
+        case .groups:
+            method = "groups.suggest"
+            if let g = request.groups { params["groups"] = .object(g.mapValues(JSONValue.string)) }
+        case .answer:
+            method = "terminal.send"
+            if let p = request.product { params["product"] = .string(p) }
+            if let t = request.text { params["text"] = .string(t) }
+        }
+        guard let response = callApp(method, params: params, source: request.source) else { return nil }
+        exec.audit.record(AuditEvent(actor: "cli", action: "overseer.request", product: request.product,
+                                     detail: "kind=\(request.kind.rawValue) source=\(request.source) ipc=true", outcome: response.ok ? "ok" : "failed"))
+        return printIPC(response, asJSON: false)
+    }
+
+    func extendedRequest(_ args: Arguments, source: String) -> Int32? {
+        guard let sub = args.positional.first else { return nil }
+        let rest = Array(args.positional.dropFirst())
+        let asJSON = args.switches.contains("json")
+        switch sub {
+        case "approve":
+            guard let slug = rest.first else {
+                io.err("usage: \(Brand.cliName) request approve <product> [<plan id>] [--skip id,...] [--auto-continue] [--review]")
+                return CLIExit.usage
+            }
+            var params: [String: JSONValue] = ["product": .string(slug)]
+            if rest.count > 1 { params["plan"] = .string(rest[1]) }
+            if let skip = args.flags["skip"] {
+                params["skip"] = .array(skip.split(separator: ",").map { .string(String($0).trimmingCharacters(in: .whitespaces)) })
+            }
+            if args.switches.contains("auto-continue") { params["autoContinue"] = .bool(true) }
+            if args.switches.contains("review") { params["review"] = .bool(true) }
+            if let note = args.flags["note"] { params["note"] = .string(note) }
+            guard let response = requireApp("plan.approve", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+
+        case "start-task":
+            guard let slug = rest.first else {
+                io.err("usage: \(Brand.cliName) request start-task <product> [<plan id>] [--agent <name>]")
+                return CLIExit.usage
+            }
+            var params: [String: JSONValue] = ["product": .string(slug)]
+            if rest.count > 1 { params["plan"] = .string(rest[1]) }
+            if let agent = args.flags["agent"] { params["agent"] = .string(agent) }
+            guard let response = requireApp("plan.start_task", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+
+        case "pause", "resume", "restart":
+            guard let slug = rest.first else {
+                io.err("usage: \(Brand.cliName) request \(sub) <product> [<plan id>]")
+                return CLIExit.usage
+            }
+            var params: [String: JSONValue] = ["product": .string(slug)]
+            if rest.count > 1 { params["plan"] = .string(rest[1]) }
+            guard let response = requireApp("plan.\(sub)", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+
+        case "stop-queue":
+            guard let response = requireApp("queue.stop", source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+
+        case "unqueue":
+            guard let slug = rest.first else {
+                io.err("usage: \(Brand.cliName) request unqueue <product> [<plan id>]")
+                return CLIExit.usage
+            }
+            var params: [String: JSONValue] = ["product": .string(slug)]
+            if rest.count > 1 { params["plan"] = .string(rest[1]) }
+            guard let response = requireApp("queue.remove", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+
+        case "agent":
+            guard let slug = rest.first else {
+                io.err("usage: \(Brand.cliName) request agent <product> [--agent <name>]")
+                return CLIExit.usage
+            }
+            var params: [String: JSONValue] = ["product": .string(slug)]
+            if let agent = args.flags["agent"] { params["agent"] = .string(agent) }
+            guard let response = requireApp("agent.start", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+
+        default:
+            return nil
+        }
+    }
+
+    // MARK: terminal
+
+    func terminal(_ args: Arguments) -> Int32 {
+        let action = args.positional.first ?? "list"
+        let rest = Array(args.positional.dropFirst())
+        let asJSON = args.switches.contains("json")
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+
+        switch action {
+        case "list":
+            var params: [String: JSONValue] = [:]
+            if let slug = rest.first ?? args.flags["product"] { params["product"] = .string(slug) }
+            guard let response = requireApp("terminal.list", params: params, source: source) else { return CLIExit.failure }
+            guard response.ok else { return printIPC(response, asJSON: asJSON) }
+            if asJSON {
+                io.out(json(response.data ?? .array([])))
+                return CLIExit.ok
+            }
+            let rows = response.data?.arrayValue ?? []
+            if rows.isEmpty {
+                io.out("No in-app terminals are open.")
+                return CLIExit.ok
+            }
+            for row in rows {
+                let sid = row["shortID"]?.stringValue ?? "?"
+                let state = row["state"]?.stringValue ?? "?"
+                let title = row["title"]?.stringValue ?? ""
+                let kind = row["kind"]?.stringValue ?? ""
+                let paused = row["isPaused"]?.boolValue == true ? " (paused)" : ""
+                io.out("\(sid)  \(state.padding(toLength: 14, withPad: " ", startingAt: 0))  \(kind.padding(toLength: 6, withPad: " ", startingAt: 0))  \(title)\(paused)")
+            }
+            return CLIExit.ok
+
+        case "tail":
+            guard let target = rest.first else {
+                io.err("usage: \(Brand.cliName) terminal tail <session id | product> [--lines N] [--json]")
+                return CLIExit.usage
+            }
+            let lines = args.flags["lines"].flatMap(Int.init) ?? 60
+            let params: [String: JSONValue] = [
+                "session": .string(target),
+                "product": .string(target),
+                "lines": .int(lines),
+            ]
+            guard let response = requireApp("terminal.tail", params: params, source: source) else { return CLIExit.failure }
+            guard response.ok else { return printIPC(response, asJSON: asJSON) }
+            if asJSON {
+                io.out(json(response.data ?? .null))
+                return CLIExit.ok
+            }
+            let title = response.data?["title"]?.stringValue ?? target
+            let state = response.data?["state"]?.stringValue ?? ""
+            io.out("── \(title) (\(state)) ──")
+            io.out(response.data?["text"]?.stringValue ?? "")
+            return CLIExit.ok
+
+        case "send":
+            guard let target = rest.first else {
+                io.err("usage: \(Brand.cliName) terminal send <session id | product> <text | --esc | --ctrl-c | --enter>")
+                return CLIExit.usage
+            }
+            var params: [String: JSONValue] = ["session": .string(target), "product": .string(target)]
+            if args.switches.contains("esc") {
+                params["key"] = .string("esc")
+            } else if args.switches.contains("ctrl-c") {
+                params["key"] = .string("ctrl-c")
+            } else if args.switches.contains("enter") {
+                params["key"] = .string("enter")
+            } else {
+                var text = rest.dropFirst().joined(separator: " ")
+                if text == "-" { text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) }
+                guard !text.isEmpty else {
+                    io.err("usage: \(Brand.cliName) terminal send <session id | product> <text | --esc | --ctrl-c | --enter>")
+                    return CLIExit.usage
+                }
+                params["text"] = .string(text)
+            }
+            guard let response = requireApp("terminal.send", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+
+        case "close":
+            guard let target = rest.first else {
+                io.err("usage: \(Brand.cliName) terminal close <session id | product>")
+                return CLIExit.usage
+            }
+            let params: [String: JSONValue] = ["session": .string(target), "product": .string(target)]
+            guard let response = requireApp("terminal.close", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+
+        default:
+            io.err("usage: \(Brand.cliName) terminal list|tail|send|close …")
+            return CLIExit.usage
+        }
+    }
+
+    // MARK: plan extended
+
+    func planExtended(_ action: String, rest: [String], args: Arguments) -> Int32 {
+        let asJSON = args.switches.contains("json")
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+        guard let portfolio = loadPortfolio(), let product = product(rest.first, in: portfolio) else { return CLIExit.failure }
+        let planRef = rest.count > 1 ? rest[1] : nil
+
+        if action == "show" {
+            let plans = product.plans ?? []
+            let found: FeaturePlan?
+            if let planRef {
+                let lower = planRef.lowercased()
+                let matches = plans.filter { $0.id.uuidString.lowercased().hasPrefix(lower) || $0.name.lowercased() == lower }
+                guard matches.count == 1 else {
+                    io.err("error: \(matches.isEmpty ? "no" : "more than one") plan matches \"\(planRef)\".")
+                    return CLIExit.failure
+                }
+                found = matches[0]
+            } else {
+                found = plans.last(where: { $0.phase == .executing }) ?? plans.last(where: { $0.phase == .ready }) ?? plans.last
+            }
+            guard let plan = found else {
+                io.out("\(product.name) has no plans yet.")
+                return CLIExit.ok
+            }
+            let checkpoints = PlanWorkspace.inspect(product).reports.filter { $0.checkpoint.plan == plan.id }
+            if asJSON {
+                struct PlanDetail: Encodable {
+                    var product: String
+                    var plan: FeaturePlan
+                    var checkpoints: [PlanWorkspace.Checkpoint]
+                }
+                io.out(json(PlanDetail(product: product.slug, plan: plan, checkpoints: checkpoints.map(\.checkpoint))))
+                return CLIExit.ok
+            }
+            io.out("\(plan.name)  [\(String(plan.id.uuidString.prefix(8)).lowercased())]  (\(plan.phase.rawValue))")
+            if let summary = plan.summary, !summary.isEmpty { io.out("  \(summary)") }
+            io.out("  progress: \(plan.progress.done)/\(plan.progress.total) steps · auto-continue: \(plan.autoContinue == true ? "on" : "off")")
+            if let critique = plan.critique {
+                io.out("  audit (\(critique.status.rawValue)): \(critique.summary ?? critique.line)")
+                for (i, finding) in (critique.findings ?? []).enumerated() {
+                    io.out("    [\(i + 1)] \(finding.change.rawValue): \(finding.title) — \(finding.detail)")
+                }
+            }
+            for step in plan.steps {
+                let mark = step.isDone ? "✓" : step.isSkipped ? "–" : "○"
+                io.out("  \(mark) \(step.id). \(step.title)" + (step.optional == true ? " (optional)" : ""))
+                if let gate = step.gate?.line { io.out("      gate: \(gate)") }
+                if let cp = checkpoints.last(where: { $0.checkpoint.task == step.id })?.checkpoint {
+                    io.out("      checkpoint (\(cp.status.rawValue)): \(cp.summary)")
+                    if !cp.blockers.isEmpty { io.out("      blockers: \(cp.blockers.joined(separator: "; "))") }
+                }
+                for note in (step.overseerNotes ?? []).suffix(2) {
+                    io.out("      overseer: \(note)")
+                }
+            }
+            return CLIExit.ok
+        }
+
+        var params: [String: JSONValue] = ["product": .string(product.slug)]
+        if let planRef { params["plan"] = .string(planRef) }
+        switch action {
+        case "critique":
+            if let focus = args.flags["focus"] {
+                params["focuses"] = .array(focus.split(separator: ",").map { .string(String($0).trimmingCharacters(in: .whitespaces)) })
+            }
+            if let agent = args.flags["agent"] { params["agent"] = .string(agent) }
+            if args.switches.contains("stop") { params["stop"] = .bool(true) }
+            guard let response = requireApp("plan.critique", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+        case "review":
+            if rest.count > 2 { params["step"] = .string(rest[2]) }
+            guard let response = requireApp("plan.review", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+        case "mark-done":
+            if rest.count > 2 { params["step"] = .string(rest[2]) }
+            guard let response = requireApp("plan.mark_done", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+        case "send-back":
+            if rest.count > 2 { params["step"] = .string(rest[2]) }
+            guard let response = requireApp("plan.send_back", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+        default:
+            return CLIExit.usage
+        }
+    }
+
+    // MARK: issue done / reopen / plan
+
+    func issueAction(_ action: String, rest: [String], args: Arguments) -> Int32 {
+        guard let slug = rest.first, rest.count >= 2 else {
+            io.err("usage: \(Brand.cliName) issue \(action) <product> <id>...")
+            return CLIExit.usage
+        }
+        let ids = Array(rest.dropFirst())
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+        let method = action == "plan" ? "issue.plan" : "issue.done"
+        var params: [String: JSONValue] = [
+            "product": .string(slug),
+            "ids": .array(ids.map(JSONValue.string)),
+        ]
+        if action != "plan" { params["done"] = .bool(action == "done") }
+        guard let response = requireApp(method, params: params, source: source) else { return CLIExit.failure }
+        return printIPC(response, asJSON: args.switches.contains("json"))
+    }
+
+    // MARK: actions run
+
+    func actionsRun(_ args: Arguments) -> Int32 {
+        let rest = Array(args.positional.dropFirst())
+        guard let slug = rest.first, rest.count >= 2 else {
+            io.err("usage: \(Brand.cliName) actions run <product> <label>")
+            return CLIExit.usage
+        }
+        let label = rest.dropFirst().joined(separator: " ")
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+        guard let response = requireApp("action.run", params: ["product": .string(slug), "label": .string(label)], source: source) else {
+            return CLIExit.failure
+        }
+        return printIPC(response, asJSON: args.switches.contains("json"))
+    }
+
+    // MARK: alerts
+
+    func alerts(_ args: Arguments) -> Int32 {
+        let asJSON = args.switches.contains("json")
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+        if let first = args.positional.first, first == "ack" || first == "snooze" {
+            guard let id = args.positional.dropFirst().first else {
+                io.err("usage: \(Brand.cliName) alerts \(first) <id>" + (first == "snooze" ? " [--hours N]" : ""))
+                return CLIExit.usage
+            }
+            var params: [String: JSONValue] = ["id": .string(id)]
+            if first == "snooze", let h = args.flags["hours"].flatMap(Double.init) { params["hours"] = .double(h) }
+            guard let response = requireApp("alerts.\(first)", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+        }
+        guard let portfolio = loadPortfolio() else { return CLIExit.failure }
+        let cache = store.loadCache()
+        let filterProduct = args.flags["product"].flatMap { portfolio.product(slug: $0) }
+        if args.flags["product"] != nil, filterProduct == nil {
+            io.err("error: no product \"\(args.flags["product"] ?? "")\".")
+            return CLIExit.failure
+        }
+        let showAll = args.switches.contains("all")
+        let incidents = cache.incidents.filter { incident in
+            if !showAll && !incident.isOpen { return false }
+            if let filterProduct, incident.productID != filterProduct.id { return false }
+            return true
+        }
+        struct AlertRow: Encodable {
+            var id: String
+            var uuid: UUID
+            var product: String?
+            var rule: String
+            var state: String
+            var title: String
+            var detail: String
+            var openedAt: Date
+        }
+        let rows = incidents.map { incident in
+            let state = !incident.isOpen ? "resolved" : incident.acknowledgedAt != nil ? "acknowledged" : (incident.snoozedUntil.map { $0 > .now } == true) ? "snoozed" : "open"
+            return AlertRow(id: String(incident.id.uuidString.prefix(8)).lowercased(), uuid: incident.id,
+                            product: incident.productID.flatMap { portfolio.product(id: $0)?.slug },
+                            rule: incident.rule.rawValue, state: state,
+                            title: incident.title, detail: incident.detail, openedAt: incident.openedAt)
+        }
+        if asJSON {
+            io.out(json(rows))
+            return CLIExit.ok
+        }
+        if rows.isEmpty {
+            io.out(showAll ? "No incidents recorded." : "No open alerts.")
+            return CLIExit.ok
+        }
+        for row in rows {
+            let prod = row.product.map { " [\($0)]" } ?? ""
+            io.out("\(row.id)  \(row.state.padding(toLength: 12, withPad: " ", startingAt: 0))  \(row.title)\(prod)")
+            if !row.detail.isEmpty { io.out("          \(row.detail)") }
+        }
+        return CLIExit.ok
+    }
+
+    // MARK: mcp inventory
+
+    func mcp(_ args: Arguments) -> Int32 {
+        guard let portfolio = loadPortfolio() else { return CLIExit.failure }
+        let entries = MCPInventory.configured(home: FileManager.default.homeDirectoryForCurrentUser)
+        struct MCPRow: Encodable {
+            var product: String?
+            var name: String
+            var transport: String
+            var whereTitle: String
+            var reach: String
+            var production: Bool
+        }
+        var rows: [MCPRow] = []
+        if let slug = args.positional.first {
+            guard let product = product(slug, in: portfolio) else { return CLIExit.failure }
+            let repoEntries = product.checkouts.flatMap { MCPInventory.repositoryServers(checkout: $0.path) }
+            let connections = MCPInventory.connections(for: product, entries: entries + repoEntries)
+            rows = connections.map {
+                MCPRow(product: product.slug, name: $0.entry.name, transport: $0.entry.transport.rawValue,
+                       whereTitle: $0.entry.whereTitle, reach: $0.reachTitle, production: $0.isProduction)
+            }
+        } else {
+            let allRepoEntries = portfolio.products.filter { !$0.isDemo }.flatMap { $0.checkouts.flatMap { MCPInventory.repositoryServers(checkout: $0.path) } }
+            let allEntries = entries + allRepoEntries
+            var matched = Set<String>()
+            for product in portfolio.products where !product.isDemo {
+                for conn in MCPInventory.connections(for: product, entries: allEntries) {
+                    matched.insert(conn.entry.id)
+                    rows.append(MCPRow(product: product.slug, name: conn.entry.name, transport: conn.entry.transport.rawValue,
+                                       whereTitle: conn.entry.whereTitle, reach: conn.reachTitle, production: conn.isProduction))
+                }
+            }
+            for entry in allEntries where !matched.contains(entry.id) {
+                rows.append(MCPRow(product: nil, name: entry.name, transport: entry.transport.rawValue,
+                                   whereTitle: entry.whereTitle, reach: entry.reach.title, production: false))
+            }
+        }
+        if args.switches.contains("json") {
+            io.out(json(rows))
+            return CLIExit.ok
+        }
+        if rows.isEmpty {
+            io.out("No MCP servers found.")
+            return CLIExit.ok
+        }
+        for row in rows {
+            let prod = row.product ?? "unmatched"
+            let flag = row.production ? " [PRODUCTION]" : ""
+            io.out("\(row.name.padding(toLength: 20, withPad: " ", startingAt: 0))  \(prod.padding(toLength: 18, withPad: " ", startingAt: 0))  \(row.transport.uppercased()) · \(row.whereTitle) · \(row.reach)\(flag)")
+        }
+        return CLIExit.ok
+    }
+
+    // MARK: releases
+
+    func releases(_ args: Arguments) -> Int32 {
+        guard let portfolio = loadPortfolio(), let product = product(args.positional.first, in: portfolio) else { return CLIExit.failure }
+        let cache = store.loadCache()
+        let local = product.primaryCheckout.flatMap { LocalRelease.detect(in: $0.path) }
+        struct ReleaseRow: Encodable {
+            var source: String
+            var version: String?
+            var detail: String
+        }
+        var rows: [ReleaseRow] = []
+        if let local {
+            for fact in local.facts {
+                rows.append(ReleaseRow(source: "local:\(fact.source.rawValue)", version: fact.version, detail: fact.file))
+            }
+        }
+        for channel in product.releaseChannels ?? [] {
+            let obs = cache.releases?[channel.id]
+            let detail = obs?.problem?.title ?? ((obs?.detail.isEmpty == false) ? obs!.detail : channel.pageURL)
+            rows.append(ReleaseRow(source: "\(channel.kind.rawValue):\(channel.package)", version: obs?.version, detail: detail))
+        }
+        if args.switches.contains("json") {
+            io.out(json(rows))
+            return CLIExit.ok
+        }
+        if rows.isEmpty {
+            io.out("No local version markers or tracked release channels for \(product.name).")
+            return CLIExit.ok
+        }
+        for row in rows {
+            io.out("\((row.version ?? "unknown").padding(toLength: 12, withPad: " ", startingAt: 0))  \(row.source)  (\(row.detail))")
+        }
+        return CLIExit.ok
+    }
+
+    // MARK: audit
+
+    func auditCommand(_ args: Arguments) -> Int32 {
+        let limit = min(500, max(1, args.flags["limit"].flatMap(Int.init) ?? 30))
+        let filterSlug = args.flags["product"]
+        let events = AuditLog(location: store.location).read(limit: limit * 2).filter { event in
+            guard let filterSlug else { return true }
+            return event.product == filterSlug
+        }.prefix(limit)
+        if args.switches.contains("json") {
+            io.out(json(Array(events)))
+            return CLIExit.ok
+        }
+        if events.isEmpty {
+            io.out("No audit events found.")
+            return CLIExit.ok
+        }
+        for event in events {
+            let prod = event.product.map { " [\($0)]" } ?? ""
+            let detail = event.detail.isEmpty ? "" : " · \(event.detail)"
+            io.out("\(RelativeTime.short(event.at).padding(toLength: 10, withPad: " ", startingAt: 0))  \(event.action)\(prod)  (\(event.outcome))\(detail)")
+        }
+        return CLIExit.ok
+    }
+
+    // MARK: refresh & notes
+
+    func refreshCommand(_ args: Arguments) -> Int32 {
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+        var params: [String: JSONValue] = [:]
+        if let slug = args.positional.first { params["product"] = .string(slug) }
+        guard let response = requireApp("refresh", params: params, source: source) else { return CLIExit.failure }
+        return printIPC(response, asJSON: args.switches.contains("json"))
+    }
+
+    func notesCommand(_ args: Arguments) -> Int32 {
+        guard args.positional.first == "add" else {
+            io.err("usage: \(Brand.cliName) notes add <text> [--product <product>]")
+            return CLIExit.usage
+        }
+        let text = args.positional.dropFirst().joined(separator: " ")
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            io.err("usage: \(Brand.cliName) notes add <text> [--product <product>]")
+            return CLIExit.usage
+        }
+        var params: [String: JSONValue] = ["text": .string(text)]
+        if let slug = args.flags["product"] { params["product"] = .string(slug) }
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+        guard let response = requireApp("notes.add", params: params, source: source) else { return CLIExit.failure }
+        return printIPC(response, asJSON: args.switches.contains("json"))
+    }
+}
