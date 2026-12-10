@@ -344,6 +344,20 @@ import Testing
         #expect(state(.build, product, inputs) == .done)
     }
 
+    @Test func skillsComeBeforeThePlanAndTheBuild() {
+        let product = newProduct(usesAgent: true)
+        var inputs = GenesisChecklist.Inputs()
+        inputs.agentRunning = true
+        #expect(GenesisChecklist.make(product, inputs: inputs).rows.map(\.item) == [.folder, .skills, .plan, .build, .commands, .environments, .github])
+        #expect(state(.skills, product, inputs) == .working, "the agent suggests skills with the plan")
+        inputs.blueprint = BlueprintFile(blueprint: valid)
+        inputs.skillsToReview = 3
+        #expect(GenesisChecklist.make(product, inputs: inputs).next?.item == .skills, "pick skills before approving the plan starts the build")
+        inputs.skillsToReview = 0
+        #expect(state(.skills, product, inputs) == .optional)
+        #expect(GenesisChecklist.make(product, inputs: inputs).next?.item == .plan)
+    }
+
     @Test func theChecklistFollowsAStarterAndTheProposals() {
         var product = newProduct(usesAgent: false, starter: "nextjs")
         var inputs = GenesisChecklist.Inputs()

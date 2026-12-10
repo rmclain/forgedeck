@@ -835,6 +835,15 @@ public struct GenesisChecklist: Sendable, Equatable {
                         detail: checkout.map { "\(ProjectGenesis.home($0.path))" + ($0.isGitRepository ? " · Git repository" : " · no Git repository") }
                             ?? "The folder is not linked. Add it under Settings."))
 
+
+        // Skills come before the plan: the agent suggests them with the blueprint, and they are installed before the build.
+        let chosenSkills = (product.agentSkills ?? []).filter { !$0.isDismissed }.count
+        let suggesting = genesis.usesAgent && genesis.approvedStack == nil && inputs.blueprint == nil && inputs.agentRunning
+        rows.append(inputs.skillsToReview > 0
+                    ? Row(item: .skills, state: .needsYou, title: "Skills", detail: "\(inputs.skillsToReview) suggestion\(inputs.skillsToReview == 1 ? "" : "s") from \(agent) to install or dismiss\(genesis.usesAgent && genesis.approvedStack == nil ? " before the build" : "").")
+                    : chosenSkills > 0 ? Row(item: .skills, state: .done, title: "Skills", detail: "\(chosenSkills) chosen for \(product.name).")
+                    : suggesting ? Row(item: .skills, state: .working, title: "Skills", detail: "\(agent) suggests skills with the plan.")
+                    : Row(item: .skills, state: .optional, title: "Skills", detail: "None chosen. \(agent) can suggest some."))
         let starter = GenesisStarter.find(genesis.starter)
         if genesis.usesAgent {
             if let approved = genesis.approvedStack {
@@ -899,11 +908,6 @@ public struct GenesisChecklist: Sendable, Equatable {
                                               detail: production!.probes.isEmpty ? (planned ?? "Production added. Connect a status endpoint once it is deployed.") : "Production has checks.")
                     : Row(item: .environments, state: .optional, title: "Environments", detail: planned ?? "Local only. Add production when it is deployed."))
 
-        let chosenSkills = (product.agentSkills ?? []).filter { !$0.isDismissed }.count
-        rows.append(inputs.skillsToReview > 0
-                    ? Row(item: .skills, state: .needsYou, title: "Skills", detail: "\(inputs.skillsToReview) suggestion\(inputs.skillsToReview == 1 ? "" : "s") from \(agent) to install or dismiss.")
-                    : chosenSkills > 0 ? Row(item: .skills, state: .done, title: "Skills", detail: "\(chosenSkills) chosen for \(product.name).")
-                    : Row(item: .skills, state: .optional, title: "Skills", detail: "None chosen. \(agent) can suggest some."))
         if let repository = product.repositories.first {
             rows.append(Row(item: .github, state: .done, title: "GitHub", detail: repository.fullName))
         } else {
