@@ -132,38 +132,67 @@ struct Sidebar: View {
         }
     }
 
+    /// Collapsible sidebar nav sections. Products list stays prominent; active route auto-shows its section.
+    @State private var collapsedNav: Set<String> = []
+
+    private var opsRoutes: [Route] { [.deployments, .leads, .infrastructure, .activity] }
+    private var devRoutes: [Route] { [.git, .terminals, .toolbox, .secrets] }
+
+    private func navRow(_ route: Route) -> some View {
+        Button { model.go(route) } label: {
+            HStack(spacing: Space.sm) {
+                Icon(route.icon, size: 14).foregroundStyle(model.route == route ? Ink.accentText : Ink.text2).frame(width: 16)
+                Text(route.title).kitType(model.route == route ? .bodyMedium : .body).lineLimit(1)
+                Spacer(minLength: 0)
+                if let badge = badge(route) {
+                    Text(badge).kitType(.metaStrong, Ink.text2).monospacedDigit()
+                        .padding(.horizontal, 7).padding(.vertical, 1) // grid: ok badge inset from the design
+                        .background(Ink.chip, in: Capsule())
+                }
+            }
+            .padding(.horizontal, Space.sm)
+        }
+        .buttonStyle(RowButtonStyle(selected: model.route == route))
+        .accessibilityLabel(route.title + (badge(route).map { ", \($0)" } ?? ""))
+    }
+
+    private func navSection(_ title: String, routes: [Route]) -> some View {
+        let containsActive = routes.contains(model.route)
+        let open = containsActive || !collapsedNav.contains(title)
+        let collapsedBadge = routes.compactMap { badge($0).flatMap(Int.init) }.reduce(0, +)
+        return VStack(spacing: 1) {
+            Button {
+                if open { collapsedNav.insert(title) } else { collapsedNav.remove(title) }
+            } label: {
+                HStack(spacing: Space.xs) {
+                    Icon(.chevronRight, size: 8, weight: .bold).foregroundStyle(Ink.text3).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 12)
+                    Text(title).kitType(.metaStrong, Ink.text3).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if !open, collapsedBadge > 0 {
+                        Text("\(collapsedBadge)").kitType(.metaStrong, Ink.text2).monospacedDigit()
+                            .padding(.horizontal, 7).padding(.vertical, 1) // grid: ok badge inset from the design
+                            .background(Ink.chip, in: Capsule())
+                    }
+                }
+                .padding(.horizontal, Space.sm)
+            }
+            .buttonStyle(RowButtonStyle(height: 24))
+            .accessibilityLabel("\(title) section, \(open ? "expanded" : "collapsed")")
+            if open {
+                ForEach(routes, id: \.self) { navRow($0) }
+            }
+        }
+        .padding(.top, Space.xs)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             WindowDragArea().frame(height: Metric.toolbarHeight)
             workspace.padding(.horizontal, Space.sm).padding(.bottom, Space.sm)
             VStack(spacing: 1) {
-                ForEach(Route.primary, id: \.self) { route in
-                    Button { model.go(route) } label: {
-                        HStack(spacing: Space.sm) {
-                            Icon(route.icon, size: 14).foregroundStyle(model.route == route ? Ink.accentText : Ink.text2).frame(width: 16)
-                            Text(route.title).kitType(model.route == route ? .bodyMedium : .body).lineLimit(1)
-                            Spacer(minLength: 0)
-                            if let badge = badge(route) {
-                                Text(badge).kitType(.metaStrong, Ink.text2).monospacedDigit()
-                                    .padding(.horizontal, 7).padding(.vertical, 1) // grid: ok badge inset from the design
-                                    .background(Ink.chip, in: Capsule())
-                            }
-                        }
-                        .padding(.horizontal, Space.sm)
-                    }
-                    .buttonStyle(RowButtonStyle(selected: model.route == route))
-                    .accessibilityLabel(route.title + (badge(route).map { ", \($0)" } ?? ""))
-                }
-                Button { openSettings() } label: {
-                    HStack(spacing: Space.sm) {
-                        Icon(.settings, size: 14).foregroundStyle(Ink.text2).frame(width: 16)
-                        Text("Settings").kitType(.body)
-                        Spacer(minLength: 0)
-                        Kbd("⌘,")
-                    }
-                    .padding(.horizontal, Space.sm)
-                }
-                .buttonStyle(RowButtonStyle())
+                ForEach([Route.overview, .forgemaster, .projects], id: \.self) { navRow($0) }
+                navSection("Operations", routes: opsRoutes)
+                navSection("Tools", routes: devRoutes)
             }
             .padding(.horizontal, Space.sm)
             projects
@@ -299,22 +328,25 @@ struct Sidebar: View {
             : "\(checkouts.count) checkout\(checkouts.count == 1 ? "" : "s") tracked"
         let subtitle: String = !model.isOnline ? "Showing last known state"
             : model.lastRefresh.map { "Refreshed \(RelativeTime.short($0, now: model.now))" } ?? (model.hasDemo && checkouts.isEmpty ? "Fixtures, not live" : "Not refreshed yet")
-        return Button { model.refreshCurrentPage() } label: {
-            HStack(spacing: Space.sm) {
-                Icon(model.isOnline ? .sync : .wifiOff, size: 13).foregroundStyle(model.isOnline ? Ink.ok : Ink.warn)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(title).kitType(.labelMedium).lineLimit(1)
-                    Text(subtitle).kitType(.meta, Ink.text3).lineLimit(1)
+        return HStack(spacing: Space.xs) {
+            Button { model.refreshCurrentPage() } label: {
+                HStack(spacing: Space.sm) {
+                    Icon(model.isOnline ? .sync : .wifiOff, size: 13).foregroundStyle(model.isOnline ? Ink.ok : Ink.warn)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(title).kitType(.labelMedium).lineLimit(1)
+                        Text(subtitle).kitType(.meta, Ink.text3).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
-                Kbd("⌘R")
+                .padding(.horizontal, Space.sm).padding(.vertical, Space.xs)
             }
-            .padding(.horizontal, Space.sm).padding(.vertical, Space.xs)
+            .buttonStyle(RowButtonStyle(height: 36))
+            .help("Refresh this page (⌘R)")
+            IconButton(.settings, label: "Settings (⌘,)") { openSettings() }
+                .help("Settings (⌘,)")
         }
-        .buttonStyle(RowButtonStyle(height: 36))
         .padding(Space.sm)
         .hairlineAbove(Ink.line)
-        .help("Refresh this page (⌘R)")
     }
 }
 

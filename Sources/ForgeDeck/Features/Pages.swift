@@ -472,8 +472,43 @@ struct GitPage: View {
     var body: some View {
         let rows = model.activeProducts.flatMap { product in product.checkouts.map { (product, $0) } }
         let remoteOnly = model.activeProducts.filter { $0.hasRemote && !$0.hasLocal }
+        let syncCandidates = model.gitSyncCandidates
         Page {
-            PageHeader(title: "Git & CI", subtitle: "Every checkout and worktree, with its working tree and its remote. Local state is read straight from disk and works offline.")
+            PageHeader(title: "Git & CI", subtitle: "Every checkout and worktree, with its working tree and its remote. Local state is read straight from disk and works offline.") {
+                if !rows.isEmpty {
+                    HStack(spacing: Space.sm) {
+                        Button { model.fetchAllGit() } label: {
+                            HStack(spacing: Space.xs) {
+                                Icon(.download, size: 12)
+                                Text(model.isFetchingAllGit ? "Fetching…" : "Fetch All")
+                            }
+                        }
+                        .buttonStyle(.kit(.secondary))
+                        .disabled(model.isFetchingAllGit || model.isSyncingRepos)
+                        .help("Run git fetch on every real Git checkout so ahead/behind counts are fresh")
+                        if model.isSyncingRepos {
+                            Button { model.stopGitSync() } label: {
+                                HStack(spacing: Space.xs) {
+                                    ProgressView().controlSize(.mini)
+                                    Text("Stop Sync (\(model.gitSyncQueue.count + (model.gitSyncCurrent != nil ? 1 : 0)) left)")
+                                }
+                            }
+                            .buttonStyle(.kit(.secondary))
+                            .help("Stop syncing remaining repositories")
+                        } else {
+                            Button { model.openGitSyncSheet() } label: {
+                                HStack(spacing: Space.xs) {
+                                    Icon(.sync, size: 12)
+                                    Text(syncCandidates.isEmpty ? "All Synced" : "Sync Repos (\(syncCandidates.count))…")
+                                }
+                            }
+                            .buttonStyle(.kit(.primary))
+                            .disabled(syncCandidates.isEmpty)
+                            .help(syncCandidates.isEmpty ? "All real Git repositories are clean and up to date" : "Review and iterate through dirty, ahead, or behind Git repos with an agent. Non-Git folders are skipped.")
+                        }
+                    }
+                }
+            }
             if rows.isEmpty && remoteOnly.isEmpty {
                 EmptyState(icon: .branch, title: "No checkouts yet", message: "Add a local folder or a GitHub repository to see branches, changes, pull requests, and CI.",
                            cta: "Add Product") { model.sheet = .addProduct }
@@ -486,7 +521,7 @@ struct GitPage: View {
                         Text("Working tree").frame(maxWidth: .infinity, alignment: .leading)
                         Text("Remote").frame(width: 168, alignment: .leading)
                         Text("CI").frame(width: 96, alignment: .leading)
-                        Text("").frame(width: 68)
+                        Text("").frame(width: 100)
                     }
                     .kitType(.metaStrong, Ink.text3).padding(.horizontal, Space.lg).padding(.vertical, Space.sm)
                     ForEach(rows, id: \.1.id) { product, checkout in
@@ -517,6 +552,10 @@ struct GitPage: View {
                                     else if git.isDirty { StatusPill("\(git.changeCount) uncommitted", tone: .warn) }
                                     else { StatusPill("Clean", tone: .ok) }
                                     if git.stashes > 0 { Chip("\(git.stashes) stashed") }
+                                    if let outcome = model.gitSyncResults[checkout.id] {
+                                        StatusPill(outcome.label, tone: outcome.tone)
+                                            .help(outcome.detail)
+                                    }
                                 } else {
                                     Text("Not inspected").kitType(.label, Ink.text3)
                                 }
@@ -536,10 +575,15 @@ struct GitPage: View {
                             }
                             .frame(width: 96, alignment: .leading)
                             HStack(spacing: Space.xs) {
+                                let syncable = GitSync.target(for: product, checkout: checkout, cache: model.cache) != nil
+                                IconButton(.sync, label: syncable ? "Sync \(checkout.name) with agent" : "Not a syncable Git repository") {
+                                    model.confirmSyncCheckout(checkout, in: product)
+                                }
+                                .disabled(!syncable || model.isSyncingRepos)
                                 IconButton(.terminal, label: "Open Terminal") { model.openTerminal(product, checkout: checkout) }
                                 IconButton(.download, label: "Fetch") { model.fetch(checkout, in: product) }
                             }
-                            .disabled(product.isDemo).frame(width: 68)
+                            .disabled(product.isDemo).frame(width: 100)
                         }
                         .padding(.horizontal, Space.lg).padding(.vertical, Space.sm)
                         .hairlineAbove()

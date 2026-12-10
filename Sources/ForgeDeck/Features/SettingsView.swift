@@ -198,13 +198,7 @@ struct SettingsView: View {
                 } header: { Text("Agent skill") } footer: {
                     Text("A short skill that tells Claude Code how to find a product and read only the context a task needs, through \(Brand.cliName). Claude Code loads its one-line description in every session and reads the rest only when you mention a product. It adds two commands: /\u{2060}products lists your products, numbered, and /\u{2060}product <number or name> puts the session on one. Forge Remote always has them, and \(Brand.name) keeps them up to date.")
                 }
-                Section("Examples") {
-                    ForEach(["\(Brand.cliName) list", "\(Brand.cliName) find <part of a name>", "\(Brand.cliName) status <product> --json", "\(Brand.cliName) open <product>",
-                             "\(Brand.cliName) env list <product> --environment development",
-                             "\(Brand.cliName) exec --product <product> --environment development --profile tests -- npm test", "\(Brand.cliName) doctor"], id: \.self) { line in
-                        Text(line).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
-                    }
-                }
+                CLICommandsSection()
             case .diagnostics:
                 Section("This Mac") {
                     if let steps = model.doctorSteps[DoctorTarget.toolchain.id] {
@@ -233,6 +227,144 @@ struct SettingsView: View {
         .fitsContent(max: 620)
         .onChange(of: model.portfolio.settings) { model.save() }
         .onAppear { if tab == .diagnostics, model.doctorSteps[DoctorTarget.toolchain.id] == nil, !Runtime.isAutomated { model.runDoctor(.toolchain) } }
+    }
+}
+
+/// Categorized, copyable CLI and MCP command reference for Settings › Command Line.
+private struct CLICommandsSection: View {
+    @Environment(AppModel.self) private var model
+
+    enum Category: String, CaseIterable, Identifiable {
+        case portfolio = "Portfolio"
+        case plans = "Plans & Issues"
+        case agents = "Agents"
+        case run = "Run & Secrets"
+        case gitMCP = "Git & MCP"
+        var id: String { rawValue }
+    }
+
+    struct CommandExample: Identifiable {
+        let id: String
+        let command: String
+        let summary: String
+        init(_ command: String, _ summary: String) {
+            self.id = command
+            self.command = command
+            self.summary = summary
+        }
+    }
+
+    @State private var category: Category = .portfolio
+
+    private var cli: String { Brand.cliName }
+
+    private var examples: [CommandExample] {
+        switch category {
+        case .portfolio:
+            [
+                CommandExample("\(cli) list [--json]", "List all products, status, and environments"),
+                CommandExample("\(cli) find <words>", "Resolve a product by number or partial name"),
+                CommandExample("\(cli) status [<product>] [--json]", "Active plans across portfolio, or one product's drift & incidents"),
+                CommandExample("\(cli) attention [--json]", "Everything blocked, waiting, failed-check, ready for review, or alerting"),
+                CommandExample("\(cli) open <product> [--editor]", "Open a product's folder in your terminal or editor"),
+                CommandExample("\(cli) alerts [--json] | alerts ack|snooze <id>", "List or triage open incidents"),
+                CommandExample("\(cli) refresh [<product>] | doctor [--json]", "Refresh live status or check toolchain & credentials"),
+            ]
+        case .plans:
+            [
+                CommandExample("\(cli) plan list [<product> | --all] [--phase ready|executing]", "List plans for one product or across the whole portfolio"),
+                CommandExample("\(cli) plan show <product> [<plan-id>] [--json]", "Inspect steps, verification/review gates, checkpoints, and critiques"),
+                CommandExample("\(cli) plan add|check <product> <file | ->", "Validate or submit a structured plan ready for review"),
+                CommandExample("\(cli) plan step add|edit|remove|move <product> ...", "Add, edit, remove, or reorder steps on a plan"),
+                CommandExample("\(cli) plan critique|review|mark-done|send-back <product> ...", "Run audits/reviews, accept findings, or resolve task gates"),
+                CommandExample("\(cli) issue list|add|done|reopen|plan <product> ...", "Track local/GitHub issues or turn issues into a plan"),
+                CommandExample("\(cli) memory [add|edit|remove|merge] <product> ...", "Read or update product rules and key facts"),
+            ]
+        case .agents:
+            [
+                CommandExample("\(cli) agents [--json]", "Live agent states, usage left, and overnight queue"),
+                CommandExample("\(cli) terminal list [<product>] [--json]", "List live in-app terminals and their state"),
+                CommandExample("\(cli) terminal tail <id | product> [--lines 60]", "Read recent ANSI-stripped output of a running terminal"),
+                CommandExample("\(cli) terminal send <id | product> <text | --esc | --ctrl-c>", "Send an answer or interrupt to any live terminal"),
+                CommandExample("\(cli) request approve|start-task|pause|resume|restart <product>", "Control plan execution remotely"),
+                CommandExample("\(cli) request switch <product> <agent>", "Hand off a running task to another agent"),
+                CommandExample("\(cli) request queue|unqueue|start-queue|stop-queue", "Manage the overnight plan queue"),
+            ]
+        case .run:
+            [
+                CommandExample("\(cli) env list <product> --environment <name>", "Inspect variable names and scopes (never prints secret values)"),
+                CommandExample("\(cli) exec --product <p> --environment <e> --profile <pr> -- <cmd>", "Run an allowlisted command with granted environment variables"),
+                CommandExample("\(cli) actions list|run <product> [<label>]", "List actions or run an approved non-production local recipe"),
+                CommandExample("\(cli) ci <product> [--brief | --fix]", "Inspect the newest failed GitHub Actions run or start a fix"),
+                CommandExample("\(cli) context <product> --write | pack <product>", "Generate CONTEXT.md or build compressed repo maps"),
+                CommandExample("\(cli) skills <product> [check|suggest|enable|disable]", "Inspect, validate, suggest, or toggle product skills"),
+                CommandExample("\(cli) usage [--json] | audit [--limit 30]", "Check AI tool usage headroom or recent audit log"),
+            ]
+        case .gitMCP:
+            [
+                CommandExample("\(cli) git status [--json]", "List dirty, ahead, or behind real Git repos (skips non-repos)"),
+                CommandExample("\(cli) git fetch | git sync [<product> | --all] [--stop]", "Fetch all repos or start/stop agent-driven sequential repo sync"),
+                CommandExample("\(cli) mcp [<product>] [--json]", "Inspect configured MCP servers and production-reach flags"),
+                CommandExample("\(cli) mcp-server", "Run ForgeDeck's built-in stdio MCP server (23 tools + resources)"),
+                CommandExample("\(cli) releases <product> [--json] | leads <product>", "Check local/published versions or metrics/leads sources"),
+                CommandExample("\(cli) links <product> | link <product> --site <name>", "Inspect or symlink WordPress plugins into Local sites"),
+            ]
+        }
+    }
+
+    private var mcpSnippet: String {
+        let cmd = model.cliCommand
+        return """
+        {
+          "mcpServers": {
+            "forgedeck": {
+              "command": "\(cmd)",
+              "args": ["mcp-server"]
+            }
+          }
+        }
+        """
+    }
+
+    var body: some View {
+        Section {
+            Picker("Category", selection: $category) {
+                ForEach(Category.allCases) { item in Text(item.rawValue).tag(item) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            ForEach(examples) { item in
+                HStack(alignment: .center, spacing: Space.sm) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.command)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .textSelection(.enabled)
+                        Text(item.summary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: Space.xs)
+                    Button {
+                        model.copy(item.command, message: "Copied command")
+                    } label: {
+                        Icon(.copy, size: 12).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Copy command")
+                    .accessibilityLabel("Copy \(item.command)")
+                }
+                .padding(.vertical, 2)
+            }
+            if category == .gitMCP {
+                LabeledContent("MCP config") {
+                    Button("Copy .mcp.json Snippet") {
+                        model.copy(mcpSnippet, message: "Copied .mcp.json snippet for \(Brand.name) MCP server")
+                    }
+                }
+            }
+        } header: { Text("Commands & MCP") } footer: {
+            Text("Run `\(cli) help` in a terminal for every subcommand, flag, and exit code. Forge Remote automatically loads the built-in MCP server.")
+        }
     }
 }
 

@@ -89,24 +89,41 @@ public struct ForgeRemoteWorkspace: Sendable {
 
     public var briefingFile: URL { folder.appending(path: "CLAUDE.md") }
     public var settingsFile: URL { folder.appending(path: ".claude/settings.json") }
+    public var mcpConfigFile: URL { folder.appending(path: ".mcp.json") }
     public var skillsFolder: URL { folder.appending(path: ".claude/skills", directoryHint: .isDirectory) }
 
-    /// Writes both files. Returns true when either changed, so a caller can tell the person.
+    /// Writes briefing, settings, .mcp.json (built-in ForgeDeck MCP server), and the forgedeck skill.
+    /// Returns true when any file changed, so a caller can tell the person.
     @discardableResult
     public func write(portfolio: Portfolio, context: ContextLocation, cli: String?, machine: String = Host.current().localizedName ?? "this Mac",
                       now: Date = .now) throws -> Bool {
         try FileManager.default.createDirectory(at: settingsFile.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        let cliPath = cli ?? Brand.cliName
         let briefing = Self.briefing(portfolio: portfolio, context: context, cli: cli, machine: machine)
-        let settings = try Self.settings(portfolio: portfolio, context: context, cli: cli ?? Brand.cliName)
+        let settings = try Self.settings(portfolio: portfolio, context: context, cli: cliPath)
+        let mcpConfig = try Self.mcpConfig(cli: cliPath)
         var changed = false
-        for (url, data) in [(briefingFile, Data(briefing.utf8)), (settingsFile, settings)] where (try? Data(contentsOf: url)) != data {
+        for (url, data) in [(briefingFile, Data(briefing.utf8)), (settingsFile, settings), (mcpConfigFile, mcpConfig)] where (try? Data(contentsOf: url)) != data {
             try data.write(to: url, options: .atomic)
             changed = true
         }
-        if try ForgeDeckSkill.install(in: skillsFolder, cli: cli ?? Brand.cliName) { changed = true }
+        if try ForgeDeckSkill.install(in: skillsFolder, cli: cliPath) { changed = true }
         return changed
+    }
+
+    /// Project-level `.mcp.json` registering ForgeDeck's built-in stdio MCP server for remote sessions.
+    public static func mcpConfig(cli: String = Brand.cliName) throws -> Data {
+        let object: [String: Any] = [
+            "mcpServers": [
+                ForgeDeckMCPServer.serverName: [
+                    "command": cli,
+                    "args": ["mcp-server"],
+                ],
+            ],
+        ]
+        return try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) + Data("\n".utf8)
     }
 
     /// Claude Code project settings: every product folder and the context folder become working directories, and the

@@ -47,8 +47,8 @@ public enum CLIExit {
 }
 
 public struct CLI: Sendable {
-    public static let version = "0.22.0"
-    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "help", "version"]
+    public static let version = "0.25.0"
+    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "terminal", "alerts", "attention", "git", "mcp", "releases", "audit", "refresh", "notes", "mcp-server", "help", "version"]
 
     public var store: PortfolioStore
     public var io: CLIOutput
@@ -91,9 +91,10 @@ public struct CLI: Sendable {
       \(Brand.cliName) env check <product>        (checks .forgedeck/environments.json, changes nothing)
       \(Brand.cliName) run check <product>        (checks .forgedeck/run.json, changes nothing)
       \(Brand.cliName) blueprint check <product>  (checks .forgedeck/blueprint.json, changes nothing)
-      \(Brand.cliName) skills <product> | skills check <product>  (skills chosen for the product; checks .forgedeck/skills.json)
+      \(Brand.cliName) skills <product> [--json] | skills check <product>  (skills chosen for the product; checks .forgedeck/skills.json)
       \(Brand.cliName) leads <product> [--json]   (what each metrics source last delivered: counts, newest lead, problems)
       \(Brand.cliName) actions list <product> [--json]
+      \(Brand.cliName) actions run <product> <label>   (run an approved, non-production local action)
       \(Brand.cliName) exec --product <product> --environment <name> --profile <name> -- <program> [args...]
       \(Brand.cliName) context <product> [--write]
       \(Brand.cliName) memory <product> [--json]     (rules and key facts agents read first, with their ids)
@@ -104,18 +105,39 @@ public struct CLI: Sendable {
       \(Brand.cliName) memory apply <product> <file | ->  ({"add": [...], "edit": [...], "remove": [...]}, as in .forgedeck/memory.json)
       \(Brand.cliName) issue add <product> <text> [--notes <text>] [--json]  (adds to the product's Issues list; text "-" reads stdin)
       \(Brand.cliName) issue list <product> [--all] [--json]  (open items, any still waiting for the app, and open GitHub issues not in the list)
+      \(Brand.cliName) issue done|reopen|plan <product> <id>...  (close, reopen, or start a plan from local issues)
       \(Brand.cliName) plan add <product> <file | -> [--brief <text>] [--agent <name>] [--json]  (a plan you wrote, ready to review in Plans)
       \(Brand.cliName) plan check <product> <file | ->  (checks a plan file and queues nothing)
-      \(Brand.cliName) plan list <product> [--json]  (the product's plans, their state and progress)
+      \(Brand.cliName) plan list [<product> | --all] [--phase ready|executing|done] [--json]  (plans, state, and progress)
+      \(Brand.cliName) plan show <product> [<plan id>] [--json]  (steps, gates, checkpoints, critique findings)
+      \(Brand.cliName) plan step add|edit|remove|move <product> [<plan id>] ...  (edit plan steps)
+      \(Brand.cliName) plan critique|review|mark-done|send-back|done|reopen|delete|config|fix-checkpoint <product> ...
+      \(Brand.cliName) attention [--json]         (everything blocked, waiting, failed-check, ready for review, or alerting)
+      \(Brand.cliName) git status [--json] | git fetch | git sync [<product> | --all] [--stop]
       \(Brand.cliName) pack <product> [--related] [--checkout <name>]
       \(Brand.cliName) agent <product> [--agent claude|codex|opencode|gemini|agy] [--model <name>] [--print]
-      \(Brand.cliName) usage                      (AI tool usage and limits on this Mac)
+      \(Brand.cliName) usage [--json]             (AI tool usage and limits on this Mac)
       \(Brand.cliName) agents [--json]            (plan tasks the app's agents are on, why any stopped, usage left, the queue)
+      \(Brand.cliName) terminal list [<product>] [--json]  (live in-app terminals)
+      \(Brand.cliName) terminal tail <session id | product> [--lines N] [--json]  (recent terminal output)
+      \(Brand.cliName) terminal send <session id | product> <text | --esc | --ctrl-c | --enter>
+      \(Brand.cliName) terminal close <session id | product>
+      \(Brand.cliName) alerts [--product <product>] [--all] [--json] | alerts ack|snooze <id> [--hours N]
+      \(Brand.cliName) mcp [<product>] [--json]   (MCP servers configured on this Mac or in product code)
+      \(Brand.cliName) releases <product> [--json] (local and tracked release versions)
+      \(Brand.cliName) audit [--product <product>] [--limit N] [--json]  (recent audit log)
+      \(Brand.cliName) refresh [<product>]        (ask ForgeDeck to refresh Git, GitHub, and health checks)
+      \(Brand.cliName) notes add <text> [--product <product>]  (add a quick note to a product's Issues)
       \(Brand.cliName) request switch <product> <agent>     (continue the product's running task with another agent)
-      \(Brand.cliName) request queue <product> [<plan id>]  (add a plan to the overnight queue)
-      \(Brand.cliName) request start-queue [<HH:MM>]        (start the queue now, or at a time)
+      \(Brand.cliName) request approve <product> [<plan id>] [--skip id,...] [--auto-continue] [--review]
+      \(Brand.cliName) request start-task <product> [<plan id>] [--agent <name>]
+      \(Brand.cliName) request pause|resume|restart <product> [<plan id>]
+      \(Brand.cliName) request queue|unqueue <product> [<plan id>]
+      \(Brand.cliName) request start-queue [<HH:MM>] | stop-queue
       \(Brand.cliName) request groups <product>=<group>...  (suggest sidebar groups; you accept them in the app)
       \(Brand.cliName) request answer <product> <text>      (type an answer into the product's running task)
+      \(Brand.cliName) request agent <product> [--agent <name>]  (start an in-app agent terminal)
+      \(Brand.cliName) mcp-server                 (run the ForgeDeck stdio MCP server)
       \(Brand.cliName) ci <product> [--run <id>] [--brief | --fix [--agent <name>] [--print]]
       \(Brand.cliName) links <product> [--json]
       \(Brand.cliName) link <product> --site <local site> [--checkout <name>] [--remove]
@@ -232,19 +254,19 @@ public struct CLI: Sendable {
         }
     }
 
-    private func json<T: Encodable>(_ value: T) -> String {
+    func json<T: Encodable>(_ value: T) -> String {
         let encoder = JSONCoding.encoder()
         return (try? String(decoding: encoder.encode(value), as: UTF8.self)) ?? "{}"
     }
 
-    private func loadPortfolio() -> Portfolio? {
+    func loadPortfolio() -> Portfolio? {
         do { return try store.loadPortfolio() } catch {
             io.err("error: \(error)")
             return nil
         }
     }
 
-    private func product(_ slug: String?, in portfolio: Portfolio) -> Product? {
+    func product(_ slug: String?, in portfolio: Portfolio) -> Product? {
         guard let slug, !slug.isEmpty else {
             io.err("error: name a product. Run `\(Brand.cliName) list`.")
             return nil
@@ -263,7 +285,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief", "lines", "hours", "limit", "skip", "focus", "note", "phase", "title", "detail", "on-limit", "offset"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -291,9 +313,19 @@ public struct CLI: Sendable {
         case "issue": return issue(args)
         case "plan": return plan(args)
         case "ci": return await ci(args)
-        case "usage": return await usage()
+        case "usage": return await usage(args)
         case "agents": return agents(args)
         case "request": return request(args)
+        case "terminal": return terminal(args)
+        case "alerts": return alerts(args)
+        case "attention": return attentionCommand(args)
+        case "git": return gitCommand(args)
+        case "mcp": return mcp(args)
+        case "releases": return releases(args)
+        case "audit": return auditCommand(args)
+        case "refresh": return refreshCommand(args)
+        case "notes": return notesCommand(args)
+        case "mcp-server": return await runMCPServer()
         case "link": return link(args)
         default:
             io.err("error: unknown command \"\(command)\". Run `\(Brand.cliName) help`.")
@@ -646,10 +678,19 @@ public struct CLI: Sendable {
     }
 
     private func skills(_ args: Arguments) -> Int32 {
+        if let first = args.positional.first, ["suggest", "enable", "disable"].contains(first) {
+            return skillsAction(first, rest: Array(args.positional.dropFirst()), args: args)
+        }
         let checking = args.positional.first == "check"
         guard let portfolio = loadPortfolio(), let product = product(args.positional.dropFirst(checking ? 1 : 0).first, in: portfolio) else { return CLIExit.failure }
         if !checking {
             let chosen = (product.agentSkills ?? []).filter { !$0.isDismissed }
+            if args.switches.contains("json") {
+                struct SkillRow: Encodable { var id: String; var active: Bool; var plugin: Bool; var origin: String; var why: String }
+                let rows = chosen.map { SkillRow(id: $0.id, active: $0.isActive, plugin: $0.isPlugin, origin: $0.marketplace ?? $0.repo ?? "installed", why: $0.why) }
+                io.out(json(rows))
+                return CLIExit.ok
+            }
             if chosen.isEmpty { io.out("No skills chosen for \(product.name).") }
             for skill in chosen {
                 let origin = skill.marketplace.map { "plugin from \($0)" } ?? skill.repo ?? "installed"
@@ -784,8 +825,9 @@ public struct CLI: Sendable {
     }
 
     private func actions(_ args: Arguments) -> Int32 {
+        if args.positional.first == "run" { return actionsRun(args) }
         guard args.positional.first == "list" else {
-            io.err("usage: \(Brand.cliName) actions list <product> [--json]")
+            io.err("usage: \(Brand.cliName) actions list <product> [--json]\n       \(Brand.cliName) actions run <product> <label>")
             return CLIExit.usage
         }
         guard let portfolio = loadPortfolio(), let product = product(args.positional.dropFirst().first, in: portfolio) else { return CLIExit.failure }
@@ -899,8 +941,19 @@ public struct CLI: Sendable {
     }
 
     /// AI tool usage from the logs those tools keep on this Mac. Numbers only.
-    private func usage() async -> Int32 {
+    private func usage(_ args: Arguments) async -> Int32 {
         let tools = AIUsageReader.all(agyChecked: await AgyLimitCheck.check())
+        if args.switches.contains("json") {
+            struct WindowRow: Encodable { var name: String; var usedPercent: Double; var remainingPercent: Double; var resetsAt: Date; var hasReset: Bool }
+            struct UsageRow: Encodable { var tool: String; var plan: String?; var windows: [WindowRow]; var todayTokens: Int; var costToday: Double?; var lastActivity: Date? }
+            let rows = tools.map { tool in
+                UsageRow(tool: tool.tool, plan: tool.plan,
+                         windows: tool.windows.map { WindowRow(name: $0.name, usedPercent: $0.usedPercent, remainingPercent: max(0, 100 - $0.usedPercent), resetsAt: $0.resetsAt, hasReset: $0.hasReset()) },
+                         todayTokens: tool.today.fresh, costToday: tool.costToday, lastActivity: tool.lastActivity)
+            }
+            io.out(json(rows))
+            return CLIExit.ok
+        }
         guard !tools.isEmpty else {
             io.out("No Claude Code, Codex, OpenCode, or agy usage was found on this Mac.")
             return CLIExit.ok
@@ -960,19 +1013,24 @@ public struct CLI: Sendable {
 
     private func request(_ args: Arguments) -> Int32 {
         var positional = args.positional
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+        if let extended = extendedRequest(args, source: source) { return extended }
         let usage = """
         usage: \(Brand.cliName) request switch <product> <agent>
-               \(Brand.cliName) request queue <product> [<plan id>]
-               \(Brand.cliName) request start-queue [<HH:MM>]
+               \(Brand.cliName) request approve <product> [<plan id>] [--skip id,...] [--auto-continue] [--review]
+               \(Brand.cliName) request start-task <product> [<plan id>] [--agent <name>]
+               \(Brand.cliName) request pause|resume|restart <product> [<plan id>]
+               \(Brand.cliName) request queue|unqueue <product> [<plan id>]
+               \(Brand.cliName) request start-queue [<HH:MM>] | stop-queue
                \(Brand.cliName) request groups <product>=<group>...
                \(Brand.cliName) request answer <product> <text>
+               \(Brand.cliName) request agent <product> [--agent <name>]
         """
         guard let kind = positional.first.flatMap(OverseerInbox.Kind.init(rawValue:)) else {
             io.err(usage)
             return CLIExit.usage
         }
         positional.removeFirst()
-        let source = args.flags["from"] == "remote" ? "remote" : "cli"
         guard let portfolio = loadPortfolio() else { return CLIExit.failure }
         var request = OverseerInbox.Request(kind: kind, source: source)
         switch kind {
@@ -1022,6 +1080,8 @@ public struct CLI: Sendable {
             io.err("error: " + problem)
             return CLIExit.usage
         }
+        // Try synchronous IPC first when ForgeDeck.app is running so the caller gets an immediate result.
+        if let liveResult = tryLiveOverseerRequest(request) { return liveResult }
         do { try OverseerInbox.add(request, location: store.location) } catch {
             io.err("error: could not queue the request: \(error)")
             return CLIExit.failure
@@ -1033,6 +1093,9 @@ public struct CLI: Sendable {
 
     private func issue(_ args: Arguments) -> Int32 {
         var positional = args.positional
+        if let first = positional.first, ["done", "reopen", "plan"].contains(first) {
+            return issueAction(first, rest: Array(positional.dropFirst()), args: args)
+        }
         let action = ["add", "list"].contains(positional.first ?? "") ? positional.removeFirst() : "list"
         guard let portfolio = loadPortfolio(), let product = product(positional.first, in: portfolio) else { return CLIExit.failure }
         let queued = IssueInbox.pending(store.location).items.filter { $0.entry.productID == product.id }.map(\.entry.issue)
@@ -1049,7 +1112,8 @@ public struct CLI: Sendable {
                 io.out("No open items in \(product.name)'s Issues or on GitHub.")
             } else {
                 for row in rows {
-                    io.out("\(row.state.padding(toLength: 6, withPad: " ", startingAt: 0))  \(row.title)" + (row.number.map { "  (\(row.repository ?? "")#\($0))" } ?? ""))
+                    let id = row.id.map { "  [\(String($0.uuidString.prefix(8)).lowercased())]" } ?? ""
+                    io.out("\(row.state.padding(toLength: 6, withPad: " ", startingAt: 0))  \(row.title)" + (row.number.map { "  (\(row.repository ?? "")#\($0))" } ?? "") + id)
                 }
             }
             return CLIExit.ok
@@ -1098,6 +1162,12 @@ public struct CLI: Sendable {
     /// Plans from the terminal: `add` queues one for the app, the only writer of portfolio.json; `check` only checks.
     private func plan(_ args: Arguments) -> Int32 {
         var positional = args.positional
+        if let first = positional.first, ["show", "step", "critique", "review", "mark-done", "send-back", "done", "reopen", "delete", "config", "fix-checkpoint"].contains(first) {
+            return planExtended(first, rest: Array(positional.dropFirst()), args: args)
+        }
+        if args.switches.contains("all"), (positional.first == "list" || positional.isEmpty) {
+            return planListAll(args)
+        }
         let action = ["add", "check", "list"].contains(positional.first ?? "") ? positional.removeFirst() : "list"
         guard let portfolio = loadPortfolio(), let product = product(positional.first, in: portfolio) else { return CLIExit.failure }
         positional.removeFirst()

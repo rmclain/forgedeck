@@ -1433,9 +1433,19 @@ struct PlanSheet: View {
 struct PlansTab: View {
     @Environment(AppModel.self) private var model
     let product: Product
-    @State private var brief = ""
-    @State private var importedPlan = ""
-    @State private var focus = ""
+
+    private var brief: String { model.planBriefDrafts[product.id] ?? "" }
+    private var briefBinding: Binding<String> {
+        Binding(get: { model.planBriefDrafts[product.id] ?? "" }, set: { model.planBriefDrafts[product.id] = $0 })
+    }
+    private var importedPlan: String { model.planImportDrafts[product.id] ?? "" }
+    private var importedPlanBinding: Binding<String> {
+        Binding(get: { model.planImportDrafts[product.id] ?? "" }, set: { model.planImportDrafts[product.id] = $0 })
+    }
+    private var focus: String { model.planFocusDrafts[product.id] ?? "" }
+    private var focusBinding: Binding<String> {
+        Binding(get: { model.planFocusDrafts[product.id] ?? "" }, set: { model.planFocusDrafts[product.id] = $0 })
+    }
 
     var body: some View {
         let agent = AgentCatalog.name(model.portfolio.agentProgram(for: product))
@@ -1453,9 +1463,9 @@ struct PlansTab: View {
                     if let audit {
                         Text(AuditPlans.summary(audit, kind: kind)).kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
                         LabeledField(label: "Focus", hint: "Optional. A screen, a flow, or a worry to start from. Leave it empty to audit the whole product.") {
-                            KitField(placeholder: audit == .security ? "Payments and the admin area" : "Onboarding and the first session", text: $focus)
+                            KitField(placeholder: audit == .security ? "Payments and the admin area" : "Onboarding and the first session", text: focusBinding)
                         }
-                        Button("Create Plan with \(agent)") { model.planAudit(audit, focus: focus, in: product); focus = "" }
+                        Button("Create Plan with \(agent)") { model.planAudit(audit, focus: focus, in: product); model.planFocusDrafts[product.id] = "" }
                             .buttonStyle(.kit(.primary)).disabled(product.isDemo || !product.hasLocal)
                             .help("\(agent) audits \(product.name) and writes a plan of fixes. You review and edit the steps before anything is built.")
                     } else {
@@ -1472,15 +1482,25 @@ struct PlansTab: View {
     }
 
     @ViewBuilder private func briefEditor(agent: String) -> some View {
-        Text("Feature brief").kitType(.labelMedium, Ink.text)
-        TextEditor(text: $brief)
+        HStack(spacing: Space.sm) {
+            Text("Feature brief").kitType(.labelMedium, Ink.text)
+            Spacer()
+            if !brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("Draft kept across tabs").kitType(.meta, Ink.text3)
+            }
+        }
+        TextEditor(text: briefBinding)
             .font(.body).foregroundStyle(Ink.text)
+            .scrollContentBackground(.hidden)
+            .padding(Space.sm)
             .frame(minHeight: 160, maxHeight: 240)
+            .background(Ink.panel2, in: RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous).strokeBorder(Ink.line, lineWidth: Metric.hairline))
             .accessibilityLabel("Feature brief")
             .overlay(alignment: .topLeading) {
                 if brief.isEmpty {
                     Text("Paste your feature prompt here…").kitType(.label, Ink.text3)
-                        .padding(Space.sm).allowsHitTesting(false)
+                        .padding(Space.md).allowsHitTesting(false)
                 }
             }
         Text("\(brief.count.formatted()) / 250,000 characters · Saved locally with the plan")
@@ -1489,20 +1509,34 @@ struct PlansTab: View {
             VStack(alignment: .leading, spacing: Space.sm) {
                 Text("Paste the JSON returned by your planning conversation. Review the imported tasks before starting development.")
                     .kitType(.meta, Ink.text2)
-                TextEditor(text: $importedPlan).frame(height: 160).accessibilityLabel("Plan JSON")
+                TextEditor(text: importedPlanBinding)
+                    .font(.system(.caption, design: .monospaced))
+                    .scrollContentBackground(.hidden)
+                    .padding(Space.sm)
+                    .frame(height: 160)
+                    .background(Ink.panel2, in: RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous).strokeBorder(Ink.line, lineWidth: Metric.hairline))
+                    .accessibilityLabel("Plan JSON")
                 HStack {
                     Button("Copy Planning Instructions") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(PlanWorkspace.importInstructions, forType: .string)
                     }.buttonStyle(.kit(.secondary))
-                    Button("Import Plan") { model.importFeaturePlan(brief: brief, json: importedPlan, product: product) }
+                    Button("Import Plan") {
+                        if model.importFeaturePlan(brief: brief, json: importedPlan, product: product) {
+                            model.planBriefDrafts[product.id] = ""
+                            model.planImportDrafts[product.id] = ""
+                        }
+                    }
                         .buttonStyle(.kit(.secondary))
                         .disabled(invalidBrief || importedPlan.isEmpty)
                 }
             }
+            .padding(.top, Space.xs)
         }
         Button("Create Plan with \(agent)") {
             model.planFeature(brief, in: product)
+            model.planBriefDrafts[product.id] = ""
         }
         .buttonStyle(.kit(.primary)).disabled(invalidBrief)
     }
@@ -1535,26 +1569,30 @@ extension AppModel {
                                 : "\(outcome.count) new plans from the terminal. Review them under Plans.")
     }
 
-    func importFeaturePlan(brief: String, json: String, product: Product) {
-        guard !product.isDemo, let checkout = checkout(for: product) else { return }
+    @discardableResult
+    func importFeaturePlan(brief: String, json: String, product: Product) -> Bool {
+        guard !product.isDemo, let checkout = checkout(for: product) else { return false }
         let text = brief.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, brief.count <= PlanWorkspace.maxBriefCharacters else {
-            return show("Enter a brief of up to 250,000 characters.", isError: true)
+            show("Enter a brief of up to 250,000 characters.", isError: true)
+            return false
         }
         do {
             guard json.utf8.count <= 64 * 1024,
                   var object = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
-                return show("Paste a JSON object smaller than 64 KB.", isError: true)
+                show("Paste a JSON object smaller than 64 KB.", isError: true)
+                return false
             }
             let waiting = FeaturePlan(request: brief)
             object["plan"] = waiting.id.uuidString
             let parsed = FeaturePlans.parse(try JSONSerialization.data(withJSONObject: object), written: .now)
-            guard parsed.isUsable else { return show(parsed.problems.joined(separator: " "), isError: true) }
+            guard parsed.isUsable else { show(parsed.problems.joined(separator: " "), isError: true); return false }
             let ready = FeaturePlans.applyFiles([parsed], to: [waiting]).plans[0]
-            guard savePlanWorkspace(ready, checkout: checkout) else { return }
+            guard savePlanWorkspace(ready, checkout: checkout) else { return false }
             update(product.id) { $0.plans = ($0.plans ?? []) + [ready] }
             record("plan.import", product: product, detail: "steps=\(ready.steps.count)")
             sheet = .plan(productID: product.id, planID: ready.id)
-        } catch { show("Could not import plan JSON: \(error.localizedDescription)", isError: true) }
+            return true
+        } catch { show("Could not import plan JSON: \(error.localizedDescription)", isError: true); return false }
     }
 }

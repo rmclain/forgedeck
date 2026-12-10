@@ -281,7 +281,10 @@ extension AppModel {
 struct IssuesTab: View {
     @Environment(AppModel.self) private var model
     let product: Product
-    @State private var draft = ""
+    private var draft: String { model.issueDrafts[product.id] ?? "" }
+    private var draftBinding: Binding<String> {
+        Binding(get: { model.issueDrafts[product.id] ?? "" }, set: { model.issueDrafts[product.id] = $0 })
+    }
     /// Snapshot mode only: open on the Done list.
     static var startsOnDone = false
     @State private var showDone = IssuesTab.startsOnDone
@@ -305,14 +308,14 @@ struct IssuesTab: View {
                 }
                 .padding(Space.lg)
                 HStack(spacing: Space.sm) {
-                    KitField(placeholder: "Add an issue. A short note is enough.", text: $draft, icon: .plus)
+                    KitField(placeholder: "Add an issue. A short note is enough.", text: draftBinding, icon: .plus)
                         .focused($addFocused)
                         .onSubmit(add)
                     Button("Add") { add() }.buttonStyle(.kit(.secondary, compact: true))
                         .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || product.isDemo)
                     Button("Plan with \(agent)") {
                         model.planFeature(draft, in: product)
-                        draft = ""
+                        model.issueDrafts[product.id] = ""
                         showDone = false
                     }
                     .buttonStyle(.kit(.secondary, compact: true)).fixedSize()
@@ -369,7 +372,7 @@ struct IssuesTab: View {
 
     private func add() {
         if model.addIssue(draft, to: product) {
-            draft = ""
+            model.issueDrafts[product.id] = ""
             showDone = false
         }
     }

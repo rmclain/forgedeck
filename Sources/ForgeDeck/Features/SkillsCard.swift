@@ -35,17 +35,15 @@ extension AppModel {
         return plugin ? installedPlugins(for: product).contains(name) : installedSkills(for: product).contains(name)
     }
 
-    /// Starts the agent with the suggestion prompt. What it writes shows up in the Skills card within a second.
+    /// Starts the agent immediately with the suggestion prompt. Never blocks on `claude plugin list`.
     func suggestSkills(_ product: Product, brief: String? = nil) {
         guard !product.isDemo else { return show("\(product.name) is a demo product. Its suggestions are a fixture.", isError: true) }
         guard let checkout = checkout(for: product) else { return }
-        Task {
-            if pluginRows == nil { await loadInstalledPlugins() }
-            let prompt = SkillSuggestions.prompt(for: product, checkout: checkout, cli: cliCommand,
-                                                 installedSkills: Array(installedSkills(for: product)),
-                                                 installedPlugins: installedPlugins(for: product), brief: brief)
-            startSetupAgent(product, checkout: checkout, prompt: prompt, title: "Suggest Skills", audit: "skills.suggest")
-        }
+        if pluginRows == nil { Task { await loadInstalledPlugins() } }
+        let prompt = SkillSuggestions.prompt(for: product, checkout: checkout, cli: cliCommand,
+                                             installedSkills: Array(installedSkills(for: product)),
+                                             installedPlugins: installedPlugins(for: product), brief: brief)
+        startSetupAgent(product, checkout: checkout, prompt: prompt, title: "Suggest Skills", audit: "skills.suggest")
     }
 
     /// A skill: chosen for the product, then the usual sheet fetches its repository to add it.

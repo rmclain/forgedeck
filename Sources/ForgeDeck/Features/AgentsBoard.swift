@@ -270,6 +270,7 @@ struct OverseerSettingsView: View {
         }
         Section {
             Toggle("Answer a stopped task from decisions already made", isOn: binding(\.answerFromMemory))
+            Toggle("Hand off questions and test checks to a helper agent during auto-continue", isOn: binding(\.autoHelper))
             Picker("Runs on", selection: binding(\.forgeMasterProgram)) {
                 ForEach(ForgeMaster.programs, id: \.self) { Text(AgentCatalog.name($0) + (installed.contains($0) ? "" : " (not installed)")).tag($0) }
             }
@@ -432,6 +433,7 @@ private struct ForgeMasterRulesCard: View {
             (.check, settings.verifyTasks ? "Runs the check command before a task counts" : "Does not run a check command"),
             (.eye, settings.reviewTasks ? "Another agent reviews each finished task" : "Reviews a task when you press Review"),
             (.sparkle, settings.answerFromMemory ? "Answers stopped tasks from earlier decisions" : "Leaves every question to you"),
+            (.sync, settings.autoHelper ? "Hands off auto-continue questions & test checks to a helper agent (up to \(AutoHelper.maxRoundsPerRun) rounds)" : "Pauses auto-continue when memory has no answer"),
             (.eye, settings.critiquePlans ? "Another agent audits each new plan" : "Audits a plan when you press Audit Plan"),
         ]
         VStack(alignment: .leading, spacing: 0) {

@@ -13,8 +13,8 @@ public enum AgentFiles {
         public var modified: Date
     }
 
-    /// Size and modification time of each file that exists, keyed by its full path. One stat per file, no reads.
-    public static func stamps(_ product: Product) -> [String: Stamp] {
+    /// Size and modification time of only the top-level `.forgedeck/*.json` files. Fast (7 stats, no directory walk).
+    public static func fastStamps(_ product: Product) -> [String: Stamp] {
         var stamps: [String: Stamp] = [:]
         for checkout in product.checkouts {
             for relative in relativePaths {
@@ -24,6 +24,12 @@ public enum AgentFiles {
                                      modified: attributes[.modificationDate] as? Date ?? .distantPast)
             }
         }
+        return stamps
+    }
+
+    /// Size and modification time of each file that exists, keyed by its full path. One stat per file, no reads.
+    public static func stamps(_ product: Product) -> [String: Stamp] {
+        var stamps = fastStamps(product)
         for checkout in product.checkouts {
             guard let root = try? PlanWorkspace.safeURL(folder: checkout.path, relative: PlanWorkspace.root),
                   let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isSymbolicLinkKey]) else { continue }

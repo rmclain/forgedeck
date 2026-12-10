@@ -17,6 +17,9 @@ struct ProductPage: View {
         case .issues:
             let n = ProductIssues.openCount(product, cache: model.cache)
             return n > 0 ? "\(n)" : nil
+        case .plans:
+            let n = (product.plans ?? []).filter { $0.phase != .done }.count
+            return n > 0 ? "\(n)" : nil
         case .memory:
             let n = ProductMemory.count(product)
             return n > 0 ? "\(n)" : nil
@@ -178,31 +181,64 @@ struct ProductPage: View {
                     headerActions(compact: true)
                 }
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Space.xl) {
-                    ForEach(ProductTab.allCases) { tab in
-                        let on = model.productTab == tab
-                        Button { model.productTab = tab } label: {
-                            HStack(spacing: Space.xs) {
-                                Text(tab.rawValue).kitType(.bodyMedium, on ? Ink.text : Ink.text2)
-                                if let count = count(tab) {
-                                    Text(count).font(.system(size: 10.5)).foregroundStyle(Ink.text3)
-                                        .padding(.horizontal, 6).padding(.vertical, 1) // grid: ok count inset from the design
-                                        .background(Ink.chip, in: Capsule())
-                                }
-                            }
-                            .frame(height: 36)
-                            .overlay(alignment: .bottom) { (on ? Ink.accent : Color.clear).frame(height: 2) }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                    }
-                }
-            }
+            tabBar
         }
         .padding(.horizontal, Metric.pagePadding).padding(.top, Space.xl)
         .hairlineBelow()
+    }
+
+    private static let primaryTabs: [ProductTab] = [.overview, .plans, .issues, .development, .memory, .actions, .mcp, .secrets]
+    private static let secondaryTabs: [ProductTab] = [.environments, .metrics, .connections, .activity, .settings]
+
+    private var tabBar: some View {
+        let activeSecondary = Self.secondaryTabs.contains(model.productTab) ? model.productTab : nil
+        return HStack(spacing: Space.xl) {
+            ForEach(Self.primaryTabs) { tab in tabButton(tab) }
+            if let activeSecondary { tabButton(activeSecondary) }
+            Menu {
+                ForEach(Self.secondaryTabs) { tab in
+                    Button {
+                        model.productTab = tab
+                    } label: {
+                        let suffix = count(tab).map { " (\($0))" } ?? ""
+                        Text((model.productTab == tab ? "✓ " : "") + tab.rawValue + suffix)
+                    }
+                }
+            } label: {
+                HStack(spacing: Space.xs) {
+                    Text("More").kitType(.bodyMedium, activeSecondary != nil ? Ink.text : Ink.text2)
+                    Icon(.chevronDown, size: 9, weight: .semibold).foregroundStyle(Ink.text3)
+                }
+                .frame(height: 36)
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Environments, Leads, Connections, Activity, Settings")
+            .accessibilityLabel("More product tabs")
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func tabButton(_ tab: ProductTab) -> some View {
+        let on = model.productTab == tab
+        return Button { model.productTab = tab } label: {
+            HStack(spacing: Space.xs) {
+                Text(tab.rawValue).kitType(.bodyMedium, on ? Ink.text : Ink.text2)
+                if let count = count(tab) {
+                    Text(count).font(.system(size: 10.5)).foregroundStyle(Ink.text3)
+                        .padding(.horizontal, 6).padding(.vertical, 1) // grid: ok count inset from the design
+                        .background(Ink.chip, in: Capsule())
+                }
+            }
+            .frame(height: 36)
+            .overlay(alignment: .bottom) { (on ? Ink.accent : Color.clear).frame(height: 2) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
