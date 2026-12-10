@@ -88,12 +88,13 @@ body { background: var(--p-bg); color: var(--p-ink); font-family: var(--font-tex
     <aside class="guide-toc" aria-label="On this page">
       <strong>On this page</strong>
       <a href="#install">1. Install &amp; launch</a>
-      <a href="#products">2. Add your products</a>
-      <a href="#github-secrets">3. GitHub &amp; Secrets Vault</a>
-      <a href="#play-env">4. Play &amp; environments</a>
-      <a href="#plans">5. Autonomous plans</a>
-      <a href="#git-sync">6. Git &amp; CI repo sync</a>
-      <a href="#cli-mcp">7. CLI, MCP &amp; Remote</a>
+      <a href="#cli-skill">2. Install CLI &amp; agent skill</a>
+      <a href="#products">3. Add your products</a>
+      <a href="#github-secrets">4. GitHub &amp; Secrets Vault</a>
+      <a href="#play-env">5. Play &amp; environments</a>
+      <a href="#plans">6. Autonomous plans</a>
+      <a href="#git-sync">7. Git &amp; CI repo sync</a>
+      <a href="#mcp-remote">8. MCP server &amp; Forge Remote</a>
       <a href="#cheatsheet">Command cheat sheet</a>
     </aside>
 
@@ -109,8 +110,23 @@ body { background: var(--p-bg); color: var(--p-ink); font-family: var(--font-tex
         <div class="callout">Want to explore safely first? Open <strong>Settings › Data</strong> and click <strong>Add 3 Demo Products</strong>. Demo fixtures are clearly labeled and never touch your disk or network.</div>
       </article>
 
+      <article class="step-card" id="cli-skill">
+        <div class="step-head"><span class="step-num">STEP 02</span><h2>Install the <code>forgedeck</code> command &amp; agent skill, then restart</h2></div>
+        <p>Before adding products or starting agent sessions, wire up the command line tool and Claude Code skill in <strong>Settings › Command Line</strong> (<strong>⌘,</strong>):</p>
+        <ol>
+          <li>Under <strong>forgedeck command</strong>, click <strong>Install in ~/.local/bin</strong>. This creates a symlink to the signed app binary so the CLI shares ForgeDeck's macOS Keychain access.</li>
+          <li>Make sure <code>~/.local/bin</code> is on your shell <code>PATH</code> (ForgeDeck never edits your shell profile automatically):
+            <pre class="code-block">echo 'export PATH="$HOME/.local/bin:$PATH"' &gt;&gt; ~/.zshrc &amp;&amp; source ~/.zshrc
+forgedeck version</pre>
+          </li>
+          <li>Under <strong>Agent skill</strong>, click <strong>Install</strong> to install <code>~/.claude/skills/forgedeck</code> (plus the <code>/products</code> and <code>/product</code> slash commands for Claude Code).</li>
+          <li><strong>Quit and reopen ForgeDeck (⌘Q, then open it again)</strong>—and restart any already-open terminal or Claude Code sessions—so the app, your shell, and every new agent session pick up the installed CLI link and skill cleanly.</li>
+        </ol>
+        <div class="callout">You can browse and 1-click copy every available CLI command right inside <strong>Settings › Command Line › Commands &amp; MCP</strong>.</div>
+      </article>
+
       <article class="step-card" id="products">
-        <div class="step-head"><span class="step-num">STEP 02</span><h2>Add your products</h2></div>
+        <div class="step-head"><span class="step-num">STEP 03</span><h2>Add your products</h2></div>
         <p>Press <strong>⌘N</strong> (or click <strong>+ Add Product</strong>) to bring your projects into ForgeDeck. You can also drag any project folder straight onto the window.</p>
         <ul>
           <li><strong>Scan a folder:</strong> Point ForgeDeck at <code>~/Projects</code> or <code>~/Code</code>. It detects Git repos, worktrees, stacks, and WordPress plugins/themes, then shows an import review before saving.</li>
@@ -121,7 +137,7 @@ body { background: var(--p-bg); color: var(--p-ink); font-family: var(--font-tex
       </article>
 
       <article class="step-card" id="github-secrets">
-        <div class="step-head"><span class="step-num">STEP 03</span><h2>Connect GitHub &amp; Secrets Vault</h2></div>
+        <div class="step-head"><span class="step-num">STEP 04</span><h2>Connect GitHub &amp; Secrets Vault</h2></div>
         <p>All data stays on your Mac in <code>~/Library/Application Support/ForgeDeck/</code>. Secret values are stored only in the <strong>macOS Keychain</strong>—never written to JSON files, exports, logs, or agent prompts.</p>
         <ul>
           <li><strong>GitHub:</strong> Open <strong>Connections</strong> (or <strong>Settings</strong>) and click <strong>Import from gh CLI</strong> (or paste a read-only personal access token) to pull PRs, CI runs, and deployments.</li>
@@ -131,7 +147,7 @@ body { background: var(--p-bg); color: var(--p-ink); font-family: var(--font-tex
       </article>
 
       <article class="step-card" id="play-env">
-        <div class="step-head"><span class="step-num">STEP 04</span><h2>Set up Play, environments &amp; skills</h2></div>
+        <div class="step-head"><span class="step-num">STEP 05</span><h2>Set up Play, environments &amp; skills</h2></div>
         <p>Open any product from the sidebar. Daily-driver tabs (<strong>Overview, Plans, Issues, Development, Memory, Actions, MCP, Secrets</strong>) sit right at the top, with <strong>Environments, Leads, Connections, Activity, Settings</strong> under <strong>More ▾</strong>.</p>
         <ul>
           <li><strong>Play button (⌘⇧P):</strong> Click <strong>Set Up Run</strong> to have your agent inspect the repo and propose dev server / test commands in <code>.forgedeck/run.json</code>. Review and approve once; Play launches it from then on.</li>
@@ -142,7 +158,7 @@ body { background: var(--p-bg); color: var(--p-ink); font-family: var(--font-tex
       </article>
 
       <article class="step-card" id="plans">
-        <div class="step-head"><span class="step-num">STEP 05</span><h2>Run feature plans autonomously</h2></div>
+        <div class="step-head"><span class="step-num">STEP 06</span><h2>Run feature plans autonomously</h2></div>
         <p>Instead of one giant chat that drifts and runs out of context, ForgeDeck breaks features into small, tested tasks—each running in a fresh agent session.</p>
         <ol>
           <li>Open a product's <strong>Plans</strong> tab, write or paste a feature brief (your draft stays saved even if you switch tabs), and click <strong>Create Plan</strong>.</li>
@@ -159,7 +175,7 @@ body { background: var(--p-bg); color: var(--p-ink); font-family: var(--font-tex
       </article>
 
       <article class="step-card" id="git-sync">
-        <div class="step-head"><span class="step-num">STEP 06</span><h2>Keep repositories synced on Git &amp; CI</h2></div>
+        <div class="step-head"><span class="step-num">STEP 07</span><h2>Keep repositories synced on Git &amp; CI</h2></div>
         <p>Open <strong>Tools › Git &amp; CI</strong> in the sidebar to see every local checkout, uncommitted count, ahead/behind status, stashes, and CI runs in one table.</p>
         <ul>
           <li>Click <strong>Fetch All</strong> to refresh upstream ahead/behind counts across every real Git repository.</li>
@@ -168,14 +184,9 @@ body { background: var(--p-bg); color: var(--p-ink); font-family: var(--font-tex
         </ul>
       </article>
 
-      <article class="step-card" id="cli-mcp">
-        <div class="step-head"><span class="step-num">STEP 07</span><h2>Install the CLI, MCP server &amp; Forge Remote</h2></div>
-        <p>Open <strong>Settings › Command Line</strong> (<strong>⌘,</strong>):</p>
-        <ol>
-          <li>Click <strong>Install in ~/.local/bin</strong> to link <code>forgedeck</code> to the signed app binary (shares Keychain access).</li>
-          <li>Click <strong>Install</strong> under <strong>Agent skill</strong> so Claude Code gets the <code>forgedeck</code> skill plus <code>/products</code> and <code>/product</code> commands.</li>
-          <li>Browse <strong>Commands &amp; MCP</strong> (grouped by category with 1-click Copy) or copy the <code>.mcp.json</code> snippet to connect ForgeDeck's built-in 23-tool stdio MCP server to Claude, Codex, Cursor, Antigravity, or OpenCode:</li>
-        </ol>
+      <article class="step-card" id="mcp-remote">
+        <div class="step-head"><span class="step-num">STEP 08</span><h2>Connect the MCP server &amp; Forge Remote</h2></div>
+        <p>With the CLI and skill installed in Step 2, you can also connect ForgeDeck's built-in 23-tool stdio MCP server to any MCP-compatible agent (Claude Desktop, Codex, Cursor, Antigravity, or OpenCode). Copy the ready-to-paste snippet from <strong>Settings › Command Line › Git &amp; MCP › Copy .mcp.json Snippet</strong>:</p>
         <pre class="code-block">{
   "mcpServers": {
     "forgedeck": {
@@ -184,7 +195,7 @@ body { background: var(--p-bg); color: var(--p-ink); font-family: var(--font-tex
     }
   }
 }</pre>
-        <p>To drive all your projects from your phone, turn on <strong>Settings › Forge Remote</strong>. ForgeDeck starts a dedicated Claude Code Remote Control workspace with the <code>forgedeck</code> skill and built-in MCP server pre-wired.</p>
+        <p>To control all your projects from your phone, turn on <strong>Settings › Forge Remote</strong>. ForgeDeck starts a dedicated Claude Code Remote Control workspace with the <code>forgedeck</code> skill and built-in MCP server pre-wired.</p>
       </article>
 
       <article class="step-card" id="cheatsheet">
