@@ -25,33 +25,34 @@
   --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
 body { background: var(--p-bg); color: var(--p-ink); font-family: var(--font-text); line-height: 1.6; }
-.guide-hero { padding: 112px 0 48px; border-bottom: 1px solid var(--line); }
-.guide-hero h1 { font-size: clamp(2rem, 4.5vw, 3.4rem); letter-spacing: -0.03em; line-height: 1.1; margin: 12px 0 16px; max-width: 18ch; }
-.guide-hero p { color: var(--p-muted); font-size: 1.125rem; max-width: 62ch; }
+.guide-hero { padding: calc(var(--nav) + 64px) 0 56px; border-bottom: 1px solid var(--line); }
+.guide-hero h1 { font-size: clamp(2.1rem, 4.2vw, 3.3rem); font-weight: 600; letter-spacing: -0.03em; line-height: 1.08; margin: 14px 0 18px; max-width: 22ch; }
+.guide-hero p { color: var(--p-muted); font-size: 1.125rem; line-height: 1.6; max-width: 64ch; }
 .eyebrow { font-family: var(--font-mono); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--p-accent); }
-.guide-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 48px; padding: 48px 0 96px; align-items: start; }
+.guide-layout { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 48px; padding: 56px 0 96px; align-items: start; }
 @media (max-width: 900px) { .guide-layout { grid-template-columns: 1fr; gap: 32px; } .guide-toc { position: static !important; } }
-.guide-toc { position: sticky; top: 88px; display: grid; gap: 8px; padding: 16px; background: var(--p-surface); border: 1px solid var(--line); }
-.guide-toc strong { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--p-muted); margin-bottom: 4px; }
-.guide-toc a { color: var(--p-ink); text-decoration: none; font-size: 0.92rem; padding: 4px 0; border-left: 2px solid transparent; padding-left: 10px; opacity: 0.85; }
+.guide-toc { position: sticky; top: calc(var(--nav) + 24px); display: grid; gap: 6px; padding: 18px; background: var(--p-surface); border: 1px solid var(--line); }
+.guide-toc strong { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--p-muted); margin-bottom: 6px; }
+.guide-toc a { color: var(--p-ink); text-decoration: none; font-size: 0.92rem; line-height: 1.35; padding: 5px 0 5px 10px; border-left: 2px solid transparent; opacity: 0.85; }
 .guide-toc a:hover { color: var(--p-accent); border-left-color: var(--p-accent); opacity: 1; }
-.guide-body { display: grid; gap: 48px; }
-.step-card { background: var(--p-surface); border: 1px solid var(--line); padding: 28px 32px; display: grid; gap: 16px; scroll-margin-top: 88px; }
-.step-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
-.step-num { font-family: var(--font-mono); font-size: 0.82rem; color: var(--p-accent); background: rgb(255 122 31 / .12); padding: 3px 9px; border: 1px solid rgb(255 122 31 / .3); }
-.step-card h2 { font-size: 1.55rem; letter-spacing: -0.02em; margin: 0; }
+.guide-body { display: grid; gap: 36px; }
+.step-card { background: var(--p-surface); border: 1px solid var(--line); padding: 32px 36px; display: grid; gap: 16px; scroll-margin-top: calc(var(--nav) + 24px); }
+.step-head { display: grid; gap: 10px; justify-items: start; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.step-num { font-family: var(--font-mono); font-size: 0.75rem; font-weight: 500; letter-spacing: 0.06em; color: var(--p-accent); background: rgb(255 122 31 / .12); padding: 3px 9px; border: 1px solid rgb(255 122 31 / .3); }
+.step-card h2 { font-size: clamp(1.35rem, 1.8vw, 1.65rem); font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; margin: 0; color: var(--p-ink); }
 .step-card p { color: #d8d1c9; margin: 0; max-width: 72ch; }
-.step-card ul, .step-card ol { margin: 0; padding-left: 20px; color: #d8d1c9; display: grid; gap: 8px; }
+.step-card ul, .step-card ol { margin: 0; padding-left: 20px; color: #d8d1c9; display: grid; gap: 10px; }
 .step-card li strong { color: var(--p-ink); }
-.code-block { background: #0d0a08; border: 1px solid var(--line); padding: 14px 16px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.85rem; line-height: 1.65; color: #f4eee7; margin: 4px 0; }
+.step-card :not(pre) > code { font-family: var(--font-mono); font-size: 0.86em; background: rgb(255 255 255 / .06); border: 1px solid rgb(255 255 255 / .08); padding: 1px 6px; color: var(--p-ink); }
+.code-block { background: #0d0a08; border: 1px solid var(--line); padding: 14px 16px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.85rem; line-height: 1.65; color: #f4eee7; margin: 8px 0 4px; }
 .code-block .c { color: #8a857f; }
 .callout { border-left: 3px solid var(--p-accent); background: rgb(255 122 31 / .07); padding: 12px 16px; font-size: 0.94rem; color: #e8dfd5; }
 .cmd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
-.cmd-group { background: #0d0a08; border: 1px solid var(--line); padding: 16px; display: grid; gap: 8px; align-content: start; }
-.cmd-group h3 { font-size: 0.9rem; font-family: var(--font-mono); color: var(--p-accent); margin: 0 0 4px; text-transform: uppercase; letter-spacing: 0.05em; }
-.cmd-group code { display: block; font-family: var(--font-mono); font-size: 0.82rem; color: var(--p-ink); }
-.cmd-group span { display: block; font-size: 0.84rem; color: var(--p-muted); margin-bottom: 6px; }
-.guide-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+.cmd-group { background: #0d0a08; border: 1px solid var(--line); padding: 18px; display: grid; gap: 6px; align-content: start; }
+.cmd-group h3 { font-size: 0.82rem; font-family: var(--font-mono); font-weight: 500; line-height: 1.3; color: var(--p-accent); margin: 0 0 8px; text-transform: uppercase; letter-spacing: 0.06em; }
+.cmd-group code { display: block; font-family: var(--font-mono); font-size: 0.82rem; color: var(--p-ink); background: none; border: 0; padding: 0; }
+.cmd-group span { display: block; font-size: 0.84rem; color: var(--p-muted); margin-bottom: 8px; }
+.guide-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 24px; }
 </style>
 </head>
 <body>
@@ -79,7 +80,7 @@ body { background: var(--p-bg); color: var(--p-ink); font-family: var(--font-tex
       <p>ForgeDeck is a local-only macOS app that keeps every product's repositories, environments, secrets, CI runs, and AI coding agents in one window. Follow these steps to go from first launch to autonomous feature plans and remote control.</p>
       <div class="guide-actions">
         <a class="btn btn--primary" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck</a>
-        <a class="btn" href="index.html">Back to Overview</a>
+        <a class="btn btn--secondary" href="index.html">Back to Overview</a>
       </div>
     </div>
   </section>
