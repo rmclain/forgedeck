@@ -136,6 +136,8 @@ enum SheetKind: Identifiable {
     case groupProposals
     /// Export or import a passphrase-sealed keys file.
     case keys(KeysMode)
+    /// Review and confirm a batch agent-driven Git sync across dirty/ahead/behind repositories.
+    case gitSync
 
     var id: String {
         switch self {
@@ -165,6 +167,7 @@ enum SheetKind: Identifiable {
         case .plan(_, let plan): "plan-\(plan)"
         case .groupProposals: "group-proposals"
         case .keys(let mode): "keys-\(mode.id)"
+        case .gitSync: "git-sync"
         }
     }
 }
@@ -436,6 +439,12 @@ final class AppModel {
     var planImportDrafts: [UUID: String] = [:]
     var planFocusDrafts: [UUID: String] = [:]
     var issueDrafts: [UUID: String] = [:]
+    // Sequential agent-driven Git repo sync
+    var gitSyncQueue: [GitSyncTarget] = []
+    var gitSyncCurrent: GitSyncRun?
+    var gitSyncResults: [UUID: GitSyncOutcome] = [:]
+    var isFetchingAllGit = false
+    @ObservationIgnored var gitSyncWatchTask: Task<Void, Never>?
 
     var saveTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?

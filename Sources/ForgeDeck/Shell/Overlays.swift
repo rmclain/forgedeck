@@ -459,6 +459,7 @@ struct SheetHost: View {
                     case .plan(let product, let plan): PlanSheet(productID: product, planID: plan)
                     case .groupProposals: GroupProposalsSheet()
                     case .keys(let mode): KeysSheet(mode: mode)
+                    case .gitSync: GitSyncSheet()
                     }
                 }
                 .id(sheet.id)
