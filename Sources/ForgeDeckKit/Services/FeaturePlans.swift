@@ -384,6 +384,31 @@ public enum FeaturePlans {
     /// The key the review sheet keeps an answer under: step id and question number.
     public static func answerKey(step: String, index: Int) -> String { "\(step)#\(index)" }
 
+    /// An answer given on the command line, "2.1=WCAG AAA": step 2, its first question. Returns the answer key and the
+    /// answer, or nil when the text is not in that form.
+    public static func answerArgument(_ text: String) -> (key: String, answer: String)? {
+        guard let equals = text.firstIndex(of: "=") else { return nil }
+        let ref = text[..<equals].trimmingCharacters(in: .whitespaces)
+        let answer = text[text.index(after: equals)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let dot = ref.lastIndex(of: "."), let number = Int(ref[ref.index(after: dot)...]), number >= 1,
+              !answer.isEmpty else { return nil }
+        let step = String(ref[..<dot])
+        guard !step.isEmpty else { return nil }
+        return (answerKey(step: step, index: number - 1), answer)
+    }
+
+    /// Answer keys that name no question in the plan, as "step.number" for the person.
+    public static func unknownAnswers(_ answers: [String: String], in plan: FeaturePlan) -> [String] {
+        var known = Set<String>()
+        for step in plan.steps {
+            for index in (step.questions ?? []).indices { known.insert(answerKey(step: step.id, index: index)) }
+        }
+        return answers.keys.filter { !known.contains($0) }.sorted().map { key in
+            guard let hash = key.lastIndex(of: "#"), let index = Int(key[key.index(after: hash)...]) else { return key }
+            return "\(key[..<hash]).\(index + 1)"
+        }
+    }
+
     /// Stores the person's answers on the steps' questions. An empty answer, or one that repeats the prediction,
     /// leaves the prediction to stand.
     public static func applyAnswers(_ answers: [String: String], to plan: FeaturePlan) -> FeaturePlan {

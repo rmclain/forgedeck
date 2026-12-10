@@ -133,12 +133,29 @@ public enum ForgeDeckSkill {
         - `\(tool) request pause|resume|restart <slug> --from remote`: pause, resume, or restart the running task.
         - `\(tool) request switch <slug> <agent> --from remote`: continue the product's running task with another agent.
         - `\(tool) request queue|unqueue <slug> --from remote`, `\(tool) request start-queue [HH:MM] --from remote`, `\(tool) request stop-queue --from remote`: manage the overnight queue.
-        - `\(tool) request answer <slug> "<answer>" --from remote` or `\(tool) terminal send <id|slug> "<text>" --from remote`: answer a waiting task or session.
+        - `\(tool) reply <id|slug> <answer> --from remote`: answer an agent waiting in a terminal (see below).
         - `\(tool) actions run <slug> "<label>"`: run an approved, non-production local action (tests, build, Play).
         - `\(tool) issue done|reopen|plan <slug> <id>...`: close, reopen, or start a plan from local issues.
         - `\(tool) alerts` / `\(tool) alerts ack|snooze <id>` / `\(tool) refresh [<slug>]`: inspect or triage incidents and refresh status.
         - `\(tool) request groups <slug>=<Group>... --from remote`: suggest sidebar groups; the person accepts them in the app.
         Only make a request the person asked for. Say what you did.
+
+        ## When the person is away (answering agents from a phone)
+
+        The person may be on their phone in a remote session, asking what their agents want. Keep it short.
+        1. `\(tool) attention` lists what waits on them. A `question` row is an agent asking something in a terminal: its question, \
+        its numbered choices, and the reply command. `your_turn` is an agent that finished and waits for its next message. \
+        `plan_ready` is a plan to approve.
+        2. Before answering, read what the agent asks with `\(tool) terminal tail <id> --lines 40`, and tell the person in a line or two: \
+        what it wants to do and the choices. Never pick for them.
+        3. Answer with what the person said: `\(tool) reply <id> <number | the choice's words | text> --from remote`. \
+        A menu choice is pressed as its number. To type instead of choosing (choice "No, and tell it what to do"), \
+        reply with the number first, then reply again with the text. `--esc` presses Esc.
+        4. A plan's questions: `\(tool) plan show <slug> <plan-id>` numbers them Q<step>.<n> with the agent's prediction. \
+        Approve with the person's answers: `\(tool) request approve <slug> <plan-id> --answer "2.1=<answer>" --from remote`.
+        5. When the person says "tell me when an agent needs me", run `\(tool) attention --wait` (it waits up to 9 minutes and \
+        prints only what is new). Report what came in; if nothing did and they asked you to keep watching, run it again.
+        Never approve a production action or a remote write for the person: say it waits for them at the Mac.
 
         ## Rules
 

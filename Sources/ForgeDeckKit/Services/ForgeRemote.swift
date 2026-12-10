@@ -151,6 +151,7 @@ public struct ForgeRemoteWorkspace: Sendable {
         names a product in other words, run `\(cli.map { $0.contains(" ") ? "\"\($0)\"" : $0 } ?? Brand.cliName) find <their words>`; if several fit, ask which.
         - One product per session. If the person asks for another, suggest a new session in the Claude app (it starts clean) \
         or `/clear`. If they go on here anyway, treat earlier work as belonging to the other product.
+        - "What needs me?": the skill's "When the person is away" steps.
         - Do no project work in this folder. Never deploy, push, publish, or change remote data unless asked in this session.
 
         """
