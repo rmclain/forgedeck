@@ -45,6 +45,9 @@ public struct OverseerSettings: Codable, Hashable, Sendable {
     public var reviewTasks = false
     /// Let ForgeMaster answer a stopped task's question from decisions already made.
     public var answerFromMemory = true
+    /// When a plan has Continue Automatically on and ForgeMaster cannot answer from memory, hand off questions,
+    /// test requests, or verification checks to another agent instead of stalling on the person.
+    public var autoHelper = true
     /// When a plan is ready, have another agent critique it for the people who will use it: players, users, developers.
     /// Off by default: the person asks for a critique from the plan. Stored under a new key, so the old always-on
     /// `critiquePlans` does not carry over.
@@ -67,7 +70,7 @@ public struct OverseerSettings: Codable, Hashable, Sendable {
     public var limitAction: OnLimit { OnLimit(rawValue: onLimit) ?? .switchAgent }
 
     enum CodingKeys: String, CodingKey {
-        case onLimit, failoverOrder, minimumLeft, maxSwitches, verifyTasks, reviewTasks = "autoReviewTasks", answerFromMemory, critiquePlans = "autoCritiquePlans", forgeMasterProgram,
+        case onLimit, failoverOrder, minimumLeft, maxSwitches, verifyTasks, reviewTasks = "autoReviewTasks", answerFromMemory, autoHelper, critiquePlans = "autoCritiquePlans", forgeMasterProgram,
              forgeMasterModel, dailyWakeLimit, queue, queueStartsAt, queueActive, queueParallel
     }
 
@@ -82,6 +85,7 @@ public struct OverseerSettings: Codable, Hashable, Sendable {
         verifyTasks = try c.decodeIfPresent(Bool.self, forKey: .verifyTasks) ?? d.verifyTasks
         reviewTasks = try c.decodeIfPresent(Bool.self, forKey: .reviewTasks) ?? d.reviewTasks
         answerFromMemory = try c.decodeIfPresent(Bool.self, forKey: .answerFromMemory) ?? d.answerFromMemory
+        autoHelper = try c.decodeIfPresent(Bool.self, forKey: .autoHelper) ?? d.autoHelper
         critiquePlans = try c.decodeIfPresent(Bool.self, forKey: .critiquePlans) ?? d.critiquePlans
         forgeMasterProgram = try c.decodeIfPresent(String.self, forKey: .forgeMasterProgram) ?? d.forgeMasterProgram
         forgeMasterModel = try c.decodeIfPresent(String.self, forKey: .forgeMasterModel) ?? d.forgeMasterModel
@@ -528,5 +532,104 @@ public enum OverseerQueue {
     public static func next(hour: Int, minute: Int = 0, after now: Date, calendar: Calendar = .current) -> Date {
         let today = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: now) ?? now
         return today > now ? today : calendar.date(byAdding: .day, value: 1, to: today) ?? today
+    }
+}
+
+// MARK: Autonomous helper handoff (for Continue Automatically)
+
+/// When an auto-continuing plan task stops to ask a question, ask for a test/check, or wait for input that
+/// ForgeMaster cannot answer from memory alone, ForgeDeck hands the question to a helper agent with tools so it can
+/// run tests, verify behavior, make pragmatic engineering decisions, and reply to the waiting task autonomously.
+/// Hard-boundary human-only actions (secrets, logins, purchases, production deploys) are never auto-answered.
+public enum AutoHelper {
+    public static let maxRoundsPerRun = 3
+    public static let timeout: TimeInterval = 20 * 60
+
+    public enum Action: String, Codable, Hashable, Sendable {
+        case answer
+        case needsHuman = "needs_human"
+    }
+
+    public struct Report: Codable, Hashable, Sendable {
+        public var action: Action
+        public var text: String
+        public var summary: String
+
+        public init(action: Action, text: String, summary: String) {
+            self.action = action
+            self.text = text
+            self.summary = summary
+        }
+    }
+
+    private static let humanOnlyPhrases: [(phrase: String, reason: String)] = [
+        ("credit card", "involves a payment"),
+        ("billing", "involves billing"),
+        ("purchase", "involves a purchase"),
+        ("api key", "asks for an API key or secret"),
+        ("secret key", "asks for a secret"),
+        ("password", "asks for a password"),
+        ("2fa", "requires two-factor authentication"),
+        ("two-factor", "requires two-factor authentication"),
+        ("sign in to", "requires signing in"),
+        ("log in to", "requires logging in"),
+        ("deploy to production", "asks to deploy to production"),
+        ("publish to app store", "asks to publish a release"),
+        ("force push", "asks to force-push"),
+    ]
+
+    /// Fast pre-check: returns a reason when the question clearly requires the human (never hand off to a helper).
+    public static func requiresHuman(_ text: String) -> String? {
+        let lower = text.lowercased()
+        for item in humanOnlyPhrases where lower.contains(item.phrase) {
+            return item.reason
+        }
+        return nil
+    }
+
+    public static func reportRelativePath(plan: FeaturePlan, run: UUID, round: Int) -> String {
+        "\(PlanWorkspace.path(plan))/helper-\(String(run.uuidString.prefix(8)).lowercased())-\(round).json"
+    }
+
+    public static func readReport(plan: FeaturePlan, run: UUID, round: Int, folder: String) -> Report? {
+        guard let url = try? PlanWorkspace.safeURL(folder: folder, relative: reportRelativePath(plan: plan, run: run, round: round)),
+              let data = try? Data(contentsOf: url), data.count <= 64 * 1024,
+              let report = try? JSONCoding.decoder().decode(Report.self, from: data) else { return nil }
+        return report
+    }
+
+    public static func removeReport(plan: FeaturePlan, run: UUID, round: Int, folder: String) {
+        guard let url = try? PlanWorkspace.safeURL(folder: folder, relative: reportRelativePath(plan: plan, run: run, round: round)) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    public static func prompt(plan: FeaturePlan, step: FeaturePlan.Step, question: String, terminalTail: String,
+                              reportRelativePath: String, round: Int) -> String {
+        let clippedTail = String(terminalTail.suffix(2_500))
+        return """
+        An autonomous coding agent working on plan **\(plan.name)**, task **\(step.id) — \(step.title)** stopped and asked for input or verification (autonomous helper round \(round) of \(maxRoundsPerRun)).
+
+        **What it asked / why it stopped:**
+        \(question)
+
+        **Recent terminal output from the waiting agent:**
+        ```
+        \(clippedTail)
+        ```
+
+        Your job is to unblock it autonomously if safe:
+        1. **Hard safety boundary:** If this genuinely requires a human (a purchase/payment, logging into an account, providing a password/API key/secret, deploying to production, publishing a release, or destructive remote data changes), do NOT perform it. Write `{"action": "needs_human", "text": "", "summary": "<why the person must handle this>"}` to `\(reportRelativePath)` and exit.
+        2. **Test / check / verify requests:** If the agent asked you to test, verify, build, run a command, or check behavior, actually run those checks/tests in this checkout right now and observe the real output.
+        3. **Engineering / UX / implementation questions:** Inspect the repo, `git diff`, and `\(PlanWorkspace.path(plan))/decisions.md` if present, then give a clear, pragmatic decision so the agent can proceed without asking again.
+        4. Write `\(reportRelativePath)` (never git-add it) with:
+           `{"action": "answer", "text": "<concise direct answer and any test/check results, max 1200 chars>", "summary": "<one-line summary of what you checked or decided>"}`
+        5. Once `\(reportRelativePath)` is written, exit immediately.
+        """
+    }
+
+    public static func replyLine(_ report: Report, helper: String) -> String {
+        let clean = report.text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+        let clipped = clean.count > 1_200 ? String(clean.prefix(1_199)) + "…" : clean
+        return "\(Brand.name) helper (\(AgentCatalog.name(helper))) checked and replies: \(clipped) Carry on with the task and update your checkpoint when done."
     }
 }

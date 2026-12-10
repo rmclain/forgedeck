@@ -424,6 +424,10 @@ final class AppModel {
     /// The plan files of each product with a task running, as last seen by the overseer's tick.
     @ObservationIgnored var taskFileStamps: [UUID: [String: AgentFiles.Stamp]] = [:]
     @ObservationIgnored var reviewSessions: [UUID: ReviewRun] = [:]
+    /// Autonomous helper sessions answering/verifying a waiting auto-continue task.
+    @ObservationIgnored var helperSessions: [UUID: HelperRun] = [:]
+    /// How many autonomous helper rounds have already run for a given task run UUID.
+    @ObservationIgnored var helperRounds: [UUID: Int] = [:]
     /// Critic sessions, by session, with the plan each critiques.
     @ObservationIgnored var critiqueSessions: [UUID: UUID] = [:]
     @ObservationIgnored var lastStatusData: Data?

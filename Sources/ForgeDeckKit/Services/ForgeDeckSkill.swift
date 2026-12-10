@@ -165,9 +165,9 @@ public enum ForgeDeckSkill {
     /// `doctor` (which may reach SSH hosts) are left out, so those still ask.
     public static func allowedCommands(cli: String) -> [String] {
         let tool = cli.contains(" ") ? "\"\(cli)\"" : cli
-        let bare = ["find", "list", "usage", "agents", "alerts", "mcp", "audit", "terminal list"].map { "\(tool) \($0)" }
+        let bare = ["find", "list", "usage", "agents", "alerts", "attention", "git status", "mcp", "audit", "terminal list", "plan list --all"].map { "\(tool) \($0)" }
         let withArguments = ["find", "list", "context", "memory", "status", "links", "leads", "skills", "issue list", "plan list", "plan show", "plan check", "env check", "run check", "blueprint check",
-                             "agents", "usage", "alerts", "mcp", "releases", "audit", "actions list", "terminal list", "terminal tail"]
+                             "agents", "usage", "alerts", "attention", "git status", "mcp", "releases", "audit", "actions list", "terminal list", "terminal tail"]
             .map { "\(tool) \($0) *" }
         return (bare + withArguments + ["\(tool) ci * --brief"]).sorted()
     }

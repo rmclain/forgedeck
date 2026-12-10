@@ -184,9 +184,15 @@ public struct ForgeDeckMCPServer: Sendable {
              ], required: ["product"]),
              readOnly: true, idempotent: true),
         tool(name: "list_plans",
-             description: "List plans for a product with state, progress, and IDs.",
-             inputSchema: schema(properties: ["product": prop("string", "Product slug")], required: ["product"]),
+             description: "List plans for one product or across all active products (omit product to list all), optionally filtered by phase.",
+             inputSchema: schema(properties: [
+                "product": prop("string", "Optional product slug. Omit to list plans across every active product."),
+                "phase": prop("string", "Optional phase filter", enumValues: ["planning", "ready", "executing", "done"]),
+             ]),
              readOnly: true, idempotent: true),
+        tool(name: "get_attention",
+             description: "Portfolio-wide rollup of everything blocked, waiting on user, failed verification checks, unreadable checkpoints, ready plans, and open alerts.",
+             inputSchema: schema(properties: [:]), readOnly: true, idempotent: true),
         tool(name: "get_plan",
              description: "Inspect one plan in detail: steps, completion/skip state, verification & review gates, checkpoints, critique findings, and overseer notes.",
              inputSchema: schema(properties: [
@@ -258,10 +264,10 @@ public struct ForgeDeckMCPServer: Sendable {
              ], required: ["product", "plan_json"]),
              readOnly: false),
         tool(name: "control_plan",
-             description: "Control a plan's lifecycle in ForgeDeck: approve, start_task, pause, resume, restart, mark_done, send_back, critique, review, or set_auto_continue.",
+             description: "Control a plan's lifecycle in ForgeDeck: approve, start_task, pause, resume, restart, mark_done, send_back, critique, review, set_auto_continue, done, reopen, delete, or fix_checkpoint.",
              inputSchema: schema(properties: [
                 "product": prop("string", "Product slug"),
-                "action": prop("string", "Action to perform", enumValues: ["approve", "start_task", "pause", "resume", "restart", "mark_done", "send_back", "critique", "review", "set_auto_continue"]),
+                "action": prop("string", "Action to perform", enumValues: ["approve", "start_task", "pause", "resume", "restart", "mark_done", "send_back", "critique", "review", "set_auto_continue", "done", "reopen", "delete", "fix_checkpoint"]),
                 "plan": prop("string", "Optional plan ID prefix or name"),
                 "step": prop("string", "Optional step ID (for mark_done, send_back, review)"),
                 "agent": prop("string", "Optional agent program (for start_task, critique)"),
@@ -270,6 +276,30 @@ public struct ForgeDeckMCPServer: Sendable {
                 "review": prop("boolean", "Enable peer review on approve"),
                 "note": prop("string", "Optional note on approve"),
              ], required: ["product", "action"]),
+             readOnly: false),
+        tool(name: "edit_plan",
+             description: "Edit a plan's steps (add, edit, remove, move), accept/dismiss critique findings, or update plan config (auto_continue, review, on_limit).",
+             inputSchema: schema(properties: [
+                "product": prop("string", "Product slug"),
+                "action": prop("string", "Edit action", enumValues: ["add_step", "edit_step", "remove_step", "move_step", "accept_critique", "dismiss_critique", "config"]),
+                "plan": prop("string", "Optional plan ID prefix or name"),
+                "step": prop("string", "Step ID (for edit_step, remove_step, move_step)"),
+                "title": prop("string", "Step title (for add_step, edit_step)"),
+                "detail": prop("string", "Step detail (for add_step, edit_step)"),
+                "offset": prop("integer", "Move offset (-1 up, 1 down) for move_step"),
+                "finding": prop("integer", "1-based critique finding index (for accept_critique, dismiss_critique)"),
+                "auto_continue": prop("boolean", "For config"),
+                "review": prop("boolean", "For config"),
+                "on_limit": prop("string", "For config", enumValues: ["switch", "wait", "ask", "default"]),
+             ], required: ["product", "action"]),
+             readOnly: false),
+        tool(name: "sync_repos",
+             description: "Inspect dirty/ahead/behind real Git repos (status), fetch all (fetch), or start/stop agent-driven Git sync (sync/stop). Non-Git folders are always skipped.",
+             inputSchema: schema(properties: [
+                "action": prop("string", "Operation", enumValues: ["status", "fetch", "sync", "stop"]),
+                "product": prop("string", "Optional product slug (omit to sync all dirty/ahead/behind repos)"),
+                "skip_failing_ci": prop("boolean", "Skip repositories with failing CI"),
+             ], required: ["action"]),
              readOnly: false),
         tool(name: "control_queue",
              description: "Manage ForgeDeck's overnight plan queue: add, remove, start (now or at HH:MM), or stop.",
@@ -383,8 +413,17 @@ public struct ForgeDeckMCPServer: Sendable {
             return toolOK(r.stdout)
 
         case "list_plans":
-            guard let slug = args["product"]?.stringValue else { return toolError("Missing product") }
-            let r = await callCLI(["plan", "list", slug, "--json"])
+            if let slug = args["product"]?.stringValue, !slug.isEmpty {
+                let r = await callCLI(["plan", "list", slug, "--json"])
+                return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
+            }
+            var cliArgs = ["plan", "list", "--all", "--json"]
+            if let phase = args["phase"]?.stringValue, !phase.isEmpty { cliArgs += ["--phase", phase] }
+            let r = await callCLI(cliArgs)
+            return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
+
+        case "get_attention":
+            let r = await callCLI(["attention", "--json"])
             return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
 
         case "get_plan":
@@ -510,7 +549,53 @@ public struct ForgeDeckMCPServer: Sendable {
             }
             if let rev = args["review"]?.boolValue { params["review"] = .bool(rev) }
             if let note = args["note"]?.stringValue { params["note"] = .string(note) }
+            if action == "done" || action == "reopen" {
+                params["done"] = .bool(action == "done")
+                return toolFromIPC(callIPC("plan.done", params: params))
+            }
             return toolFromIPC(callIPC("plan.\(action)", params: params))
+
+        case "edit_plan":
+            guard let slug = args["product"]?.stringValue, let action = args["action"]?.stringValue else {
+                return toolError("Missing product or action")
+            }
+            var params: [String: JSONValue] = ["product": .string(slug)]
+            if let plan = args["plan"]?.stringValue { params["plan"] = .string(plan) }
+            if let step = args["step"]?.stringValue { params["step"] = .string(step) }
+            if let title = args["title"]?.stringValue { params["title"] = .string(title) }
+            if let detail = args["detail"]?.stringValue { params["detail"] = .string(detail) }
+            if let offset = args["offset"]?.intValue { params["offset"] = .int(offset) }
+            if let finding = args["finding"]?.intValue { params["finding"] = .int(finding) }
+            if let ac = args["auto_continue"]?.boolValue { params["autoContinue"] = .bool(ac) }
+            if let rev = args["review"]?.boolValue { params["review"] = .bool(rev) }
+            if let onLimit = args["on_limit"]?.stringValue { params["onLimit"] = .string(onLimit) }
+            let ipcMethod: String
+            switch action {
+            case "add_step": ipcMethod = "plan.step.add"
+            case "edit_step": ipcMethod = "plan.step.edit"
+            case "remove_step": ipcMethod = "plan.step.remove"
+            case "move_step": ipcMethod = "plan.step.move"
+            case "accept_critique": ipcMethod = "plan.critique.accept"
+            case "dismiss_critique": ipcMethod = "plan.critique.dismiss"
+            case "config": ipcMethod = "plan.config"
+            default: return toolError("Unknown edit_plan action: \(action)")
+            }
+            return toolFromIPC(callIPC(ipcMethod, params: params))
+
+        case "sync_repos":
+            guard let action = args["action"]?.stringValue else { return toolError("Missing action") }
+            if action == "status" {
+                let r = await callCLI(["git", "status", "--json"])
+                return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
+            }
+            if action == "fetch" {
+                return toolFromIPC(callIPC("git.fetch_all"))
+            }
+            var params: [String: JSONValue] = [:]
+            if action == "stop" { params["stop"] = .bool(true) }
+            if let slug = args["product"]?.stringValue { params["product"] = .string(slug) }
+            if let skipCI = args["skip_failing_ci"]?.boolValue { params["skipFailingCI"] = .bool(skipCI) }
+            return toolFromIPC(callIPC("git.sync", params: params))
 
         case "control_queue":
             guard let action = args["action"]?.stringValue else { return toolError("Missing action") }

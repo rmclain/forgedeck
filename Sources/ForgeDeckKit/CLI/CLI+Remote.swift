@@ -236,6 +236,22 @@ extension CLI {
     func planExtended(_ action: String, rest: [String], args: Arguments) -> Int32 {
         let asJSON = args.switches.contains("json")
         let source = args.flags["from"] == "remote" ? "remote" : "cli"
+        if action == "step" {
+            return planStep(rest: rest, args: args, source: source)
+        }
+        if action == "critique", let sub = rest.first, sub == "accept" || sub == "dismiss" {
+            let tail = Array(rest.dropFirst())
+            guard let portfolio = loadPortfolio(), let product = product(tail.first, in: portfolio) else { return CLIExit.failure }
+            let remaining = Array(tail.dropFirst())
+            guard let findingNum = remaining.last.flatMap(Int.init) else {
+                io.err("usage: \(Brand.cliName) plan critique \(sub) <product> [<plan id>] <finding-number>")
+                return CLIExit.usage
+            }
+            var params: [String: JSONValue] = ["product": .string(product.slug), "finding": .int(findingNum)]
+            if remaining.count >= 2 { params["plan"] = .string(remaining[0]) }
+            guard let response = requireApp("plan.critique.\(sub)", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+        }
         guard let portfolio = loadPortfolio(), let product = product(rest.first, in: portfolio) else { return CLIExit.failure }
         let planRef = rest.count > 1 ? rest[1] : nil
 
@@ -314,9 +330,287 @@ extension CLI {
             if rest.count > 2 { params["step"] = .string(rest[2]) }
             guard let response = requireApp("plan.send_back", params: params, source: source) else { return CLIExit.failure }
             return printIPC(response, asJSON: asJSON)
+        case "done", "reopen":
+            params["done"] = .bool(action == "done")
+            guard let response = requireApp("plan.done", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+        case "delete":
+            guard let response = requireApp("plan.delete", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+        case "config":
+            if args.switches.contains("auto-continue") { params["autoContinue"] = .bool(true) }
+            if args.switches.contains("no-auto-continue") { params["autoContinue"] = .bool(false) }
+            if args.switches.contains("review") { params["review"] = .bool(true) }
+            if args.switches.contains("no-review") { params["review"] = .bool(false) }
+            if let onLimit = args.flags["on-limit"] { params["onLimit"] = .string(onLimit) }
+            guard let response = requireApp("plan.config", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+        case "fix-checkpoint":
+            guard let response = requireApp("plan.fix_checkpoint", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
         default:
             return CLIExit.usage
         }
+    }
+
+    func planListAll(_ args: Arguments) -> Int32 {
+        guard let portfolio = loadPortfolio() else { return CLIExit.failure }
+        let phaseFilter = args.flags["phase"]?.lowercased()
+        struct PortfolioPlanRow: Encodable {
+            var product: String
+            var productName: String
+            var id: UUID
+            var shortID: String
+            var name: String
+            var phase: String
+            var done: Int
+            var steps: Int
+            var autoContinue: Bool
+            var unreviewedCritique: Int
+        }
+        var rows: [PortfolioPlanRow] = []
+        for product in portfolio.products where !product.isDemo && !product.isArchived {
+            for plan in product.plans ?? [] {
+                if let phaseFilter, plan.phase.rawValue != phaseFilter { continue }
+                let unreviewed = (plan.critique?.findings ?? []).filter { $0.used != true }.count
+                rows.append(PortfolioPlanRow(
+                    product: product.slug, productName: product.name, id: plan.id,
+                    shortID: String(plan.id.uuidString.prefix(8)).lowercased(),
+                    name: plan.name, phase: plan.phase.rawValue, done: plan.progress.done,
+                    steps: plan.progress.total, autoContinue: plan.autoContinue == true,
+                    unreviewedCritique: unreviewed
+                ))
+            }
+        }
+        if args.switches.contains("json") {
+            io.out(json(rows))
+            return CLIExit.ok
+        }
+        if rows.isEmpty {
+            io.out(phaseFilter.map { "No \($0) plans across the portfolio." } ?? "No plans across the portfolio.")
+            return CLIExit.ok
+        }
+        for row in rows {
+            let ac = row.autoContinue ? " · auto" : ""
+            let crit = row.unreviewedCritique > 0 ? " · \(row.unreviewedCritique) critique" : ""
+            io.out("\(row.product.padding(toLength: 18, withPad: " ", startingAt: 0))  \(row.shortID)  \(row.phase.padding(toLength: 10, withPad: " ", startingAt: 0))  \(row.done)/\(row.steps)  \(row.name)\(ac)\(crit)")
+        }
+        return CLIExit.ok
+    }
+
+    private func planStep(rest: [String], args: Arguments, source: String) -> Int32 {
+        let asJSON = args.switches.contains("json")
+        guard let sub = rest.first, ["add", "edit", "remove", "move"].contains(sub) else {
+            io.err("usage: \(Brand.cliName) plan step add|edit|remove|move <product> [<plan id>] …")
+            return CLIExit.usage
+        }
+        let tail = Array(rest.dropFirst())
+        guard let portfolio = loadPortfolio(), let product = product(tail.first, in: portfolio) else { return CLIExit.failure }
+        let rem = Array(tail.dropFirst())
+        var params: [String: JSONValue] = ["product": .string(product.slug)]
+        switch sub {
+        case "add":
+            let title = args.flags["title"] ?? (rem.count >= 2 ? rem[1] : rem.first) ?? ""
+            guard !title.isEmpty else {
+                io.err("usage: \(Brand.cliName) plan step add <product> [<plan id>] --title <text> [--detail <text>]")
+                return CLIExit.usage
+            }
+            if args.flags["title"] != nil, let planRef = rem.first { params["plan"] = .string(planRef) }
+            else if rem.count >= 2 { params["plan"] = .string(rem[0]) }
+            params["title"] = .string(title)
+            if let detail = args.flags["detail"] { params["detail"] = .string(detail) }
+            guard let response = requireApp("plan.step.add", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+        case "edit":
+            guard let stepID = rem.last else {
+                io.err("usage: \(Brand.cliName) plan step edit <product> [<plan id>] <step id> [--title <text>] [--detail <text>]")
+                return CLIExit.usage
+            }
+            if rem.count >= 2 { params["plan"] = .string(rem[0]) }
+            params["step"] = .string(stepID)
+            if let title = args.flags["title"] { params["title"] = .string(title) }
+            if let detail = args.flags["detail"] { params["detail"] = .string(detail) }
+            guard let response = requireApp("plan.step.edit", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+        case "remove":
+            guard let stepID = rem.last else {
+                io.err("usage: \(Brand.cliName) plan step remove <product> [<plan id>] <step id>")
+                return CLIExit.usage
+            }
+            if rem.count >= 2 { params["plan"] = .string(rem[0]) }
+            params["step"] = .string(stepID)
+            guard let response = requireApp("plan.step.remove", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+        case "move":
+            guard let stepID = rem.last else {
+                io.err("usage: \(Brand.cliName) plan step move <product> [<plan id>] <step id> --offset <-1|1>")
+                return CLIExit.usage
+            }
+            let offset = args.flags["offset"].flatMap(Int.init) ?? (args.switches.contains("up") ? -1 : args.switches.contains("down") ? 1 : 0)
+            guard offset != 0 else {
+                io.err("error: pass --offset -1 (up) or --offset 1 (down).")
+                return CLIExit.usage
+            }
+            if rem.count >= 2 { params["plan"] = .string(rem[0]) }
+            params["step"] = .string(stepID)
+            params["offset"] = .int(offset)
+            guard let response = requireApp("plan.step.move", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+        default:
+            return CLIExit.usage
+        }
+    }
+
+    // MARK: attention (portfolio-wide blocked / waiting / ready / alerts rollup)
+
+    func attentionCommand(_ args: Arguments) -> Int32 {
+        guard let portfolio = loadPortfolio() else { return CLIExit.failure }
+        let cache = store.loadCache()
+        let overseer = OverseerStatus.read(store.location)
+        let work = WorkStatus.make(portfolio: portfolio, overseer: overseer)
+
+        struct AttentionItem: Encodable {
+            var kind: String
+            var product: String
+            var title: String
+            var detail: String
+            var id: String?
+        }
+        var items: [AttentionItem] = []
+
+        // 1. Blocked / waiting / out-of-usage / idle tasks from live overseer
+        for plan in work.plans {
+            guard let state = plan.state else { continue }
+            let lower = state.lowercased()
+            if lower.contains("waiting") || lower.contains("blocked") || lower.contains("usage") || lower.contains("idle") || lower.contains("stopped") {
+                items.append(AttentionItem(kind: "task", product: plan.slug,
+                                           title: "\(plan.plan) · Task \(plan.stepID) (\(state))",
+                                           detail: plan.detail ?? state,
+                                           id: String(plan.planID.uuidString.prefix(8)).lowercased()))
+            }
+        }
+        // 2. Failed verification checks, unreadable checkpoints, ready plans, and unreviewed critiques
+        for product in portfolio.products where !product.isDemo && !product.isArchived {
+            let inspect = PlanWorkspace.inspect(product)
+            for prob in inspect.problems {
+                items.append(AttentionItem(kind: "checkpoint", product: product.slug,
+                                           title: "Unreadable checkpoint (task \(prob.task))",
+                                           detail: prob.problem,
+                                           id: String(prob.plan.uuidString.prefix(8)).lowercased()))
+            }
+            for plan in product.plans ?? [] {
+                if plan.phase == .ready {
+                    let findings = (plan.critique?.findings ?? []).filter { $0.used != true }.count
+                    items.append(AttentionItem(kind: "plan_ready", product: product.slug,
+                                               title: "Plan ready to review: \(plan.name)",
+                                               detail: "\(plan.steps.count) steps" + (findings > 0 ? " · \(findings) unreviewed critique findings" : ""),
+                                               id: String(plan.id.uuidString.prefix(8)).lowercased()))
+                } else if plan.phase == .executing {
+                    for step in plan.steps where step.gate?.verify == .failed {
+                        items.append(AttentionItem(kind: "check_failed", product: product.slug,
+                                                   title: "\(plan.name) · Task \(step.id) check failed",
+                                                   detail: step.gate?.verifySummary ?? "Verification check failed",
+                                                   id: String(plan.id.uuidString.prefix(8)).lowercased()))
+                    }
+                }
+            }
+        }
+        // 3. Open incidents needing attention
+        for incident in cache.incidents where incident.needsAttention() {
+            items.append(AttentionItem(kind: "alert", product: incident.productID.flatMap { portfolio.product(id: $0)?.slug } ?? "portfolio",
+                                       title: incident.title, detail: incident.detail,
+                                       id: String(incident.id.uuidString.prefix(8)).lowercased()))
+        }
+
+        if args.switches.contains("json") {
+            io.out(json(items))
+            return CLIExit.ok
+        }
+        if items.isEmpty {
+            io.out("Nothing blocked or waiting on you across the portfolio.")
+            return CLIExit.ok
+        }
+        for item in items {
+            let ref = item.id.map { " [\($0)]" } ?? ""
+            io.out("\(item.kind.padding(toLength: 12, withPad: " ", startingAt: 0))  \(item.product.padding(toLength: 16, withPad: " ", startingAt: 0))  \(item.title)\(ref)")
+            if !item.detail.isEmpty { io.out("              \(item.detail)") }
+        }
+        return CLIExit.ok
+    }
+
+    // MARK: git status | fetch | sync
+
+    func gitCommand(_ args: Arguments) -> Int32 {
+        let action = args.positional.first ?? "status"
+        let rest = Array(args.positional.dropFirst())
+        let asJSON = args.switches.contains("json")
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+
+        switch action {
+        case "status":
+            guard let portfolio = loadPortfolio() else { return CLIExit.failure }
+            let candidates = GitSync.candidates(in: portfolio, cache: store.loadCache())
+            if asJSON {
+                struct SyncRow: Encodable {
+                    var product: String; var checkout: String; var branch: String; var dirty: Int; var ahead: Int; var behind: Int; var stashes: Int; var ciFailing: Bool; var summary: String
+                }
+                let rows = candidates.map { SyncRow(product: $0.productSlug, checkout: $0.checkoutName, branch: $0.branch, dirty: $0.dirtyCount, ahead: $0.ahead, behind: $0.behind, stashes: $0.stashes, ciFailing: $0.ciFailing, summary: $0.summary) }
+                io.out(json(rows))
+                return CLIExit.ok
+            }
+            if candidates.isEmpty {
+                io.out("All real Git repositories are clean and up to date (non-repos skipped).")
+                return CLIExit.ok
+            }
+            for c in candidates {
+                let ci = c.ciFailing ? " [CI failing]" : ""
+                io.out("\(c.productSlug.padding(toLength: 18, withPad: " ", startingAt: 0))  \(c.branch.padding(toLength: 14, withPad: " ", startingAt: 0))  \(c.summary)\(ci)")
+            }
+            return CLIExit.ok
+
+        case "fetch":
+            guard let response = requireApp("git.fetch_all", source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+
+        case "sync":
+            var params: [String: JSONValue] = [:]
+            if args.switches.contains("stop") {
+                params["stop"] = .bool(true)
+            } else if let slug = rest.first, !args.switches.contains("all") {
+                params["product"] = .string(slug)
+            }
+            if args.switches.contains("skip-failing-ci") { params["skipFailingCI"] = .bool(true) }
+            guard let response = requireApp("git.sync", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+
+        default:
+            io.err("usage: \(Brand.cliName) git status [--json] | git fetch | git sync [<product> | --all] [--stop]")
+            return CLIExit.usage
+        }
+    }
+
+    // MARK: skills suggest / enable / disable
+
+    func skillsAction(_ action: String, rest: [String], args: Arguments) -> Int32 {
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+        let asJSON = args.switches.contains("json")
+        guard let slug = rest.first else {
+            io.err("usage: \(Brand.cliName) skills \(action) <product>" + (action == "suggest" ? " [--brief <text>]" : " <skill-id>"))
+            return CLIExit.usage
+        }
+        if action == "suggest" {
+            var params: [String: JSONValue] = ["product": .string(slug)]
+            if let brief = args.flags["brief"] { params["brief"] = .string(brief) }
+            guard let response = requireApp("skills.suggest", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
+        }
+        guard let skillID = rest.dropFirst().first else {
+            io.err("usage: \(Brand.cliName) skills \(action) <product> <skill-id>")
+            return CLIExit.usage
+        }
+        let params: [String: JSONValue] = ["product": .string(slug), "skill": .string(skillID), "active": .bool(action == "enable")]
+        guard let response = requireApp("skills.toggle", params: params, source: source) else { return CLIExit.failure }
+        return printIPC(response, asJSON: asJSON)
     }
 
     // MARK: issue done / reopen / plan

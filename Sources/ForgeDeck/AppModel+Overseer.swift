@@ -33,6 +33,20 @@ struct ReviewRun: Hashable {
     var reviewer: String
 }
 
+/// An autonomous helper agent session unblocking a waiting auto-continue task.
+struct HelperRun: Hashable {
+    var productID: UUID
+    var planID: UUID
+    var stepID: String
+    var taskRun: UUID
+    var taskSessionID: UUID
+    var taskProgram: String
+    var helper: String
+    var round: Int
+    var started: Date
+    var question: String
+}
+
 struct OverseerEvent: Identifiable, Hashable {
     let id = UUID()
     var at: Date
@@ -97,6 +111,7 @@ extension AppModel {
         observeTaskSessions(now)
         observeAgentSessions(now)
         await reactToStates(now)
+        checkAutoHelpers(now)
         checkReviews(now)
         checkCritiques(now)
         resumeWaitingTasks(now)
@@ -191,7 +206,7 @@ extension AppModel {
     /// terminal itself (its foreground program and the text on screen), so the agent never has to report in.
     private func observeAgentSessions(_ now: Date) {
         var seen = Set<UUID>()
-        for session in terminals.sessions where taskRuns[session.id] == nil && reviewSessions[session.id] == nil {
+        for session in terminals.sessions where taskRuns[session.id] == nil && reviewSessions[session.id] == nil && helperSessions[session.id] == nil {
             let id = session.id
             guard let program = SessionWatch.program(executable: session.launch.executable, foreground: session.isRunning ? session.foreground : nil) else { continue }
             let tail = String(session.text.suffix(4_000))
@@ -391,20 +406,43 @@ extension AppModel {
 
     private func answerIfKnown(_ run: TaskRun, question: String) async {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard overseerSettings.answerFromMemory, !question.isEmpty,
+        guard !question.isEmpty,
               overseerHandled.insert("answer-\(run.run)-\(question.hashValue)").inserted,
               let product = product(run.productID), let plan = plan(run.planID, in: product.id),
               let step = plan.steps.first(where: { $0.id == run.stepID }), let checkout = product.primaryCheckout else { return }
-        let decisionsURL = URL(fileURLWithPath: checkout.path).appending(path: PlanWorkspace.path(plan) + "/decisions.md")
-        let decisions = try? String(contentsOf: decisionsURL, encoding: .utf8)
-        let sources = ForgeMaster.sources(plan: plan, step: step, decisionsFile: decisions, product: product)
-        guard !sources.isEmpty,
-              let text = await runForgeMaster(ForgeMaster.answerPrompt(question: question, task: "\(step.id) — \(step.title)", sources: sources)) else { return }
-        guard let answer = ForgeMaster.parseAnswer(text, sources: sources) else {
-            overseerNote("ForgeMaster found no earlier decision that answers task \(step.id) of \(product.name). It waits on you.", product: product)
+
+        let autonomous = (plan.autoContinue == true || isQueued(plan.id)) && overseerSettings.autoHelper
+
+        if overseerSettings.answerFromMemory {
+            let decisionsURL = URL(fileURLWithPath: checkout.path).appending(path: PlanWorkspace.path(plan) + "/decisions.md")
+            let decisions = try? String(contentsOf: decisionsURL, encoding: .utf8)
+            let sources = ForgeMaster.sources(plan: plan, step: step, decisionsFile: decisions, product: product)
+            if !sources.isEmpty,
+               let text = await runForgeMaster(ForgeMaster.answerPrompt(question: question, task: "\(step.id) — \(step.title)", sources: sources)),
+               let answer = ForgeMaster.parseAnswer(text, sources: sources) {
+                let line = ForgeMaster.answerLine(answer)
+                deliverAnswer(line, to: run, plan: plan, product: product)
+                let short = question.count > 80 ? String(question.prefix(79)) + "…" : question
+                updatePlan(plan.id, in: product.id) { plan in
+                    guard let index = plan.steps.firstIndex(where: { $0.id == step.id }) else { return }
+                    plan.steps[index].overseerNotes = (plan.steps[index].overseerNotes ?? []) + ["Answered \u{201C}\(short)\u{201D} from \(answer.source): \(answer.text)"]
+                }
+                record("overseer.answer", product: product, detail: "task=\(step.id) source=\(answer.source)")
+                overseerNote("ForgeMaster answered task \(step.id) of \(product.name) from \(answer.source).", product: product)
+                show("ForgeMaster answered task \(step.id)'s question from \(answer.source).")
+                return
+            }
+        }
+
+        // For auto-continuing or queued plans, hand off to a helper agent to test/check/decide instead of stalling.
+        if autonomous {
+            startAutoHelper(run, plan: plan, step: step, product: product, checkout: checkout, question: question)
             return
         }
-        let line = ForgeMaster.answerLine(answer)
+        overseerNote("ForgeMaster found no earlier decision that answers task \(step.id) of \(product.name). It waits on you.", product: product)
+    }
+
+    private func deliverAnswer(_ line: String, to run: TaskRun, plan: FeaturePlan, product: Product) {
         if let session = terminals.sessions.first(where: { $0.id == run.sessionID }), session.isRunning {
             session.view.pasteText(line)
             Task {
@@ -414,14 +452,81 @@ extension AppModel {
         } else {
             startNextPlanTask(plan, in: product, note: line, program: run.program)
         }
-        let short = question.count > 80 ? String(question.prefix(79)) + "…" : question
-        updatePlan(plan.id, in: product.id) { plan in
-            guard let index = plan.steps.firstIndex(where: { $0.id == step.id }) else { return }
-            plan.steps[index].overseerNotes = (plan.steps[index].overseerNotes ?? []) + ["Answered \u{201C}\(short)\u{201D} from \(answer.source): \(answer.text)"]
+    }
+
+    private func startAutoHelper(_ run: TaskRun, plan: FeaturePlan, step: FeaturePlan.Step, product: Product, checkout: LocalCheckout, question: String) {
+        guard !Runtime.isAutomated else { return }
+        if let humanReason = AutoHelper.requiresHuman(question) {
+            overseerNote("Task \(step.id) of \(product.name) waits on you (\(humanReason)).", product: product)
+            return
         }
-        record("overseer.answer", product: product, detail: "task=\(step.id) source=\(answer.source)")
-        overseerNote("ForgeMaster answered task \(step.id) of \(product.name) from \(answer.source).", product: product)
-        show("ForgeMaster answered task \(step.id)'s question from \(answer.source).")
+        // Don't start a second helper while one is already active for this task run.
+        guard !helperSessions.values.contains(where: { $0.taskRun == run.run }) else { return }
+        let used = helperRounds[run.run] ?? 0
+        guard used < AutoHelper.maxRoundsPerRun else {
+            overseerNote("Task \(step.id) of \(product.name) already used \(used) autonomous helper rounds. It waits on you.", product: product)
+            return
+        }
+        let installed = Set(AgentCatalog.installed().map(\.program))
+        // Prefer another agent with headroom; fall back to the same agent if only one is installed.
+        let helperProgram = AgentHeadroom.pick(order: overseerSettings.order, excluding: [run.program], installed: installed, usage: usage,
+                                               minimumLeft: overseerSettings.minimumLeft)?.program
+            ?? (installed.contains(run.program) ? run.program : installed.first)
+        guard let helperProgram else {
+            overseerNote("No agent available to help task \(step.id) of \(product.name). It waits on you.", product: product)
+            return
+        }
+        let round = used + 1
+        helperRounds[run.run] = round
+        let tail = terminals.sessions.first(where: { $0.id == run.sessionID }).map { Toolbox.stripANSI(String($0.text.suffix(4_000))) } ?? ""
+        let relPath = AutoHelper.reportRelativePath(plan: plan, run: run.run, round: round)
+        AutoHelper.removeReport(plan: plan, run: run.run, round: round, folder: checkout.path)
+        let prompt = AutoHelper.prompt(plan: plan, step: step, question: question, terminalTail: tail, reportRelativePath: relPath, round: round)
+        let selected = terminals.selected
+        let session = startSetupAgent(product, checkout: checkout, prompt: prompt, title: "Helper: Task \(step.id)", audit: "overseer.helper", program: helperProgram)
+        guard let session else { return }
+        if let selected, selected.id != session.id { terminals.select(selected) }
+        helperSessions[session.id] = HelperRun(productID: product.id, planID: plan.id, stepID: step.id, taskRun: run.run,
+                                               taskSessionID: run.sessionID, taskProgram: run.program, helper: helperProgram,
+                                               round: round, started: .now, question: question)
+        overseerNote("Handed task \(step.id) of \(product.name) to \(AgentCatalog.name(helperProgram)) to check/answer autonomously (round \(round)/\(AutoHelper.maxRoundsPerRun)).", product: product)
+    }
+
+    private func checkAutoHelpers(_ now: Date) {
+        for (sessionID, helper) in helperSessions {
+            guard let product = product(helper.productID), let plan = plan(helper.planID, in: product.id),
+                  let checkout = product.primaryCheckout else {
+                helperSessions[sessionID] = nil
+                continue
+            }
+            let report = AutoHelper.readReport(plan: plan, run: helper.taskRun, round: helper.round, folder: checkout.path)
+            let live = terminals.sessions.first { $0.id == sessionID }
+            let age = now.timeIntervalSince(helper.started)
+            let ended = (live == nil || live?.isRunning == false) && age > 10
+            guard report != nil || ended || age > AutoHelper.timeout else { continue }
+
+            AutoHelper.removeReport(plan: plan, run: helper.taskRun, round: helper.round, folder: checkout.path)
+            if let live { terminals.close(live) }
+            helperSessions[sessionID] = nil
+
+            if let report, report.action == .answer, !report.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !Redactor.looksLikeSecret(report.text) {
+                let line = AutoHelper.replyLine(report, helper: helper.helper)
+                let fakeRun = TaskRun(productID: helper.productID, planID: helper.planID, stepID: helper.stepID,
+                                      program: helper.taskProgram, run: helper.taskRun, sessionID: helper.taskSessionID)
+                deliverAnswer(line, to: fakeRun, plan: plan, product: product)
+                updatePlan(plan.id, in: product.id) { plan in
+                    guard let index = plan.steps.firstIndex(where: { $0.id == helper.stepID }) else { return }
+                    plan.steps[index].overseerNotes = (plan.steps[index].overseerNotes ?? []) + ["\(AgentCatalog.name(helper.helper)) helper: \(report.summary)"]
+                }
+                record("overseer.helper.answered", product: product, detail: "task=\(helper.stepID) helper=\(helper.helper) round=\(helper.round)")
+                overseerNote("\(AgentCatalog.name(helper.helper)) unblocked task \(helper.stepID) of \(product.name): \(report.summary)", product: product)
+            } else {
+                let why = (report?.summary.isEmpty == false ? report!.summary : nil) ?? (age > AutoHelper.timeout ? "helper timed out" : "helper exited without an answer")
+                record("overseer.helper.human", product: product, detail: "task=\(helper.stepID) helper=\(helper.helper) round=\(helper.round)")
+                overseerNote("Task \(helper.stepID) of \(product.name) waits on you: \(why).", product: product)
+            }
+        }
     }
 
     /// Runs ForgeMaster once, within the daily limit. nil when it can't run or didn't answer.

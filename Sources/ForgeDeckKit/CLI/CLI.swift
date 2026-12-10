@@ -47,8 +47,8 @@ public enum CLIExit {
 }
 
 public struct CLI: Sendable {
-    public static let version = "0.24.0"
-    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "terminal", "alerts", "mcp", "releases", "audit", "refresh", "notes", "mcp-server", "help", "version"]
+    public static let version = "0.25.0"
+    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "terminal", "alerts", "attention", "git", "mcp", "releases", "audit", "refresh", "notes", "mcp-server", "help", "version"]
 
     public var store: PortfolioStore
     public var io: CLIOutput
@@ -108,9 +108,12 @@ public struct CLI: Sendable {
       \(Brand.cliName) issue done|reopen|plan <product> <id>...  (close, reopen, or start a plan from local issues)
       \(Brand.cliName) plan add <product> <file | -> [--brief <text>] [--agent <name>] [--json]  (a plan you wrote, ready to review in Plans)
       \(Brand.cliName) plan check <product> <file | ->  (checks a plan file and queues nothing)
-      \(Brand.cliName) plan list <product> [--json]  (the product's plans, their state and progress)
+      \(Brand.cliName) plan list [<product> | --all] [--phase ready|executing|done] [--json]  (plans, state, and progress)
       \(Brand.cliName) plan show <product> [<plan id>] [--json]  (steps, gates, checkpoints, critique findings)
-      \(Brand.cliName) plan critique|review|mark-done|send-back <product> [<plan id>] [<step id>]
+      \(Brand.cliName) plan step add|edit|remove|move <product> [<plan id>] ...  (edit plan steps)
+      \(Brand.cliName) plan critique|review|mark-done|send-back|done|reopen|delete|config|fix-checkpoint <product> ...
+      \(Brand.cliName) attention [--json]         (everything blocked, waiting, failed-check, ready for review, or alerting)
+      \(Brand.cliName) git status [--json] | git fetch | git sync [<product> | --all] [--stop]
       \(Brand.cliName) pack <product> [--related] [--checkout <name>]
       \(Brand.cliName) agent <product> [--agent claude|codex|opencode|gemini|agy] [--model <name>] [--print]
       \(Brand.cliName) usage [--json]             (AI tool usage and limits on this Mac)
@@ -282,7 +285,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief", "lines", "hours", "limit", "skip", "focus", "note"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief", "lines", "hours", "limit", "skip", "focus", "note", "phase", "title", "detail", "on-limit", "offset"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -315,6 +318,8 @@ public struct CLI: Sendable {
         case "request": return request(args)
         case "terminal": return terminal(args)
         case "alerts": return alerts(args)
+        case "attention": return attentionCommand(args)
+        case "git": return gitCommand(args)
         case "mcp": return mcp(args)
         case "releases": return releases(args)
         case "audit": return auditCommand(args)
@@ -673,6 +678,9 @@ public struct CLI: Sendable {
     }
 
     private func skills(_ args: Arguments) -> Int32 {
+        if let first = args.positional.first, ["suggest", "enable", "disable"].contains(first) {
+            return skillsAction(first, rest: Array(args.positional.dropFirst()), args: args)
+        }
         let checking = args.positional.first == "check"
         guard let portfolio = loadPortfolio(), let product = product(args.positional.dropFirst(checking ? 1 : 0).first, in: portfolio) else { return CLIExit.failure }
         if !checking {
@@ -1154,8 +1162,11 @@ public struct CLI: Sendable {
     /// Plans from the terminal: `add` queues one for the app, the only writer of portfolio.json; `check` only checks.
     private func plan(_ args: Arguments) -> Int32 {
         var positional = args.positional
-        if let first = positional.first, ["show", "critique", "review", "mark-done", "send-back"].contains(first) {
+        if let first = positional.first, ["show", "step", "critique", "review", "mark-done", "send-back", "done", "reopen", "delete", "config", "fix-checkpoint"].contains(first) {
             return planExtended(first, rest: Array(positional.dropFirst()), args: args)
+        }
+        if args.switches.contains("all"), (positional.first == "list" || positional.isEmpty) {
+            return planListAll(args)
         }
         let action = ["add", "check", "list"].contains(positional.first ?? "") ? positional.removeFirst() : "list"
         guard let portfolio = loadPortfolio(), let product = product(positional.first, in: portfolio) else { return CLIExit.failure }

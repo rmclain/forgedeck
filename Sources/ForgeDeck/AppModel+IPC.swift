@@ -323,6 +323,157 @@ extension AppModel {
             setAutoContinue(plan, enabled, in: product)
             return .success("Set auto-continue=\(enabled) on \"\(plan.name)\".")
 
+        case "plan.step.add":
+            guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
+            guard let plan = resolvePlan(p["plan"]?.stringValue, in: product, preferredPhases: [.ready, .executing]) else {
+                return .failure("\(product.name) has no matching editable plan.")
+            }
+            guard let title = p["title"]?.stringValue, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return .failure("Provide a step title.")
+            }
+            let detail = p["detail"]?.stringValue ?? ""
+            guard addPlanStep(plan, title: title, detail: detail, in: product) else {
+                return .failure("Could not add step to \"\(plan.name)\".")
+            }
+            return .success("Added step \"\(title)\" to \"\(plan.name)\".")
+
+        case "plan.step.edit":
+            guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
+            guard let plan = resolvePlan(p["plan"]?.stringValue, in: product, preferredPhases: [.ready, .executing]) else {
+                return .failure("\(product.name) has no matching editable plan.")
+            }
+            guard let stepID = p["step"]?.stringValue, let existing = plan.steps.first(where: { $0.id == stepID }) else {
+                return .failure("Provide a valid step id.")
+            }
+            let title = p["title"]?.stringValue ?? existing.title
+            let detail = p["detail"]?.stringValue ?? existing.detail ?? ""
+            guard editPlanStep(plan, step: stepID, title: title, detail: detail, in: product) else {
+                return .failure("Could not edit step \(stepID) in \"\(plan.name)\".")
+            }
+            return .success("Updated step \(stepID) in \"\(plan.name)\".")
+
+        case "plan.step.remove":
+            guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
+            guard let plan = resolvePlan(p["plan"]?.stringValue, in: product, preferredPhases: [.ready, .executing]) else {
+                return .failure("\(product.name) has no matching editable plan.")
+            }
+            guard let stepID = p["step"]?.stringValue, plan.steps.contains(where: { $0.id == stepID }) else {
+                return .failure("Provide a valid step id.")
+            }
+            guard plan.steps.count > 1 else { return .failure("Cannot remove the last remaining step.") }
+            removePlanStep(plan, step: stepID, in: product)
+            return .success("Removed step \(stepID) from \"\(plan.name)\".")
+
+        case "plan.step.move":
+            guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
+            guard let plan = resolvePlan(p["plan"]?.stringValue, in: product, preferredPhases: [.ready, .executing]) else {
+                return .failure("\(product.name) has no matching editable plan.")
+            }
+            guard let stepID = p["step"]?.stringValue, plan.steps.contains(where: { $0.id == stepID }) else {
+                return .failure("Provide a valid step id.")
+            }
+            let offset = p["offset"]?.intValue ?? 0
+            guard offset != 0 else { return .failure("Provide a non-zero offset (e.g. -1 or 1).") }
+            movePlanStep(plan, step: stepID, by: offset, in: product)
+            return .success("Moved step \(stepID) by \(offset) in \"\(plan.name)\".")
+
+        case "plan.critique.accept", "plan.critique.dismiss":
+            guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
+            guard let plan = resolvePlan(p["plan"]?.stringValue, in: product, preferredPhases: [.ready]) else {
+                return .failure("\(product.name) has no matching ready plan.")
+            }
+            guard let index = p["finding"]?.intValue else { return .failure("Provide 1-based finding index.") }
+            let zeroBased = index - 1
+            guard let findings = plan.critique?.findings, findings.indices.contains(zeroBased) else {
+                return .failure("Finding #\(index) does not exist on \"\(plan.name)\".")
+            }
+            if request.method == "plan.critique.accept" {
+                guard acceptCritique(plan, finding: zeroBased, in: product) else {
+                    return .failure("Finding #\(index) could not be applied (already used or note-only).")
+                }
+                return .success("Accepted critique finding #\(index) on \"\(plan.name)\".")
+            } else {
+                markCritique(plan, finding: zeroBased, in: product, audit: "dismiss")
+                return .success("Dismissed critique finding #\(index) on \"\(plan.name)\".")
+            }
+
+        case "plan.done":
+            guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
+            guard let plan = resolvePlan(p["plan"]?.stringValue, in: product, preferredPhases: [.executing, .ready, .done]) else {
+                return .failure("\(product.name) has no matching plan.")
+            }
+            let done = p["done"]?.boolValue ?? true
+            setPlanDone(plan, done, in: product)
+            return .success("Marked plan \"\(plan.name)\" \(done ? "done" : "open").")
+
+        case "plan.delete":
+            guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
+            guard let plan = resolvePlan(p["plan"]?.stringValue, in: product, preferredPhases: [.ready, .executing, .done]) else {
+                return .failure("\(product.name) has no matching plan.")
+            }
+            let name = plan.name
+            deletePlan(plan, from: product)
+            return .success("Deleted plan \"\(name)\" from \(product.name).")
+
+        case "plan.config":
+            guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
+            guard let plan = resolvePlan(p["plan"]?.stringValue, in: product, preferredPhases: [.executing, .ready]) else {
+                return .failure("\(product.name) has no matching plan.")
+            }
+            if let ac = p["autoContinue"]?.boolValue { setAutoContinue(plan, ac, in: product) }
+            if let rev = p["review"]?.boolValue { setPlanReview(plan, rev, in: product) }
+            if let onLimit = p["onLimit"]?.stringValue {
+                setPlanOnLimit(plan, onLimit.isEmpty || onLimit == "default" ? nil : onLimit, in: product)
+            }
+            return .success("Updated settings for plan \"\(plan.name)\".")
+
+        case "plan.fix_checkpoint":
+            guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
+            guard let plan = resolvePlan(p["plan"]?.stringValue, in: product, preferredPhases: [.executing]) else {
+                return .failure("\(product.name) has no executing plan.")
+            }
+            guard let problem = checkpointProblem(plan, in: product) else {
+                return .failure("No unreadable checkpoint found for \"\(plan.name)\".")
+            }
+            askAgentToFixCheckpoint(plan, in: product, problem: problem)
+            return .success("Asked the agent to fix task \(problem.task)'s checkpoint in \"\(plan.name)\".")
+
+        // MARK: Git Sync & Skills
+
+        case "git.fetch_all":
+            fetchAllGit()
+            return .success("Fetching all real Git repositories.")
+
+        case "git.sync":
+            if p["stop"]?.boolValue == true {
+                stopGitSync()
+                return .success("Stopped Git sync.")
+            }
+            let targets: [GitSyncTarget]
+            if let slug = p["product"]?.stringValue {
+                guard let product = requireRealProduct(slug) else { return .failure("Unknown or demo product.") }
+                targets = product.checkouts.compactMap { GitSync.target(for: product, checkout: $0, cache: cache) }
+                guard !targets.isEmpty else { return .failure("\(product.name) has no syncable Git repository (non-repos are skipped).") }
+            } else {
+                let skipCI = p["skipFailingCI"]?.boolValue ?? false
+                targets = gitSyncCandidates.filter { !skipCI || !$0.ciFailing }
+                guard !targets.isEmpty else { return .success("All real Git repositories are clean and up to date.") }
+            }
+            startGitSync(targets)
+            return .success("Started syncing \(targets.count) Git repositor\(targets.count == 1 ? "y" : "ies") (non-repos skipped).")
+
+        case "skills.suggest":
+            guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
+            suggestSkills(product, brief: p["brief"]?.stringValue)
+            return .success("Started skill suggestion agent for \(product.name).")
+
+        case "skills.toggle":
+            guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
+            guard let skillID = p["skill"]?.stringValue, !skillID.isEmpty else { return .failure("Provide a skill id.") }
+            let active = p["active"]?.boolValue ?? true
+            setSkill(skillID, active: active, in: product)
+            return .success("\(active ? "Enabled" : "Disabled") skill \"\(skillID)\" on \(product.name).")
+
         // MARK: Queue & Agent Switching
 
         case "queue.add":

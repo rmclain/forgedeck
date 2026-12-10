@@ -163,4 +163,50 @@ struct RemoteControlTests {
         let after = AgentFiles.fastStamps(product)
         #expect(AgentFiles.changed(from: before, to: after).contains(SkillSuggestions.relativePath))
     }
+
+    @Test("Portfolio plan list --all, attention rollup, git status, and AutoHelper safety & report")
+    func attentionPlanAllGitAndAutoHelper() async throws {
+        let (location, store, checkoutDir) = try makeTestStore()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+
+        // plan list --all --phase ready
+        let capAll = CapturedOutput()
+        let cli = CLI(store: store, io: capAll.output)
+        #expect(await cli.run(["plan", "list", "--all", "--phase", "ready"]) == CLIExit.ok)
+        #expect(capAll.stdout.contains("Dark Mode"))
+
+        // attention rollup surfaces the ready plan
+        let capAtt = CapturedOutput()
+        let cliAtt = CLI(store: store, io: capAtt.output)
+        #expect(await cliAtt.run(["attention", "--json"]) == CLIExit.ok)
+        #expect(capAtt.stdout.contains("plan_ready"))
+        #expect(capAtt.stdout.contains("Dark Mode"))
+
+        // git status skips non-repo checkout cleanly
+        let capGit = CapturedOutput()
+        let cliGit = CLI(store: store, io: capGit.output)
+        #expect(await cliGit.run(["git", "status"]) == CLIExit.ok)
+        #expect(capGit.stdout.contains("clean and up to date"))
+
+        // AutoHelper safety boundary & report round-trip
+        #expect(AutoHelper.requiresHuman("Please enter your API key to continue") != nil)
+        #expect(AutoHelper.requiresHuman("Should we deploy to production now?") != nil)
+        #expect(AutoHelper.requiresHuman("Can you run the unit tests and check if the build passes?") == nil)
+
+        let portfolio = try store.loadPortfolio()
+        let plan = try #require(portfolio.products[0].plans?.first)
+        let runID = UUID()
+        let rel = AutoHelper.reportRelativePath(plan: plan, run: runID, round: 1)
+        let reportURL = checkoutDir.appending(path: rel)
+        try FileManager.default.createDirectory(at: reportURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let report = AutoHelper.Report(action: .answer, text: "Ran swift test: all 720 tests passed.", summary: "Verified tests pass")
+        try JSONCoding.encoder(pretty: true).encode(report).write(to: reportURL)
+
+        let loaded = try #require(AutoHelper.readReport(plan: plan, run: runID, round: 1, folder: checkoutDir.path))
+        #expect(loaded.action == .answer)
+        #expect(AutoHelper.replyLine(loaded, helper: "codex").contains("Verified") == false)
+        #expect(AutoHelper.replyLine(loaded, helper: "codex").contains("720 tests passed"))
+        AutoHelper.removeReport(plan: plan, run: runID, round: 1, folder: checkoutDir.path)
+        #expect(AutoHelper.readReport(plan: plan, run: runID, round: 1, folder: checkoutDir.path) == nil)
+    }
 }
