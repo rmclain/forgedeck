@@ -755,7 +755,7 @@ final class AppModel {
     }
 
     private func agentFilesChanged(_ product: Product, _ changed: Set<String>) async {
-        let before = skillSuggestions(product).filter(\.isValid).count
+        let before = skillsToReview(product).count
         let hadBlueprint = blueprintFiles[product.id]?.isApprovable == true
         // Fast-path skills first so the Skills card updates immediately without waiting for PlanWorkspace.inspect.
         if changed.contains(SkillSuggestions.relativePath) {
@@ -772,7 +772,7 @@ final class AppModel {
             show("Run setup for \(product.name) is ready. Press Play to review it; it runs as soon as you save.")
         }
         guard changed.contains(SkillSuggestions.relativePath) else { return }
-        let after = skillSuggestions(product).filter(\.isValid).count
+        let after = skillsToReview(product).count
         if after > before {
             show("\(after) skill suggestion\(after == 1 ? "" : "s") for \(product.name), in Development › Skills")
         }

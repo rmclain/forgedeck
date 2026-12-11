@@ -42,7 +42,7 @@ extension AppModel {
         inputs.scaffoldRunning = genesisScaffolds[product.id]?.isRunning == true
         inputs.runToReview = runProposals(product).filter(\.isAddable).count
         inputs.environmentsToReview = environmentProposals(product).filter(\.isAddable).count
-        inputs.skillsToReview = skillSuggestions(product).filter(\.isValid).count
+        inputs.skillsToReview = skillsToReview(product).count
         return GenesisChecklist.make(product, inputs: inputs)
     }
 

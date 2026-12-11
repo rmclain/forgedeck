@@ -6,9 +6,18 @@ import SwiftUI
 // named in the agent's prompt.
 
 extension AppModel {
+    /// What the agent wrote in `.forgedeck/skills.json`, or the demo fixture.
+    func skillEntries(_ product: Product) -> [ProposedSkill] {
+        product.isDemo ? DemoFixtures.skillSuggestions(for: product) : (skillFiles[product.id]?.entries ?? [])
+    }
+
     func skillSuggestions(_ product: Product) -> [SkillSuggestion] {
-        let entries = product.isDemo ? DemoFixtures.skillSuggestions(for: product) : (skillFiles[product.id]?.entries ?? [])
-        return SkillSuggestions.suggestions(for: product, entries: entries)
+        SkillSuggestions.suggestions(for: product, entries: skillEntries(product))
+    }
+
+    /// Suggestions that still wait for review: the banner, the tab count, and project setup read this.
+    func skillsToReview(_ product: Product) -> [SkillSuggestion] {
+        SkillSuggestions.toReview(for: product, entries: skillEntries(product))
     }
 
     /// Reads `claude plugin list --json`. Without Claude Code the list stays empty.
@@ -102,7 +111,9 @@ extension AppModel {
 
     /// Adds it to the product's skills, active.
     func choose(_ entry: ProposedSkill, for product: Product) {
+        let entries = skillEntries(product)
         update(product.id) { product in
+            SkillSuggestions.markReviewed(&product, entries: entries)
             var skills = (product.agentSkills ?? []).filter { $0.id != entry.name }
             skills.append(entry.skill)
             product.agentSkills = skills
@@ -149,7 +160,9 @@ extension AppModel {
 
     /// Turns a suggestion down. Kept, so the agent does not suggest it again.
     func dismissSkill(_ entry: ProposedSkill, in product: Product) {
+        let entries = skillEntries(product)
         update(product.id) { product in
+            SkillSuggestions.markReviewed(&product, entries: entries)
             var skills = (product.agentSkills ?? []).filter { $0.id != entry.name }
             var skill = entry.skill
             skill.isActive = false

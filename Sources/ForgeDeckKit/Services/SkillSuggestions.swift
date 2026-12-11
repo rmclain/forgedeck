@@ -158,10 +158,23 @@ public enum SkillSuggestions {
         return SkillSuggestion(entry: entry, problems: problems)
     }
 
-    /// Suggestions not chosen or turned down yet.
+    /// Suggestions not chosen or turned down yet. A plugin chosen by its plugin name (Add Installed) counts as chosen.
     public static func suggestions(for product: Product, entries: [ProposedSkill]) -> [SkillSuggestion] {
         let known = Set((product.agentSkills ?? []).map(\.id))
-        return entries.filter { !known.contains($0.name) }.map(check)
+        return entries.filter { !known.contains($0.name) && !($0.plugin.map(known.contains) ?? false) }.map(check)
+    }
+
+    /// Suggestions still waiting for the person: valid, and not on the list the last time they chose or turned one down.
+    /// Choosing some skills reviews the whole list, so the ones left over stop asking for review.
+    public static func toReview(for product: Product, entries: [ProposedSkill]) -> [SkillSuggestion] {
+        let reviewed = Set(product.skillsReviewed ?? [])
+        return suggestions(for: product, entries: entries).filter { $0.isValid && !reviewed.contains($0.entry.name) }
+    }
+
+    /// Records every suggestion on the list as reviewed. Called when the person chooses or turns down a skill.
+    public static func markReviewed(_ product: inout Product, entries: [ProposedSkill]) {
+        guard !entries.isEmpty else { return }
+        product.skillsReviewed = Set(product.skillsReviewed ?? []).union(entries.map(\.name)).sorted()
     }
 
     /// Skills a session in the project loads: the project's own `.claude/skills` and `.agents/skills`, and the
