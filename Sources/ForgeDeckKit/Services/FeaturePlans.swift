@@ -432,7 +432,10 @@ public enum FeaturePlans {
     }
 
     /// Adds a step the person wrote, after `after` or at the end, or says why it can't be added.
-    public static func addStep(to plan: FeaturePlan, title: String, detail: String = "", after: String? = nil)
+    /// Adds a step: at the end, right after or before a step, or at a 1-based position (clamped to the plan).
+    /// Naming a step that is not in the plan is an error, never a silent append at the end.
+    public static func addStep(to plan: FeaturePlan, title: String, detail: String = "", after: String? = nil,
+                               before: String? = nil, position: Int? = nil)
         -> Result<FeaturePlan, EditProblem> {
         let title = title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
         let detail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -446,7 +449,18 @@ public enum FeaturePlans {
         var step = FeaturePlan.Step(id: id, title: String(title.prefix(maxTitle)), detail: detail.isEmpty ? nil : String(detail.prefix(maxDetail)))
         step.added = true
         var plan = plan
-        let index = after.flatMap { a in plan.steps.firstIndex { $0.id == a } }.map { $0 + 1 } ?? plan.steps.endIndex
+        let index: Int
+        if let after {
+            guard let found = plan.steps.firstIndex(where: { $0.id == after }) else { return .failure(.missing) }
+            index = found + 1
+        } else if let before {
+            guard let found = plan.steps.firstIndex(where: { $0.id == before }) else { return .failure(.missing) }
+            index = found
+        } else if let position {
+            index = min(max(position, 1), plan.steps.count + 1) - 1
+        } else {
+            index = plan.steps.endIndex
+        }
         plan.steps.insert(step, at: index)
         // A step added to a finished plan opens it again: the new step is work still to do.
         if plan.phase == .done { plan.phase = .executing; plan.doneAt = nil }
@@ -484,6 +498,16 @@ public enum FeaturePlans {
     }
 
     /// Moves a step up (-1) or down (+1). Nil when it's already at that end.
+    /// Moves a step to a 1-based position (clamped to the plan).
+    public static func moveStep(_ id: String, to position: Int, in plan: FeaturePlan) -> FeaturePlan? {
+        guard plan.phase == .ready || plan.phase == .executing,
+              let index = plan.steps.firstIndex(where: { $0.id == id }) else { return nil }
+        var plan = plan
+        let step = plan.steps.remove(at: index)
+        plan.steps.insert(step, at: min(max(position, 1), plan.steps.count + 1) - 1)
+        return plan
+    }
+
     public static func moveStep(_ id: String, by offset: Int, in plan: FeaturePlan) -> FeaturePlan? {
         guard plan.phase == .ready || plan.phase == .executing,
               let index = plan.steps.firstIndex(where: { $0.id == id }), plan.steps.indices.contains(index + offset) else { return nil }
@@ -559,7 +583,7 @@ public enum FeaturePlans {
                       + "Keep the prediction and choices to a few words each. Add up to \(maxChoices) other choices when there are real alternatives. Ask only what changes what gets built and what the code and brief don't settle; "
                       + "most steps need one or none.",
                   "   The person reviews it in \(Brand.name): unticks steps they don't want, adds notes, and answers or accepts each prediction. Each task gets the outcome.",
-                  "4. Then say the plan is ready in \(Brand.name) and stop. Until \(Brand.name) or the person gives the go-ahead, change no code and no file other than `\(relativePath)`.",
+                  "4. Then tell the person, in one line: \u{201C}The plan is ready to review: in \(Brand.name), press Review Plan in the banner at the top of the window (or open \(product.name) › Work › Needs you).\u{201D} and stop. Until \(Brand.name) or the person gives the go-ahead, change no code and no file other than `\(relativePath)`.",
                   "5. Stop after writing the plan. ForgeDeck will save approved task files and dispatch one task at a time with a checkpoint reporting contract. Do not start implementation from this planning session.",
                   "Do not push, deploy, or open, close, or comment on GitHub issues."]
         return lines.joined(separator: "\n")
@@ -610,7 +634,7 @@ public enum FeaturePlans {
         let relativePath = PlanWorkspace.path(plan) + "/proposal.json"
         let list = problems.prefix(5).map { $0.replacingOccurrences(of: "\n", with: " ") }.joined(separator: " ")
         return "\(Brand.name) can't show the plan \(plan.id.uuidString) yet: \(list) Fix `\(relativePath)` with the same plan ID, "
-            + "then say the plan is ready. Change no code."
+            + "then tell the person the plan is ready to review: in \(Brand.name), press Review Plan in the banner at the top of the window. Change no code."
     }
 
     /// One line, typed into the running terminal: what to change in the plan.

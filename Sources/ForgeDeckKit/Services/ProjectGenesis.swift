@@ -982,8 +982,8 @@ public enum GenesisPrompt {
            - variables are names and what they are for. Never a value, a key, or a token, anywhere in the file.
         4. Run `\(tool) blueprint check \(product.slug)` and fix every problem it prints.
         5. \(SkillSuggestions.planStep(product, cli: cli, installedSkills: installedSkills, installedPlugins: installedPlugins))
-        6. Tell me your recommendation and the skills you suggest in a few lines, then tell me to review the blueprint in \(Brand.name) \
-        (on \(product.name)'s Overview) and to choose skills under Project setup › Skills, so they are there for the build. \
+        6. Tell me your recommendation and the skills you suggest in a few lines, then tell me to review the blueprint with Review… in the \
+        Ready to review banner at the top of the \(Brand.name) window (or on \(product.name)'s Overview) and to choose skills under Project setup › Skills, so they are there for the build. \
         Then wait: don't build until \(Brand.name) or I tell you the plan is approved and which stack I chose.
 
         After I approve, build it like this:

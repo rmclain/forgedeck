@@ -64,14 +64,18 @@ public struct OverseerSettings: Codable, Hashable, Sendable {
     public var queueActive = false
     /// How many products the queue runs at once.
     public var queueParallel = 1
+    /// What each agent may do without asking when ForgeDeck starts it for hands-off work, by program. Missing: ask.
+    public var agentAccess: [String: String] = [:]
 
     public init() {}
+
+    public func access(for program: String) -> AgentAccess { agentAccess[program].flatMap(AgentAccess.init(rawValue:)) ?? .ask }
 
     public var limitAction: OnLimit { OnLimit(rawValue: onLimit) ?? .switchAgent }
 
     enum CodingKeys: String, CodingKey {
         case onLimit, failoverOrder, minimumLeft, maxSwitches, verifyTasks, reviewTasks = "autoReviewTasks", answerFromMemory, autoHelper, critiquePlans = "autoCritiquePlans", forgeMasterProgram,
-             forgeMasterModel, dailyWakeLimit, queue, queueStartsAt, queueActive, queueParallel
+             forgeMasterModel, dailyWakeLimit, queue, queueStartsAt, queueActive, queueParallel, agentAccess
     }
 
     /// Every key is optional, so settings written by an older or newer build still load.
@@ -94,6 +98,7 @@ public struct OverseerSettings: Codable, Hashable, Sendable {
         queueStartsAt = try c.decodeIfPresent(Date.self, forKey: .queueStartsAt)
         queueActive = try c.decodeIfPresent(Bool.self, forKey: .queueActive) ?? false
         queueParallel = min(4, max(1, try c.decodeIfPresent(Int.self, forKey: .queueParallel) ?? 1))
+        agentAccess = (try? c.decodeIfPresent([String: String].self, forKey: .agentAccess)) ?? [:]
     }
 
     /// The agents in failover order, with every known agent present once: one missing from the saved order goes last.

@@ -309,7 +309,7 @@ public enum RunSetup {
            - You may add a "Run Tests" command (no kind) when the project documents one, but don't run it.
            - Nothing that deploys, publishes, pushes, or touches a remote or production system.
         5. Run `\(tool) run check \(product.slug)` and fix what it prints.
-        6. Tell me in two lines how it launches, and that pressing Play in \(Brand.name) reviews it and runs it on Save.
+        6. Tell me in two lines how it launches, and that I review it with Review… in the Ready to review banner at the top of the \(Brand.name) window (or by pressing Play), which runs it on Save.
         """
     }
 }

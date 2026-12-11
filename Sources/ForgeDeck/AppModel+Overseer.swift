@@ -116,6 +116,7 @@ extension AppModel {
         checkCritiques(now)
         resumeWaitingTasks(now)
         runQueue(now)
+        saveTerminalLogs(now)
         writeOverseerStatus(now)
     }
 
@@ -1168,7 +1169,8 @@ extension AppModel {
                                task: row.isSession ? row.stepTitle : "\(row.stepID) — \(row.stepTitle)",
                                agent: row.program, state: row.state.title, detail: row.state.detail(now: now), since: row.since, agentLeft: row.left,
                                planID: row.planID, stepID: row.stepID.isEmpty ? nil : row.stepID,
-                               isReview: row.isReview ? true : nil, isSession: row.isSession ? true : nil)
+                               isReview: row.isReview ? true : nil, isSession: row.isSession ? true : nil,
+                               lastOutput: row.sessionID.flatMap { id in terminals.sessions.first { $0.id == id } }?.lastOutputAt)
         }
         let agents = AgentCatalog.installed().map(\.program)
         let usageRows = agents.map { OverseerStatus.Usage(agent: $0, left: AgentHeadroom.left($0, usage: usage, now: now),
