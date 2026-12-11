@@ -44,13 +44,16 @@ extension AppModel {
             show("Could not write the context file: \(error.localizedDescription)", isError: true)
             return nil
         }
-        let argv = bundle.command(program: url, model: portfolio.agentModel(for: product, program: program), message: prompt)
+        // Hands-off work: the agent gets the access chosen in Settings › Overseer, as flags for this session only.
+        let access = overseerSettings.access(for: program)
+        let argv = bundle.command(program: url, model: portfolio.agentModel(for: product, program: program), message: prompt, access: access)
         if terminalsInApp {
             guard var launch = TerminalLaunch.command(argv, kind: .agent, title: "\(title) · \(product.name)", in: checkout.path) else {
                 show("\(AgentCatalog.name(program)) could not be started.", isError: true)
                 return nil
             }
             launch.banner = bundle.banner(product: product.name, program: program)
+                + (access == .ask ? "" : "\u{1b}[2m   Access   \u{1b}[0m\(access.title) (Settings › Overseer), this session only\r\n\r\n")
             let session = terminals.open(launch, productID: product.id, checkoutID: checkout.id)
             session.onExit = { [weak self] _ in
                 guard let self else { return }
@@ -61,7 +64,7 @@ extension AppModel {
             }
             watchAgentFiles(product) { [weak session] in session?.isRunning == true }
             self.session(program, product: product, checkout: checkout, command: audit)
-            record(audit, product: product, detail: "agent=\(program) checkout=\(checkout.name)")
+            record(audit, product: product, detail: "agent=\(program) checkout=\(checkout.name) access=\(access.rawValue)")
             return session
         }
         Task {
@@ -69,7 +72,7 @@ extension AppModel {
             if outcome.didOpen {
                 session(program, product: product, checkout: checkout, command: audit)
                 watchAgentFiles(product) { true }
-                record(audit, product: product, detail: "agent=\(program) checkout=\(checkout.name) app=terminal")
+                record(audit, product: product, detail: "agent=\(program) checkout=\(checkout.name) app=terminal access=\(access.rawValue)")
             }
             report(outcome, success: "Started \(AgentCatalog.name(program)) for \(title.lowercased()) in \(product.name).")
         }

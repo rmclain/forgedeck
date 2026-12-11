@@ -281,6 +281,11 @@ extension AppModel {
 struct IssuesTab: View {
     @Environment(AppModel.self) private var model
     let product: Product
+    /// Inside the Work tab: titled Backlog, and the plans are shown by the Work tab instead.
+    var embedded = false
+    /// The row under the pointer: its Plan and Implement buttons show only there (or when selected), so the list
+    /// reads as a list. Both are also in each row's More menu.
+    @State private var hovered: UUID?
     private var draft: String { model.issueDrafts[product.id] ?? "" }
     private var draftBinding: Binding<String> {
         Binding(get: { model.issueDrafts[product.id] ?? "" }, set: { model.issueDrafts[product.id] = $0 })
@@ -302,7 +307,8 @@ struct IssuesTab: View {
         let agent = AgentCatalog.name(model.portfolio.agentProgram(for: product))
         VStack(alignment: .leading, spacing: Space.lg) {
             VStack(alignment: .leading, spacing: 0) {
-                CardHeader(title: "Issues", subtitle: "A to-do list for \(product.name). \(agent) asks about an item before it starts, and moves it to Done when it finishes.") {
+                CardHeader(title: embedded ? "Backlog" : "Issues",
+                           subtitle: embedded ? "What to build next. \(agent) asks about an item before it starts." : "A to-do list for \(product.name). \(agent) asks about an item before it starts, and moves it to Done when it finishes.") {
                     if product.isDemo { DemoBadge() }
                     SegmentedPill(options: [(false, "Open \(open.count + github.count)"), (true, "Done \(done.count)")], selection: $showDone, compact: true)
                 }
@@ -336,7 +342,7 @@ struct IssuesTab: View {
                 let stillOpen = ProductIssues.openOnGitHub(product, cache: model.cache)
                 if showDone, !stillOpen.isEmpty { closeOnGitHubRow(stillOpen) }
                 let plans = (product.plans ?? []).filter { ($0.phase == .done) == showDone }
-                if !plans.isEmpty { PlanRows(product: product, plans: showDone ? plans.reversed() : plans) }
+                if !plans.isEmpty, !embedded { PlanRows(product: product, plans: showDone ? plans.reversed() : plans) }
                 if !shown.isEmpty || (!showDone && !github.isEmpty) { bulkBar(shown, github: showDone ? [] : github, agent: agent) }
                 ForEach(shown) { issue in
                     if editingID == issue.id { editor(issue) } else { row(issue, agent: agent) }
@@ -399,7 +405,7 @@ struct IssuesTab: View {
                 Button("#\(number)") { if let url = issue.githubURL { model.openLink(url) } }
                     .buttonStyle(.kit(.link)).help("Open issue #\(number) on GitHub")
             }
-            if !issue.isDone {
+            if !issue.isDone, hovered == issue.id || model.selectedIssues.contains(issue.id) || !embedded {
                 Button("Plan") { model.planFeature(issue.notes.isEmpty ? issue.title : issue.title + "\n" + issue.notes, issue: issue, in: product) }
                     .buttonStyle(.kit(.ghost, compact: true)).fixedSize()
                     .disabled(product.isDemo || !product.hasLocal)
@@ -410,6 +416,12 @@ struct IssuesTab: View {
                     .help("Opens \(agent) in \(product.name) with this item. It reads the code and asks you about it before it changes anything.")
             }
             Menu {
+                if !issue.isDone {
+                    Button("Plan with \(agent)") { model.planFeature(issue.notes.isEmpty ? issue.title : issue.title + "\n" + issue.notes, issue: issue, in: product) }
+                        .disabled(!product.hasLocal)
+                    Button("Implement with \(agent)") { model.implementIssue(issue, in: product) }.disabled(!product.hasLocal)
+                    Divider()
+                }
                 Button("Edit") { startEditing(issue) }
                 if product.issuesToGitHub == true, issue.githubNumber == nil {
                     Button("Add to GitHub…") { model.copyIssueToGitHub(issue, in: product) }
@@ -423,6 +435,10 @@ struct IssuesTab: View {
                 .help("More for this item").accessibilityLabel("More for \(issue.title)")
         }
         .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside { hovered = issue.id } else if hovered == issue.id { hovered = nil }
+        }
         .hairlineAbove()
     }
 

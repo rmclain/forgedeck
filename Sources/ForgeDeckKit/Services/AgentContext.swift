@@ -571,7 +571,8 @@ public struct AgentContextBundle: Sendable, Equatable {
 
     /// The agent's command line, as an argument array. Claude Code gets related checkouts with --add-dir, its context folder by read rule, and the
     /// pointer with --append-system-prompt. Codex and OpenCode get the pointer as their first prompt.
-    public func command(program: URL, model: String? = nil, message: String? = nil) -> [String] {
-        AgentCatalog.command(program: program, folders: readableFolders, contextFolders: contextFolders, pointer: pointer, message: message, model: model, workingDirectory: workingDirectory)
+    public func command(program: URL, model: String? = nil, message: String? = nil, access: AgentAccess = .ask) -> [String] {
+        AgentCatalog.command(program: program, folders: readableFolders, contextFolders: contextFolders, pointer: pointer, message: message, model: model,
+                             workingDirectory: workingDirectory, access: access)
     }
 }

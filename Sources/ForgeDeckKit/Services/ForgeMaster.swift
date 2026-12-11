@@ -313,9 +313,13 @@ public struct OverseerStatus: Codable, Hashable, Sendable {
         /// A plan task's review, or an agent session outside any plan.
         public var isReview: Bool?
         public var isSession: Bool?
+        /// When the agent's terminal last printed anything. A state like Blocked can be old while the agent works on.
+        public var lastOutput: Date?
 
         public init(product: String, slug: String, plan: String?, task: String?, agent: String, state: String, detail: String,
-                    since: Date, agentLeft: Double?, planID: UUID? = nil, stepID: String? = nil, isReview: Bool? = nil, isSession: Bool? = nil) {
+                    since: Date, agentLeft: Double?, planID: UUID? = nil, stepID: String? = nil, isReview: Bool? = nil, isSession: Bool? = nil,
+                    lastOutput: Date? = nil) {
+            self.lastOutput = lastOutput
             self.planID = planID
             self.stepID = stepID
             self.isReview = isReview

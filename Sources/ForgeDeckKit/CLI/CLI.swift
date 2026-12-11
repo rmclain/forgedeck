@@ -110,7 +110,11 @@ public struct CLI: Sendable {
       \(Brand.cliName) plan check <product> <file | ->  (checks a plan file and queues nothing)
       \(Brand.cliName) plan list [<product> | --all] [--phase ready|executing|done] [--json]  (plans, state, and progress)
       \(Brand.cliName) plan show <product> [<plan id>] [--json]  (steps, gates, checkpoints, critique findings)
-      \(Brand.cliName) plan step add|edit|remove|move <product> [<plan id>] ...  (edit plan steps)
+      \(Brand.cliName) plan start <product> [<plan id>] [--auto-continue] [--force]  (approve a ready plan, or start the next task nothing runs)
+      \(Brand.cliName) plan step add <product> [<plan id>] --title <text> [--detail <text>] [--after <id> | --before <id> | --at <n>]
+      \(Brand.cliName) plan step move <product> [<plan id>] <step id> (--to <n> | --offset <-1|1>)
+      \(Brand.cliName) plan step edit|remove <product> [<plan id>] <step id> ...  (edit plan steps)
+      \(Brand.cliName) plan config <product> [<plan id>] [--auto-continue [on|off]] [--no-auto-continue] [--review|--no-review] [--on-limit switch|wait|ask|default]
       \(Brand.cliName) plan critique|review|mark-done|send-back|done|reopen|delete|config|fix-checkpoint <product> ...
       \(Brand.cliName) attention [--json]         (everything blocked, waiting, asking a question, failed-check, ready for review, or alerting)
       \(Brand.cliName) attention --wait [--timeout S] [--json]  (wait until something new needs you, up to S seconds, default 540)
@@ -120,8 +124,10 @@ public struct CLI: Sendable {
       \(Brand.cliName) agent <product> [--agent claude|codex|opencode|gemini|agy] [--model <name>] [--print]
       \(Brand.cliName) usage [--json]             (AI tool usage and limits on this Mac)
       \(Brand.cliName) agents [--json]            (plan tasks the app's agents are on, why any stopped, usage left, the queue)
+      \(Brand.cliName) agents access [<agent> ask|edits|auto|full] [--json]  (what each agent may do without asking in hands-off work)
       \(Brand.cliName) terminal list [<product>] [--json]  (live in-app terminals)
-      \(Brand.cliName) terminal tail <session id | product> [--lines N] [--json]  (recent terminal output)
+      \(Brand.cliName) terminal tail <session id | product> [--lines N] [--json]  (recent terminal output; the saved log when the app cannot answer)
+      \(Brand.cliName) terminal watch <session id | product> [--timeout S] [--json]  (follow output until it waits on you or ends)
       \(Brand.cliName) terminal send <session id | product> <text | --esc | --ctrl-c | --enter>
       \(Brand.cliName) terminal close <session id | product>
       \(Brand.cliName) alerts [--product <product>] [--all] [--json] | alerts ack|snooze <id> [--hours N]
@@ -290,7 +296,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief", "lines", "hours", "limit", "skip", "focus", "note", "phase", "title", "detail", "on-limit", "offset", "answer", "timeout"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief", "lines", "hours", "limit", "skip", "focus", "note", "phase", "title", "detail", "on-limit", "offset", "answer", "timeout", "after", "before", "at", "to"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -1009,6 +1015,7 @@ public struct CLI: Sendable {
 
     /// `issue add` queues an item for the app; `issue list` shows the list and anything still queued.
     private func agents(_ args: Arguments) -> Int32 {
+        if args.positional.first == "access" { return agentAccess(args) }
         guard let status = OverseerStatus.read(store.location) else {
             io.out("No agent status yet. \(Brand.name) writes it while it is open.")
             return CLIExit.ok
@@ -1163,12 +1170,28 @@ public struct CLI: Sendable {
         var done: Int
         var steps: Int
         var createdAt: Date
+        var shortID: String
+        var autoContinue: Bool
+        /// Files the plan names that are not in the checkout. Omitted when none.
+        var missingInputs: [String]?
+
+        init(id: UUID, name: String, state: String, done: Int, steps: Int, createdAt: Date, autoContinue: Bool = false, missingInputs: [String] = []) {
+            self.id = id
+            self.name = name
+            self.state = state
+            self.done = done
+            self.steps = steps
+            self.createdAt = createdAt
+            shortID = String(id.uuidString.prefix(8)).lowercased()
+            self.autoContinue = autoContinue
+            self.missingInputs = missingInputs.isEmpty ? nil : missingInputs
+        }
     }
 
     /// Plans from the terminal: `add` queues one for the app, the only writer of portfolio.json; `check` only checks.
     private func plan(_ args: Arguments) -> Int32 {
         var positional = args.positional
-        if let first = positional.first, ["show", "step", "critique", "review", "mark-done", "send-back", "done", "reopen", "delete", "config", "fix-checkpoint"].contains(first) {
+        if let first = positional.first, ["show", "start", "step", "critique", "review", "mark-done", "send-back", "done", "reopen", "delete", "config", "fix-checkpoint"].contains(first) {
             return planExtended(first, rest: Array(positional.dropFirst()), args: args)
         }
         if args.switches.contains("all"), (positional.first == "list" || positional.isEmpty) {
@@ -1187,7 +1210,10 @@ public struct CLI: Sendable {
                     case .executing: "building"
                     case .done: "done"
                     }
-                    return PlanRow(id: plan.id, name: plan.name, state: state, done: plan.progress.done, steps: plan.progress.total, createdAt: plan.createdAt)
+                    let missing = plan.phase == .ready || plan.phase == .executing
+                        ? PlanInputs.missing(in: plan, root: product.primaryCheckout?.path) : []
+                    return PlanRow(id: plan.id, name: plan.name, state: state, done: plan.progress.done, steps: plan.progress.total,
+                                   createdAt: plan.createdAt, autoContinue: plan.autoContinue == true, missingInputs: missing)
                 }
             if args.switches.contains("json") {
                 io.out(json(rows))
@@ -1195,7 +1221,9 @@ public struct CLI: Sendable {
                 io.out("\(product.name) has no plans yet.")
             } else {
                 for row in rows {
-                    io.out("\(row.state.padding(toLength: 15, withPad: " ", startingAt: 0))  \(row.name)  (\(row.done) of \(row.steps) steps)")
+                    let auto = row.autoContinue ? " · auto" : ""
+                    io.out("\(row.state.padding(toLength: 15, withPad: " ", startingAt: 0))  \(row.shortID)  \(row.name)  (\(row.done) of \(row.steps) steps\(auto))")
+                    if let missing = row.missingInputs { io.out("                 ! missing: " + missing.joined(separator: ", ")) }
                 }
             }
             return CLIExit.ok
@@ -1238,6 +1266,8 @@ public struct CLI: Sendable {
                    + "give this one another title, or change that plan in \(Brand.name).")
             return CLIExit.failure
         }
+        let missing = PlanInputs.missing(in: made, root: product.primaryCheckout?.path)
+        if !missing.isEmpty { io.err("warning: " + PlanInputs.message(missing, plan: made.name)) }
         if action == "check" {
             io.out("The plan is usable: \u{201C}\(made.name)\u{201D}, \(made.steps.count) step\(made.steps.count == 1 ? "" : "s"). Nothing was queued.")
             return CLIExit.ok
@@ -1250,7 +1280,8 @@ public struct CLI: Sendable {
         }
         exec.audit.record(AuditEvent(actor: "cli", action: "plan.add", product: product.slug, detail: "steps=\(made.steps.count)"))
         if args.switches.contains("json") {
-            io.out(json(PlanRow(id: made.id, name: made.name, state: "queued", done: 0, steps: made.steps.count, createdAt: made.createdAt)))
+            io.out(json(PlanRow(id: made.id, name: made.name, state: "queued", done: 0, steps: made.steps.count, createdAt: made.createdAt,
+                                missingInputs: missing)))
         } else {
             io.out("Added the plan \u{201C}\(made.name)\u{201D} (\(made.steps.count) step\(made.steps.count == 1 ? "" : "s")) to \(product.name)'s Plans, ready to review.")
             io.err("\(Brand.name) shows it under \(product.name) › Plans within a few seconds while it is open, or when it next starts. "

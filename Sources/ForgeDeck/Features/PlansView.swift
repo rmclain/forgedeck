@@ -198,7 +198,7 @@ extension AppModel {
             record("plan.ready", product: product, detail: "steps=\(plan.steps.count)")
         }
         let plan = result.ready[0]
-        show("The plan \u{201C}\(plan.name)\u{201D} is ready: \(plan.steps.count) steps. Review it in \(product.name)'s Plans.")
+        show("The plan \u{201C}\(plan.name)\u{201D} is ready: \(plan.steps.count) steps. Press Review Plan in the banner at the top, or open \(product.name) › Work.")
         // A plan's first version gets the experience critic; a revision keeps its critique until the person asks again.
         if overseerSettings.critiquePlans {
             for ready in result.ready where ready.critique == nil { startCritique(ready, in: self.product(productID) ?? product) }
@@ -313,13 +313,32 @@ extension AppModel {
     /// Adds a step the person wrote to a plan being reviewed or running. True when it was added.
     @discardableResult
     func addPlanStep(_ plan: FeaturePlan, title: String, detail: String, in product: Product) -> Bool {
-        guard !product.isDemo, let current = self.plan(plan.id, in: product.id) else { return false }
-        switch FeaturePlans.addStep(to: current, title: title, detail: detail) {
-        case .failure(let problem): show(problem.message, isError: true); return false
+        if case .success = addPlanStep(plan, title: title, detail: detail, after: nil, before: nil, position: nil, in: product) { return true }
+        return false
+    }
+
+    /// Adds a step at the end, after or before a step, or at a 1-based position. The new step's id, or why not.
+    func addPlanStep(_ plan: FeaturePlan, title: String, detail: String, after: String?, before: String?, position: Int?,
+                     in product: Product) -> Result<FeaturePlan.Step, FeaturePlans.EditProblem> {
+        guard !product.isDemo, let current = self.plan(plan.id, in: product.id) else { return .failure(.missing) }
+        switch FeaturePlans.addStep(to: current, title: title, detail: detail, after: after, before: before, position: position) {
+        case .failure(let problem):
+            show(problem.message, isError: true)
+            return .failure(problem)
         case .success(let edited):
             savePlanEdit(edited, in: product, audit: "plan.step.add")
-            return true
+            let added = edited.steps.first { step in !current.steps.contains { $0.id == step.id } }
+            return added.map { .success($0) } ?? .failure(.missing)
         }
+    }
+
+    /// Moves a step to a 1-based position. False when the plan or step is gone or not editable.
+    @discardableResult
+    func movePlanStep(_ plan: FeaturePlan, step: String, to position: Int, in product: Product) -> Bool {
+        guard !product.isDemo, let current = self.plan(plan.id, in: product.id),
+              let edited = FeaturePlans.moveStep(step, to: position, in: current) else { return false }
+        savePlanEdit(edited, in: product, audit: "plan.step.move")
+        return true
     }
 
     /// The person rewrites a step that hasn't finished. A running task's agent won't change it after this.
@@ -576,21 +595,72 @@ extension AppModel {
 
 /// The plans section of the Issues tab: open plans in the Open list, finished ones in the Done list.
 struct PlanRows: View {
+    /// `list`: one row per plan. `active`: a running plan as the main thing on the page, with what its agent is doing
+    /// now, the auto-continue switch next to the plan's main control, its terminal's last lines, and every task.
+    enum Style { case list, active }
+
     @Environment(AppModel.self) private var model
     let product: Product
     let plans: [FeaturePlan]
+    var style: Style = .list
+    /// The heading above the rows; nil for none.
+    var title: String? = "Plans"
     @State private var collapsed: Set<UUID> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: Space.sm) {
-                Text("Plans").kitType(.labelMedium, Ink.text2)
-                Text("\(plans.count)").kitType(.meta, Ink.text3)
+            if let title {
+                HStack(spacing: Space.sm) {
+                    Text(title).kitType(.labelMedium, Ink.text2)
+                    Text("\(plans.count)").kitType(.meta, Ink.text3)
+                }
+                .padding(.horizontal, Space.lg).padding(.vertical, Space.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .hairlineAbove()
             }
-            .padding(.horizontal, Space.lg).padding(.vertical, Space.sm)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .hairlineAbove()
             ForEach(plans) { row($0) }
+        }
+    }
+
+    /// What the running plan's agent is doing now, in one line: the task, the agent, its state, and when it last printed.
+    private func nowLine(_ plan: FeaturePlan) -> (text: String, tone: Tone) {
+        let chosen = plan.chosenSteps
+        guard let index = chosen.firstIndex(where: { !$0.isDone }) else { return ("Every task is done", .ok) }
+        let step = chosen[index]
+        var parts = ["Task \(index + 1) of \(chosen.count): \(step.title)"]
+        guard let running = model.runningTask(plan) else {
+            parts.append(plan.autoContinue == true ? "starting next" : "no agent running")
+            return (parts.joined(separator: " · "), plan.autoContinue == true ? .accent : .warn)
+        }
+        parts.append(AgentCatalog.name(running.run.program))
+        let state = model.agentStates[running.session.id]?.state
+        parts.append(state?.title ?? "Working")
+        if let last = running.session.lastOutputAt { parts.append("last output \(RelativeTime.compact(last, now: model.now)) ago") }
+        let tone: Tone = state?.needsPerson == true ? .warn : .accent
+        return (parts.joined(separator: " · "), tone)
+    }
+
+    /// The last few lines the running task's terminal printed, so the page shows the work without opening it.
+    @ViewBuilder private func terminalTail(_ plan: FeaturePlan) -> some View {
+        if let running = model.runningTask(plan) {
+            let lines = TerminalLog.clean(running.session.text).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.suffix(4)
+            if !lines.isEmpty {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        Text(line).kitType(.monoSmall, Ink.text2).lineLimit(1).truncationMode(.tail)
+                    }
+                    Button("Open Terminal") {
+                        model.terminals.select(running.session)
+                        model.terminals.isVisible = true
+                    }
+                    .buttonStyle(.kit(.link))
+                }
+                .padding(Space.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Ink.panel2, in: RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous))
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Latest output of task \(running.run.stepID)")
+            }
         }
     }
 
@@ -604,8 +674,13 @@ struct PlanRows: View {
                     Text(plan.name).kitType(.labelMedium, plan.phase == .done ? Ink.text3 : Ink.text).fixedSize(horizontal: false, vertical: true)
                     if let audit = plan.audit.flatMap(PlanReviewFocus.init(rawValue:)) { TagBadge(AuditPlans.title(audit)) }
                 }
-                if let summary = plan.summary, plan.phase != .planning { Text(summary).kitType(.meta, Ink.text2).lineLimit(2) }
-                Text(meta(plan)).kitType(.meta, Ink.text3)
+                if style == .active, plan.phase == .executing {
+                    let now = nowLine(plan)
+                    Text(now.text).kitType(.label, Ink.tone(now.tone)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    if let summary = plan.summary, plan.phase != .planning { Text(summary).kitType(.meta, Ink.text2).lineLimit(2) }
+                    Text(meta(plan)).kitType(.meta, Ink.text3)
+                }
                 if !problems.isEmpty {
                     HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
                         Text("The plan file has a problem: \(problems[0])")
@@ -624,11 +699,19 @@ struct PlanRows: View {
                             .help("Types the problem into the task's terminal so the agent rewrites its checkpoint")
                     }
                 }
+                if style == .active, plan.phase == .executing { terminalTail(plan).padding(.top, Space.xs) }
                 if plan.phase == .executing { tasks(plan) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { if plan.phase != .planning { model.sheet = .plan(productID: product.id, planID: plan.id) } }
+            if style == .active, plan.phase == .executing {
+                Toggle("Auto-continue", isOn: Binding(get: { plan.autoContinue == true },
+                                                      set: { model.setAutoContinue(plan, $0, in: product) }))
+                    .toggleStyle(.switch).controlSize(.small).kitType(.label, Ink.text2).fixedSize()
+                    .disabled(product.isDemo)
+                    .help("When a task reports completed, start the next one in a fresh session without asking. Stops at a blocked or unreadable checkpoint.")
+            }
             phaseControl(plan)
             Menu {
                 if plan.phase != .planning { Button("Open") { model.sheet = .plan(productID: product.id, planID: plan.id) } }
@@ -682,6 +765,8 @@ struct PlanRows: View {
             Button("Review Plan…") { model.sheet = .plan(productID: product.id, planID: plan.id) }
                 .buttonStyle(.kit(.secondary, compact: true)).fixedSize()
                 .help("Tick the steps to do, add notes, then execute, revise, or discard it")
+        case .executing where style == .active && model.runningTask(plan) != nil:
+            EmptyView()
         case .executing:
             Button("Start Next Task") { model.startNextPlanTask(plan, in: product) }
                 .buttonStyle(.kit(.secondary, compact: true))
@@ -694,10 +779,10 @@ struct PlanRows: View {
 
     /// The plan's tasks under its row, each with its status in words. The first one left to do is marked Next.
     @ViewBuilder private func tasks(_ plan: FeaturePlan) -> some View {
-        let open = !collapsed.contains(plan.id)
+        let open = style == .active || !collapsed.contains(plan.id)
         let next = plan.chosenSteps.first { !$0.isDone }?.id
         VStack(alignment: .leading, spacing: Space.xs) {
-            HStack(spacing: Space.lg) {
+            if style == .list { HStack(spacing: Space.lg) {
                 Button {
                     if open { collapsed.insert(plan.id) } else { collapsed.remove(plan.id) }
                 } label: {
@@ -712,7 +797,7 @@ struct PlanRows: View {
                                                                set: { model.setAutoContinue(plan, $0, in: product) }))
                     .toggleStyle(.checkbox).kitType(.meta, Ink.text2).disabled(product.isDemo)
                     .help("When a task reports completed, close its terminal and start the next task in a fresh session. A task paused with its context nearly full starts again in a fresh session. Stops at a blocked or unreadable checkpoint.")
-            }
+            } }
             if open {
                 ForEach(plan.steps) { step in
                     let status = taskStatus(step, in: plan, next: next)
@@ -1430,9 +1515,13 @@ struct PlanSheet: View {
 
 /// Feature briefs have their own workspace instead of sharing the short issue composer. Next to a brief, the tab offers
 /// audits as plans: a UI/UX review, a security audit, and for a game a gameplay review.
-struct PlansTab: View {
+/// A new plan from a feature brief, an audit, or a plan imported from a web conversation. Shown in the New Plan sheet
+/// from the Work tab, so the form is there when wanted and out of the way of the work in progress.
+struct PlanComposer: View {
     @Environment(AppModel.self) private var model
     let product: Product
+    /// Called once a plan was started or imported, to close the sheet.
+    var onStart: () -> Void = {}
 
     private var brief: String { model.planBriefDrafts[product.id] ?? "" }
     private var briefBinding: Binding<String> {
@@ -1452,31 +1541,19 @@ struct PlansTab: View {
         let kind = product.kind
         let choices: [(value: PlanReviewFocus?, label: String)] = [(nil, "Feature brief")] + AuditPlans.focuses(for: kind).map { ($0, AuditPlans.title($0)) }
         let audit = model.planType.flatMap { AuditPlans.focuses(for: kind).contains($0) ? $0 : nil }
-        VStack(alignment: .leading, spacing: Space.lg) {
-            // A new project's plan waits here while the person picks skills.
-            if (product.plans ?? []).contains(where: { $0.waitingForSkills == true }) { SkillsCard(product: product) }
-            SurfaceCard(padding: 0) {
-                VStack(alignment: .leading, spacing: Space.md) {
-                    CardHeader(title: "Plans", subtitle: "Start from a brief or an audit, review and edit the tasks, then build one task at a time.")
-                    SegmentedPill(options: choices, selection: Binding(get: { audit }, set: { model.planType = $0 })).fixedSize()
-                        .accessibilityLabel("Plan type")
-                    if let audit {
-                        Text(AuditPlans.summary(audit, kind: kind)).kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
-                        LabeledField(label: "Focus", hint: "Optional. A screen, a flow, or a worry to start from. Leave it empty to audit the whole product.") {
-                            KitField(placeholder: audit == .security ? "Payments and the admin area" : "Onboarding and the first session", text: focusBinding)
-                        }
-                        Button("Create Plan with \(agent)") { model.planAudit(audit, focus: focus, in: product); model.planFocusDrafts[product.id] = "" }
-                            .buttonStyle(.kit(.primary)).disabled(product.isDemo || !product.hasLocal)
-                            .help("\(agent) audits \(product.name) and writes a plan of fixes. You review and edit the steps before anything is built.")
-                    } else {
-                        briefEditor(agent: agent)
-                    }
-                }.padding(Space.lg)
-            }
-            if (product.plans ?? []).isEmpty {
-                Text("Your plans and task progress will appear here.").kitType(.label, Ink.text2)
+        VStack(alignment: .leading, spacing: Space.md) {
+            SegmentedPill(options: choices, selection: Binding(get: { audit }, set: { model.planType = $0 })).fixedSize()
+                .accessibilityLabel("Plan type")
+            if let audit {
+                Text(AuditPlans.summary(audit, kind: kind)).kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
+                LabeledField(label: "Focus", hint: "Optional. A screen, a flow, or a worry to start from. Leave it empty to audit the whole product.") {
+                    KitField(placeholder: audit == .security ? "Payments and the admin area" : "Onboarding and the first session", text: focusBinding)
+                }
+                Button("Create Plan with \(agent)") { model.planAudit(audit, focus: focus, in: product); model.planFocusDrafts[product.id] = ""; onStart() }
+                    .buttonStyle(.kit(.primary)).disabled(product.isDemo || !product.hasLocal)
+                    .help("\(agent) audits \(product.name) and writes a plan of fixes. You review and edit the steps before anything is built.")
             } else {
-                PlanRows(product: product, plans: (product.plans ?? []).reversed())
+                briefEditor(agent: agent)
             }
         }
     }
@@ -1526,6 +1603,7 @@ struct PlansTab: View {
                         if model.importFeaturePlan(brief: brief, json: importedPlan, product: product) {
                             model.planBriefDrafts[product.id] = ""
                             model.planImportDrafts[product.id] = ""
+                            onStart()
                         }
                     }
                         .buttonStyle(.kit(.secondary))
@@ -1537,6 +1615,7 @@ struct PlansTab: View {
         Button("Create Plan with \(agent)") {
             model.planFeature(brief, in: product)
             model.planBriefDrafts[product.id] = ""
+            onStart()
         }
         .buttonStyle(.kit(.primary)).disabled(invalidBrief)
     }

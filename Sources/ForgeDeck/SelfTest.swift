@@ -377,6 +377,13 @@ enum SelfTest {
         let first = model.terminals.open(echo, productID: nil, checkoutID: nil)
         check("a command runs in the in-app terminal and its output is on screen", await wait(5) { first.text.contains("forgedeck-pty-ok") }, first.text)
         check("the session records the exit code", await wait(5) { first.state == .exited(0) }, "\(first.state)")
+        first.refreshForeground()
+        check("a terminal records when it last printed", first.lastOutputAt != nil)
+        model.saveTerminalLogs(.now)
+        let saved = TerminalLog.find(String(first.id.uuidString.prefix(8)), location: model.store.location)
+        check("a terminal's output is saved where the command line reads it without the app",
+              saved.map { TerminalLog.read($0, lines: 20, location: model.store.location).lines.contains("forgedeck-pty-ok") } == true
+              && saved?.isRunning == false, saved.map { "\($0)" } ?? "no log")
 
         // A plain shell without the user's startup files, so the check does not depend on them.
         var shell = TerminalLaunch.shell(in: folder, title: "shell")
@@ -579,6 +586,50 @@ enum SelfTest {
         let edited = model.editPlanStep(ready, step: "4", title: "Docs page", detail: "Acceptance: it builds", in: model.product(product.id) ?? product)
         let step = model.plan(plan.id, in: product.id)?.steps.first { $0.id == "4" }
         check("the person edits a step's title and detail", edited && step?.title == "Docs page" && step?.detail == "Acceptance: it builds" && step?.editedByPerson == true)
+
+        // From away (the CLI and MCP go through the same IPC handlers): a step at a chosen place, settings read back,
+        // and a plan that names a file the checkout lacks is not started.
+        let short = String(plan.id.uuidString.prefix(8))
+        let first = model.dispatchIPC(IPCRequest(method: "plan.step.add", params: ["product": .string(product.slug), "plan": .string(short),
+                                                                                    "title": .string("Read the brief"), "position": .int(1)]))
+        let placed = model.plan(plan.id, in: product.id)?.steps
+        check("a step added from away goes where it was asked", first.ok && placed?.first?.title == "Read the brief"
+              && first.message?.contains("position 1 of 5") == true, first.message ?? first.error ?? "")
+        let nowhere = model.dispatchIPC(IPCRequest(method: "plan.step.add", params: ["product": .string(product.slug), "plan": .string(short),
+                                                                                      "title": .string("Lost"), "after": .string("99")]))
+        check("a step after one that is not there is refused, not put at the end", !nowhere.ok && model.plan(plan.id, in: product.id)?.steps.count == 5,
+              nowhere.error ?? "")
+        if let added = placed?.first { model.removePlanStep(model.plan(plan.id, in: product.id)!, step: added.id, in: model.product(product.id) ?? product) }
+        let unchanged = model.dispatchIPC(IPCRequest(method: "plan.config", params: ["product": .string(product.slug), "plan": .string(short)]))
+        check("plan config with nothing to change says so and shows the settings", unchanged.ok
+              && unchanged.message?.hasPrefix("Nothing changed") == true && unchanged.message?.contains("auto-continue off") == true, unchanged.message ?? "")
+        let on = model.dispatchIPC(IPCRequest(method: "plan.set_auto_continue", params: ["product": .string(product.slug), "plan": .string(short),
+                                                                                       "autoContinue": .bool(true)]))
+        check("auto-continue from away is read back after the change", on.ok && on.message?.contains("auto-continue on") == true
+              && model.plan(plan.id, in: product.id)?.autoContinue == true, on.message ?? on.error ?? "")
+        model.setAutoContinue(model.plan(plan.id, in: product.id)!, false, in: model.product(product.id) ?? product)
+        let originalRequest = model.plan(plan.id, in: product.id)!.request
+        model.updatePlan(plan.id, in: product.id) { $0.request = "Build it from the brief in docs/SELFTEST-BRIEF.md" }
+        let refused = model.dispatchIPC(IPCRequest(method: "plan.start", params: ["product": .string(product.slug), "plan": .string(short)]))
+        check("a plan that names a missing file is not started", !refused.ok && refused.error?.contains("docs/SELFTEST-BRIEF.md") == true
+              && model.plan(plan.id, in: product.id)?.phase == .ready, refused.error ?? "started")
+        model.updatePlan(plan.id, in: product.id) { $0.request = originalRequest }
+        check("a plan ready to review is listed for the banner, and Review Plan opens it on the Work tab",
+              model.plansToReview.contains { $0.plan.id == plan.id } && {
+                  model.reviewPlan(model.plan(plan.id, in: product.id)!, in: model.product(product.id) ?? product)
+                  defer { model.sheet = nil }
+                  if case .plan(_, let shown) = model.sheet { return shown == plan.id && model.productTab == .plans }
+                  return false
+              }())
+        let prompt = FeaturePlans.planPrompt(model.plan(plan.id, in: product.id)!, issue: nil, product: model.product(product.id) ?? product)
+        check("the planning agent is told to point the person at Review Plan", prompt.contains("press Review Plan in the banner"))
+        if let item = model.reviews.first(where: { $0.id == "plan-\(plan.id)" }) {
+            model.openReview(item)
+            let opened: Bool = if case .plan(_, let shown) = model.sheet { shown == plan.id } else { false }
+            model.sheet = nil
+            check("every review (plans, run setup, environments, blueprint, skills) is in one list that opens its sheet",
+                  opened && model.reviewCount(model.product(product.id) ?? product, tab: .plans) == 1)
+        } else { check("a ready plan is in the review list", false) }
 
         model.updatePlan(plan.id, in: product.id) { $0.phase = .executing; $0.steps[0].doneAt = .now }
         let running = model.plan(plan.id, in: product.id)!
