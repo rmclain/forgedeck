@@ -319,6 +319,9 @@ public struct Product: Codable, Identifiable, Hashable, Sendable {
     public var releaseChannels: [ReleaseChannel]?
     /// Claude Code plugins chosen for this product. Active ones are named in the agent's prompt. Optional so older files load.
     public var agentSkills: [AgentSkill]?
+    /// Skill suggestions on the list when the person last chose or turned one down. They stay on the Skills card but
+    /// no longer wait for review. Optional so older files load.
+    public var skillsReviewed: [String]?
     /// The Issues tab's to-do list. Optional, so products saved before it load unchanged.
     public var issues: [ProductIssue]?
     /// Lets items be copied to GitHub as issues. Off (nil) by default.

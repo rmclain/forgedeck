@@ -136,4 +136,31 @@ import Testing
         let product = try JSONDecoder().decode(Product.self, from: JSONSerialization.data(withJSONObject: json))
         #expect(product.agentSkills == nil)
     }
+
+    @Test func choosingSomeSkillsReviewsTheRestOfTheList() throws {
+        var product = Product(name: "Acme")
+        let first = ["design-review", "tester", "docs"].map { ProposedSkill(name: $0, repo: "example/skills") }
+        #expect(SkillSuggestions.toReview(for: product, entries: first).count == 3)
+
+        // Choosing one: the leftovers stay suggested on the card but no longer wait for review.
+        product.agentSkills = [first[0].skill]
+        SkillSuggestions.markReviewed(&product, entries: first)
+        #expect(SkillSuggestions.suggestions(for: product, entries: first).map(\.entry.name) == ["tester", "docs"])
+        #expect(SkillSuggestions.toReview(for: product, entries: first).isEmpty)
+
+        // A later suggestion the person has not seen asks again.
+        let later = first + [ProposedSkill(name: "perf", repo: "example/skills")]
+        #expect(SkillSuggestions.toReview(for: product, entries: later).map(\.entry.name) == ["perf"])
+
+        // Older files have no reviewed list and decode unchanged.
+        let data = try JSONEncoder().encode(Product(name: "Old"))
+        #expect(try JSONDecoder().decode(Product.self, from: data).skillsReviewed == nil)
+    }
+
+    @Test func aPluginChosenByItsPluginNameIsNotSuggestedAgain() {
+        var product = Product(name: "Acme")
+        let entry = ProposedSkill(name: "swift-review", plugin: "swift-reviewer", marketplace: "example/plugins")
+        product.agentSkills = [AgentSkill(id: "swift-reviewer", marketplace: "installed")]
+        #expect(SkillSuggestions.suggestions(for: product, entries: [entry]).isEmpty)
+    }
 }

@@ -47,7 +47,7 @@ extension AppModel {
                                         detail: "\(environments.count) change\(environments.count == 1 ? "" : "s") proposed", tab: .overview,
                                         isProduction: production))
             }
-            let skills = skillSuggestions(product).filter(\.isValid)
+            let skills = skillsToReview(product)
             if !skills.isEmpty {
                 items.append(ReviewItem(id: "skills-\(product.id)", kind: .skills, product: product, title: "Skills",
                                         detail: "\(skills.count) suggested", tab: .development))
