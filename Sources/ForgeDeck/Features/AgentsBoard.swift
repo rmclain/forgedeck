@@ -262,6 +262,19 @@ struct OverseerSettingsView: View {
             Text("Applies to plans set to Continue automatically and to queued plans. For others, the Agents card on Overview suggests it and waits for you. Before another agent takes over, \(Brand.name) commits the work so far as a WIP commit on the plan's own branch (never the default branch, never pushed, never files that look private).")
         }
         Section {
+            ForEach(AgentCatalog.all.filter { installed.contains($0.program) }) { spec in
+                if AgentCatalog.supportsAccess(spec.program) {
+                    Picker(spec.name, selection: accessBinding(spec.program)) {
+                        ForEach(AgentAccess.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                } else {
+                    LabeledContent(spec.name) { Text("Set in its own config").foregroundStyle(.secondary) }
+                }
+            }
+        } header: { Text("Permissions for hands-off work") } footer: {
+            Text("What each agent may do without stopping to ask, when \(Brand.name) starts it: plan tasks, helpers, reviews, and setup. \(Brand.name) passes the agent's own flags for that session only; nothing is written to the agent's config, and a terminal you open yourself still asks as usual. Accept edits: file changes go ahead, commands ask. Auto in the project: edits and commands go ahead, inside the agent's sandbox where it has one (Codex: workspace-write, never ask). Full access turns every prompt and sandbox off; use it only on a Mac and repositories you trust.")
+        }
+        Section {
             Toggle("Run the product's check command when a task reports done", isOn: binding(\.verifyTasks))
             Toggle("Review each finished task with another agent automatically", isOn: binding(\.reviewTasks))
             Toggle("Audit each new plan automatically, without asking", isOn: binding(\.critiquePlans))
@@ -289,6 +302,11 @@ struct OverseerSettingsView: View {
 
     private func binding<Value>(_ path: WritableKeyPath<OverseerSettings, Value>) -> Binding<Value> {
         Binding(get: { model.overseerSettings[keyPath: path] }, set: { model.overseerSettings[keyPath: path] = $0 })
+    }
+
+    private func accessBinding(_ program: String) -> Binding<AgentAccess> {
+        Binding(get: { model.overseerSettings.access(for: program) },
+                set: { model.setAgentAccess($0, for: program) })
     }
 
     private func move(_ program: String, by offset: Int) {

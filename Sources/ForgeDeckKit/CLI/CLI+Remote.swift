@@ -10,11 +10,12 @@ extension CLI {
     }
 
     private func requireApp(_ method: String, params: [String: JSONValue] = [:], source: String = "cli") -> IPCResponse? {
-        guard let response = callApp(method, params: params, source: source) else {
-            io.err("error: \(Brand.name) is not running (or its IPC socket is unavailable). Open \(Brand.name) first.")
+        switch RemoteIPC.send(IPCRequest(method: method, params: params.isEmpty ? nil : params, source: source), location: store.location) {
+        case .success(let response): return response
+        case .failure(let why):
+            io.err("error: " + why.message)
             return nil
         }
-        return response
     }
 
     private func printIPC(_ response: IPCResponse, asJSON: Bool) -> Int32 {
@@ -72,7 +73,7 @@ extension CLI {
         switch sub {
         case "approve":
             guard let slug = rest.first else {
-                io.err("usage: \(Brand.cliName) request approve <product> [<plan id>] [--skip id,...] [--answer <step>.<n>=<text>]... [--auto-continue] [--review]")
+                io.err("usage: \(Brand.cliName) request approve <product> [<plan id>] [--skip id,...] [--answer <step>.<n>=<text>]... [--auto-continue] [--review] [--force]")
                 return CLIExit.usage
             }
             var params: [String: JSONValue] = ["product": .string(slug)]
@@ -91,18 +92,21 @@ extension CLI {
             }
             if args.switches.contains("auto-continue") { params["autoContinue"] = .bool(true) }
             if args.switches.contains("review") { params["review"] = .bool(true) }
+            if args.switches.contains("force") { params["force"] = .bool(true) }
             if let note = args.flags["note"] { params["note"] = .string(note) }
             guard let response = requireApp("plan.approve", params: params, source: source) else { return CLIExit.failure }
             return printIPC(response, asJSON: asJSON)
 
         case "start-task":
             guard let slug = rest.first else {
-                io.err("usage: \(Brand.cliName) request start-task <product> [<plan id>] [--agent <name>]")
+                io.err("usage: \(Brand.cliName) request start-task <product> [<plan id>] [--agent <name>] [--auto-continue] [--force]")
                 return CLIExit.usage
             }
             var params: [String: JSONValue] = ["product": .string(slug)]
             if rest.count > 1 { params["plan"] = .string(rest[1]) }
             if let agent = args.flags["agent"] { params["agent"] = .string(agent) }
+            if args.switches.contains("auto-continue") { params["autoContinue"] = .bool(true) }
+            if args.switches.contains("force") { params["force"] = .bool(true) }
             guard let response = requireApp("plan.start_task", params: params, source: source) else { return CLIExit.failure }
             return printIPC(response, asJSON: asJSON)
 
@@ -156,8 +160,13 @@ extension CLI {
         switch action {
         case "list":
             var params: [String: JSONValue] = [:]
-            if let slug = rest.first ?? args.flags["product"] { params["product"] = .string(slug) }
-            guard let response = requireApp("terminal.list", params: params, source: source) else { return CLIExit.failure }
+            let slug = rest.first ?? args.flags["product"]
+            if let slug { params["product"] = .string(slug) }
+            let response: IPCResponse
+            switch RemoteIPC.send(IPCRequest(method: "terminal.list", params: params.isEmpty ? nil : params, source: source), location: store.location) {
+            case .success(let r): response = r
+            case .failure(let why): return terminalListFromLogs(product: slug, why: why, asJSON: asJSON)
+            }
             guard response.ok else { return printIPC(response, asJSON: asJSON) }
             if asJSON {
                 io.out(json(response.data ?? .array([])))
@@ -168,13 +177,15 @@ extension CLI {
                 io.out("No in-app terminals are open.")
                 return CLIExit.ok
             }
+            let now = Date.now
             for row in rows {
                 let sid = row["shortID"]?.stringValue ?? "?"
                 let state = row["state"]?.stringValue ?? "?"
                 let title = row["title"]?.stringValue ?? ""
                 let kind = row["kind"]?.stringValue ?? ""
                 let paused = row["isPaused"]?.boolValue == true ? " (paused)" : ""
-                io.out("\(sid)  \(state.padding(toLength: 14, withPad: " ", startingAt: 0))  \(kind.padding(toLength: 6, withPad: " ", startingAt: 0))  \(title)\(paused)")
+                let output = Self.isoDate(row["lastOutputAt"]?.stringValue).map { " · output \(RelativeTime.compact($0, now: now)) ago" } ?? ""
+                io.out("\(sid)  \(state.padding(toLength: 14, withPad: " ", startingAt: 0))  \(kind.padding(toLength: 6, withPad: " ", startingAt: 0))  \(title)\(paused)\(output)")
             }
             return CLIExit.ok
 
@@ -189,17 +200,36 @@ extension CLI {
                 "product": .string(target),
                 "lines": .int(lines),
             ]
-            guard let response = requireApp("terminal.tail", params: params, source: source) else { return CLIExit.failure }
-            guard response.ok else { return printIPC(response, asJSON: asJSON) }
+            let response: IPCResponse
+            switch RemoteIPC.send(IPCRequest(method: "terminal.tail", params: params, source: source), location: store.location) {
+            case .success(let r): response = r
+            case .failure(let why): return terminalTailFromLog(target, lines: lines, why: why, asJSON: asJSON)
+            }
+            // The app has no live terminal by that name: an ended one may still have its saved log.
+            guard response.ok else {
+                if TerminalLog.find(target, location: store.location) != nil {
+                    return terminalTailFromLog(target, lines: lines, why: nil, asJSON: asJSON)
+                }
+                return printIPC(response, asJSON: asJSON)
+            }
             if asJSON {
                 io.out(json(response.data ?? .null))
                 return CLIExit.ok
             }
             let title = response.data?["title"]?.stringValue ?? target
             let state = response.data?["state"]?.stringValue ?? ""
-            io.out("── \(title) (\(state)) ──")
+            let output = Self.isoDate(response.data?["lastOutputAt"]?.stringValue).map { " · last output \(RelativeTime.compact($0, now: .now)) ago" } ?? ""
+            io.out("── \(title) (\(state)\(output)) ──")
             io.out(response.data?["text"]?.stringValue ?? "")
             return CLIExit.ok
+
+        case "watch":
+            guard let target = rest.first else {
+                io.err("usage: \(Brand.cliName) terminal watch <session id | product> [--timeout S] [--json]")
+                return CLIExit.usage
+            }
+            let timeout = min(3_600, max(5, args.flags["timeout"].flatMap(Int.init) ?? 540))
+            return terminalWatch(target, timeout: TimeInterval(timeout), source: source, asJSON: asJSON)
 
         case "send":
             guard let target = rest.first else {
@@ -235,9 +265,151 @@ extension CLI {
             return printIPC(response, asJSON: asJSON)
 
         default:
-            io.err("usage: \(Brand.cliName) terminal list|tail|send|close …")
+            io.err("usage: \(Brand.cliName) terminal list|tail|watch|send|close …")
             return CLIExit.usage
         }
+    }
+
+    static func isoDate(_ text: String?) -> Date? {
+        guard let text else { return nil }
+        return ISO8601DateFormatter().date(from: text)
+    }
+
+    /// `terminal list` when the app cannot answer: the terminals it last saved, marked as such.
+    private func terminalListFromLogs(product: String?, why: RemoteIPC.Failure, asJSON: Bool) -> Int32 {
+        let saved = TerminalLog.list(store.location).filter { meta in
+            product.map { meta.productSlug?.lowercased() == $0.lowercased() } ?? true
+        }
+        if asJSON {
+            struct Saved: Encodable { var live: Bool; var reason: String; var terminals: [TerminalLog.Meta] }
+            io.out(json(Saved(live: false, reason: why.message, terminals: saved)))
+            return saved.isEmpty ? CLIExit.failure : CLIExit.ok
+        }
+        io.err("note: " + why.message)
+        guard !saved.isEmpty else {
+            io.err("error: no saved terminal logs either.")
+            return CLIExit.failure
+        }
+        io.out("Saved terminals (not live; as the app last wrote them):")
+        let now = Date.now
+        for meta in saved {
+            let output = meta.lastOutputAt.map { " · output \(RelativeTime.compact($0, now: now)) ago" } ?? ""
+            io.out("\(meta.shortID)  \(meta.state.padding(toLength: 14, withPad: " ", startingAt: 0))  \(meta.title)\(output) · saved \(RelativeTime.compact(meta.updatedAt, now: now)) ago")
+        }
+        return CLIExit.ok
+    }
+
+    /// `terminal tail` from the saved log: when the app cannot answer, or the terminal has ended.
+    private func terminalTailFromLog(_ target: String, lines: Int, why: RemoteIPC.Failure?, asJSON: Bool) -> Int32 {
+        guard let meta = TerminalLog.find(target, location: store.location) else {
+            if let why { io.err("error: " + why.message) }
+            io.err("error: no saved terminal log matches \"\(target)\".")
+            return CLIExit.failure
+        }
+        let entry = TerminalLog.read(meta, lines: min(TerminalLog.keepLines, max(1, lines)), location: store.location)
+        if asJSON {
+            struct Saved: Encodable { var live: Bool; var reason: String?; var terminal: TerminalLog.Meta; var text: String }
+            io.out(json(Saved(live: false, reason: why?.message, terminal: meta, text: entry.lines.joined(separator: "\n"))))
+            return CLIExit.ok
+        }
+        if let why { io.err("note: " + why.message + " Showing the saved log.") }
+        let now = Date.now
+        let output = meta.lastOutputAt.map { " · last output \(RelativeTime.compact($0, now: now)) ago" } ?? ""
+        io.out("── \(meta.title) (\(meta.state)\(output) · saved \(RelativeTime.compact(meta.updatedAt, now: now)) ago) ──")
+        io.out(entry.lines.joined(separator: "\n"))
+        return CLIExit.ok
+    }
+
+    /// Follows one terminal: prints what it adds, and stops when it waits on the person, ends, or the time is up.
+    /// Exit 0 when it stopped to wait on you or ended, 2 on timeout, 1 when it could not be read.
+    private func terminalWatch(_ target: String, timeout: TimeInterval, source: String, asJSON: Bool) -> Int32 {
+        let deadline = Date.now.addingTimeInterval(timeout)
+        var previous: [String] = []
+        var first = true
+        var misses = 0
+        struct Event: Encodable { var id: String; var title: String; var state: String; var lines: [String]; var ended: Bool; var needsPerson: Bool; var prompt: JSONValue? }
+        while Date.now < deadline {
+            let params: [String: JSONValue] = ["session": .string(target), "product": .string(target), "lines": .int(200)]
+            switch RemoteIPC.send(IPCRequest(method: "terminal.tail", params: params, source: source), location: store.location) {
+            case .failure(let why):
+                misses += 1
+                // A missed answer or two is the app being busy; keep going. Several in a row is a real problem.
+                if misses >= 5 {
+                    io.err("error: " + why.message)
+                    return CLIExit.failure
+                }
+            case .success(let response):
+                guard response.ok, let data = response.data else { return printIPC(response, asJSON: asJSON) }
+                misses = 0
+                let current = (data["text"]?.stringValue ?? "").split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+                let fresh = first ? Array(current.suffix(20)) : TerminalLog.newLines(previous: previous, current: current)
+                previous = current
+                let title = data["title"]?.stringValue ?? target
+                let state = data["state"]?.stringValue ?? ""
+                let ended = data["isRunning"]?.boolValue == false
+                let needsPerson = data["needsPerson"]?.boolValue == true
+                if asJSON {
+                    if !fresh.isEmpty || ended || needsPerson {
+                        let event = Event(id: data["shortID"]?.stringValue ?? "", title: title, state: state, lines: fresh,
+                                          ended: ended, needsPerson: needsPerson, prompt: data["prompt"])
+                        io.out(json(event))
+                    }
+                } else {
+                    if first { io.out("── watching \(title) (\(state)) · Ctrl-C to stop ──") }
+                    for line in fresh { io.out(line) }
+                }
+                first = false
+                if ended {
+                    if !asJSON { io.out("── \(title) ended (\(state)) ──") }
+                    return CLIExit.ok
+                }
+                if needsPerson {
+                    if !asJSON {
+                        io.out("── \(title) is waiting on you: \(state) ──")
+                        if let question = data["prompt"]?["question"]?.stringValue, !question.isEmpty { io.out("   " + question) }
+                        for choice in data["prompt"]?["choices"]?.arrayValue ?? [] {
+                            io.out("   \(choice["number"]?.intValue.map(String.init) ?? "?"). \(choice["label"]?.stringValue ?? "")")
+                        }
+                        io.out("   Answer with: \(Brand.cliName) reply \(data["shortID"]?.stringValue ?? target) <answer>")
+                    }
+                    return CLIExit.ok
+                }
+            }
+            Thread.sleep(forTimeInterval: 2)
+        }
+        if !asJSON { io.out("── stopped watching after \(Int(timeout)) seconds ──") }
+        return 2
+    }
+
+    /// `agents access`: list each agent's access for hands-off work, or set one. The app stores it.
+    func agentAccess(_ args: Arguments) -> Int32 {
+        let asJSON = args.switches.contains("json")
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+        let rest = Array(args.positional.dropFirst())
+        var params: [String: JSONValue] = [:]
+        if let agent = rest.first {
+            guard rest.count == 2 else {
+                io.err("usage: \(Brand.cliName) agents access [<agent> ask|edits|auto|full]")
+                return CLIExit.usage
+            }
+            params["agent"] = .string(agent)
+            params["access"] = .string(rest[1].lowercased())
+        }
+        guard let response = requireApp("agents.access", params: params, source: source) else { return CLIExit.failure }
+        guard response.ok else { return printIPC(response, asJSON: asJSON) }
+        if asJSON {
+            io.out(json(response.data ?? .array([])))
+            return CLIExit.ok
+        }
+        if let message = response.message { io.out(message) }
+        for row in response.data?.arrayValue ?? [] where row["installed"]?.boolValue == true {
+            let name = row["name"]?.stringValue ?? "?"
+            let access = row["access"]?.stringValue ?? "ask"
+            let flags = (row["flags"]?.stringArrayValue ?? []).joined(separator: " ")
+            let note = row["settable"]?.boolValue == false ? "  (set in its own config)" : flags.isEmpty ? "" : "  → \(flags)"
+            io.out("\(name.padding(toLength: 20, withPad: " ", startingAt: 0))  \(access)\(note)")
+        }
+        return CLIExit.ok
     }
 
     // MARK: plan extended
@@ -322,8 +494,24 @@ extension CLI {
         }
 
         var params: [String: JSONValue] = ["product": .string(product.slug)]
-        if let planRef { params["plan"] = .string(planRef) }
+        // `--auto-continue on` reads "on" as a plan id; take a trailing on/off as the switch's value instead.
+        var planArg = planRef
+        if let value = planRef.flatMap(Self.onOff) {
+            if args.switches.contains("auto-continue") { params["autoContinue"] = .bool(value); planArg = rest.count > 2 ? rest[2] : nil }
+            else if args.switches.contains("review") { params["review"] = .bool(value); planArg = rest.count > 2 ? rest[2] : nil }
+        }
+        if let planArg { params["plan"] = .string(planArg) }
         switch action {
+        case "start":
+            if params["autoContinue"] == nil {
+                if args.switches.contains("auto-continue") { params["autoContinue"] = .bool(true) }
+                if args.switches.contains("no-auto-continue") { params["autoContinue"] = .bool(false) }
+            }
+            if args.switches.contains("force") { params["force"] = .bool(true) }
+            if let agent = args.flags["agent"] { params["agent"] = .string(agent) }
+            if let note = args.flags["note"] { params["note"] = .string(note) }
+            guard let response = requireApp("plan.start", params: params, source: source) else { return CLIExit.failure }
+            return printIPC(response, asJSON: asJSON)
         case "critique":
             if let focus = args.flags["focus"] {
                 params["focuses"] = .array(focus.split(separator: ",").map { .string(String($0).trimmingCharacters(in: .whitespaces)) })
@@ -352,10 +540,14 @@ extension CLI {
             guard let response = requireApp("plan.delete", params: params, source: source) else { return CLIExit.failure }
             return printIPC(response, asJSON: asJSON)
         case "config":
-            if args.switches.contains("auto-continue") { params["autoContinue"] = .bool(true) }
-            if args.switches.contains("no-auto-continue") { params["autoContinue"] = .bool(false) }
-            if args.switches.contains("review") { params["review"] = .bool(true) }
-            if args.switches.contains("no-review") { params["review"] = .bool(false) }
+            if params["autoContinue"] == nil {
+                if args.switches.contains("auto-continue") { params["autoContinue"] = .bool(true) }
+                if args.switches.contains("no-auto-continue") { params["autoContinue"] = .bool(false) }
+            }
+            if params["review"] == nil {
+                if args.switches.contains("review") { params["review"] = .bool(true) }
+                if args.switches.contains("no-review") { params["review"] = .bool(false) }
+            }
             if let onLimit = args.flags["on-limit"] { params["onLimit"] = .string(onLimit) }
             guard let response = requireApp("plan.config", params: params, source: source) else { return CLIExit.failure }
             return printIPC(response, asJSON: asJSON)
@@ -364,6 +556,15 @@ extension CLI {
             return printIPC(response, asJSON: asJSON)
         default:
             return CLIExit.usage
+        }
+    }
+
+    /// on/off, true/false, yes/no as a Bool; nil for anything else.
+    static func onOff(_ text: String) -> Bool? {
+        switch text.lowercased() {
+        case "on", "true", "yes", "1": true
+        case "off", "false", "no", "0": false
+        default: nil
         }
     }
 
@@ -426,8 +627,22 @@ extension CLI {
         case "add":
             let title = args.flags["title"] ?? (rem.count >= 2 ? rem[1] : rem.first) ?? ""
             guard !title.isEmpty else {
-                io.err("usage: \(Brand.cliName) plan step add <product> [<plan id>] --title <text> [--detail <text>]")
+                io.err("usage: \(Brand.cliName) plan step add <product> [<plan id>] --title <text> [--detail <text>] [--after <step id> | --before <step id> | --at <position>]")
                 return CLIExit.usage
+            }
+            let places = [args.flags["after"], args.flags["before"], args.flags["at"]].compactMap { $0 }
+            guard places.count <= 1 else {
+                io.err("error: give one of --after, --before, or --at.")
+                return CLIExit.usage
+            }
+            if let after = args.flags["after"] { params["after"] = .string(after) }
+            if let before = args.flags["before"] { params["before"] = .string(before) }
+            if let at = args.flags["at"] {
+                guard let position = Int(at), position >= 1 else {
+                    io.err("error: --at takes a position from 1 (first).")
+                    return CLIExit.usage
+                }
+                params["position"] = .int(position)
             }
             if args.flags["title"] != nil, let planRef = rem.first { params["plan"] = .string(planRef) }
             else if rem.count >= 2 { params["plan"] = .string(rem[0]) }
@@ -457,17 +672,25 @@ extension CLI {
             return printIPC(response, asJSON: asJSON)
         case "move":
             guard let stepID = rem.last else {
-                io.err("usage: \(Brand.cliName) plan step move <product> [<plan id>] <step id> --offset <-1|1>")
-                return CLIExit.usage
-            }
-            let offset = args.flags["offset"].flatMap(Int.init) ?? (args.switches.contains("up") ? -1 : args.switches.contains("down") ? 1 : 0)
-            guard offset != 0 else {
-                io.err("error: pass --offset -1 (up) or --offset 1 (down).")
+                io.err("usage: \(Brand.cliName) plan step move <product> [<plan id>] <step id> (--to <position> | --offset <-1|1>)")
                 return CLIExit.usage
             }
             if rem.count >= 2 { params["plan"] = .string(rem[0]) }
             params["step"] = .string(stepID)
-            params["offset"] = .int(offset)
+            if let to = args.flags["to"] {
+                guard let position = Int(to), position >= 1 else {
+                    io.err("error: --to takes a position from 1 (first).")
+                    return CLIExit.usage
+                }
+                params["position"] = .int(position)
+            } else {
+                let offset = args.flags["offset"].flatMap(Int.init) ?? (args.switches.contains("up") ? -1 : args.switches.contains("down") ? 1 : 0)
+                guard offset != 0 else {
+                    io.err("error: pass --to <position>, or --offset -1 (up) or --offset 1 (down).")
+                    return CLIExit.usage
+                }
+                params["offset"] = .int(offset)
+            }
             guard let response = requireApp("plan.step.move", params: params, source: source) else { return CLIExit.failure }
             return printIPC(response, asJSON: asJSON)
         default:
@@ -502,7 +725,15 @@ extension CLI {
         var items: [AttentionItem] = []
 
         // 1. Agents in the app's terminals that are asking something or finished their turn. Only the running app sees them.
-        let terminals = callApp("terminal.list", source: source)
+        let listed = RemoteIPC.send(IPCRequest(method: "terminal.list", source: source), location: store.location)
+        let terminals = try? listed.get()
+        // Running but not answering is its own problem: nothing from away works until it answers again.
+        if case .failure(.noResponse(let why)) = listed {
+            items.append(AttentionItem(kind: "app_not_answering", product: "portfolio",
+                                       title: "\(Brand.name) is running but not answering (\(why))",
+                                       detail: "Live terminals, replies, and plan control from away fail until it answers. Saved terminal logs still read.",
+                                       reply: "\(Brand.cliName) terminal tail <product>   (reads the saved log)"))
+        }
         let rows = terminals?.ok == true ? (terminals?.data?.arrayValue ?? []) : []
         var answeredPlans = Set<String>()
         for row in rows where row["needsPerson"]?.boolValue == true && row["isForgeRemote"]?.boolValue != true {
@@ -520,15 +751,26 @@ extension CLI {
         }
 
         // 2. Blocked / waiting / out-of-usage / idle plan tasks from the overseer, unless a live terminal above already shows it.
+        //    An approved plan nothing runs, with auto-continue off, waits on the person too.
         for plan in work.plans {
-            guard let state = plan.state else { continue }
             let short = String(plan.planID.uuidString.prefix(8)).lowercased()
+            guard let state = plan.state else {
+                if work.live {
+                    items.append(AttentionItem(kind: "plan_idle", product: plan.slug,
+                                               title: "\(plan.plan) · approved, but no task is running",
+                                               detail: "Task \(plan.taskNumber)/\(plan.taskCount) is next. Auto-continue is \(plan.autoContinue ? "on" : "off").",
+                                               id: short,
+                                               reply: "\(Brand.cliName) plan start \(plan.slug) \(short) --auto-continue"))
+                }
+                continue
+            }
             let lower = state.lowercased()
             guard !(answeredPlans.contains(short) && lower.contains("waiting")) else { continue }
             if lower.contains("waiting") || lower.contains("blocked") || lower.contains("usage") || lower.contains("idle") || lower.contains("stopped") {
+                let output = WorkStatus.outputLine(state: state, since: plan.since, lastOutput: plan.lastOutput, now: .now)
                 items.append(AttentionItem(kind: "task", product: plan.slug,
                                            title: "\(plan.plan) · Task \(plan.stepID) (\(state))",
-                                           detail: plan.detail ?? state, id: short,
+                                           detail: (plan.detail ?? state) + (output.map { " · " + $0 } ?? ""), id: short,
                                            reply: lower.contains("waiting") ? "\(Brand.cliName) reply \(plan.slug) \"<answer>\"" : nil))
             }
         }
@@ -543,6 +785,14 @@ extension CLI {
             }
             for plan in product.plans ?? [] {
                 let short = String(plan.id.uuidString.prefix(8)).lowercased()
+                if plan.phase == .ready || plan.phase == .executing {
+                    let missing = PlanInputs.missing(in: plan, root: product.primaryCheckout?.path)
+                    if !missing.isEmpty {
+                        items.append(AttentionItem(kind: "missing_inputs", product: product.slug,
+                                                   title: "\(plan.name) · names files that are not there",
+                                                   detail: PlanInputs.message(missing, plan: plan.name), id: short))
+                    }
+                }
                 if plan.phase == .ready {
                     let findings = (plan.critique?.findings ?? []).filter { $0.used != true }.count
                     let questions = plan.steps.reduce(0) { $0 + ($1.questions ?? []).filter { $0.answer == nil }.count }

@@ -13,6 +13,7 @@ struct RootView: View {
                 TopBar()
                 if model.context == .production { ProductionBanner() }
                 if !model.isOnline { OfflineBanner() }
+                ReviewBanner()
                 content
                 if model.terminals.isVisible, !model.terminals.sessions.isEmpty { TerminalDock() }
             }
@@ -240,14 +241,23 @@ struct Sidebar: View {
                 }
                 // Live views from the Agents board. Computed, so they never change a product's own group.
                 let board = model.agentBoard
+                // Waiting on you: an agent that asks or stopped, or a plan ready to review.
                 let waiting = Set(board.filter { $0.state.needsPerson || $0.suggestion != nil }.map(\.productID))
+                    .union(model.reviews.compactMap { $0.product.map { Optional($0.id) } })
                 let working = Set(board.map(\.productID)).subtracting(waiting)
-                if !waiting.isEmpty { group("Waiting on you", model.activeProducts.filter { waiting.contains($0.id) }, isFavorites: true) }
-                if !working.isEmpty { group("Agents working", model.activeProducts.filter { working.contains($0.id) }, isFavorites: true) }
-                let favorites = model.activeProducts.filter(\.isFavorite)
+                // Each product shows once, in the first of these it belongs to: waiting on you, agents working,
+                // favorites, then its own group. Dragging a product to a group still moves it there.
+                let all = model.activeProducts
+                let waitingItems = all.filter { waiting.contains($0.id) }
+                let workingItems = all.filter { working.contains($0.id) }
+                let live = waiting.union(working)
+                let favorites = all.filter { $0.isFavorite && !live.contains($0.id) }
+                let above = live.union(favorites.map(\.id))
+                if !waitingItems.isEmpty { group("Waiting on you", waitingItems, isFavorites: true) }
+                if !workingItems.isEmpty { group("Agents working", workingItems, isFavorites: true) }
                 if !favorites.isEmpty { group("Favorites", favorites, isFavorites: true) }
                 ForEach(model.portfolio.groups, id: \.self) { name in
-                    let items = model.activeProducts.filter { $0.group == name }
+                    let items = all.filter { $0.group == name && !above.contains($0.id) }
                     if !items.isEmpty { group(name, items) }
                 }
             }
@@ -635,6 +645,49 @@ struct ProductionBanner: View {
         .background(Ink.prod.soft(0.11))
         .hairlineBelow(Ink.prod.opacity(0.28))
         .transition(.opacity)
+    }
+}
+
+/// Whatever an agent proposed that waits for the person (a plan, run setup for Play, a production environment, a
+/// blueprint, skills), on every page until it is reviewed or put off. "Ready to review in ForgeDeck" points here.
+struct ReviewBanner: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        // On a product's page, its own reviews come first.
+        let current: UUID? = if case .product(let id) = model.route { id } else { nil }
+        let all = model.reviews.filter { !model.reviewLater.contains($0.id) }
+        let waiting = all.filter { $0.product?.id == current && current != nil } + all.filter { $0.product?.id != current || current == nil }
+        if let first = waiting.first, model.sheet == nil {
+            let tone = first.isProduction ? Ink.prod : Ink.accent
+            HStack(spacing: Space.sm) {
+                Icon(.checklist, size: 12, weight: .semibold).foregroundStyle(tone)
+                Text("Ready to review").kitType(.labelStrong, first.isProduction ? Ink.prod : Ink.accentText)
+                Text(([first.title, first.product?.name, first.detail] as [String?]).compactMap { $0 }.joined(separator: " · "))
+                    .kitType(.label, Ink.text).lineLimit(1).truncationMode(.tail)
+                if waiting.count > 1 {
+                    Menu {
+                        ForEach(waiting.dropFirst()) { item in
+                            Button(([item.title, item.product?.name] as [String?]).compactMap { $0 }.joined(separator: " · ")) { model.openReview(item) }
+                        }
+                    } label: { Text("+\(waiting.count - 1) more") }
+                        .menuStyle(.button).buttonStyle(.kit(.link)).menuIndicator(.hidden).fixedSize()
+                        .accessibilityLabel("\(waiting.count - 1) more to review")
+                }
+                Spacer(minLength: Space.sm)
+                Button("Later") { model.reviewLater.insert(first.id) }
+                    .buttonStyle(.kit(.ghost, compact: true)).fixedSize()
+                    .help("Hide this until \(Brand.name) restarts. It stays on the product's page and under Waiting on you.")
+                Button("Review…") { model.openReview(first) }
+                    .buttonStyle(.kit(.secondary, compact: true)).fixedSize()
+                    .help("Open it, check what the agent proposed, and approve or change it")
+            }
+            .padding(.horizontal, Space.lg).frame(height: 36)
+            .background(tone.soft(0.1))
+            .hairlineBelow(tone.opacity(0.25))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Ready to review: \(first.title)\(first.product.map { ", " + $0.name } ?? "")")
+        }
     }
 }
 
