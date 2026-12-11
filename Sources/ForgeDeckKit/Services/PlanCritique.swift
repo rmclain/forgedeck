@@ -402,7 +402,7 @@ public enum PlanCritiques {
          {"focus":"\(focuses[0].rawValue)","severity":"minor","action":"edit","step":"3","title":"Step 3: also …","detail":"What step 3 misses","newTitle":"Step 3's title","newDetail":"Step 3's full new detail"},
          {"focus":"\(focuses[0].rawValue)","severity":"minor","action":"remove","step":"4","title":"Drop …","detail":"Why it does not belong"},
          {"focus":"\(focuses[0].rawValue)","severity":"minor","action":"note","step":"1","title":"…","detail":"The note for the agent running step 1"}]}
-        Then say the audit is ready in \(Brand.name) and stop. Do not push, deploy, or touch GitHub issues.
+        Then tell the person, in one line: "The audit is ready: in \(Brand.name), open the plan (Review Plan in the banner at the top of the window, or the product's Work tab) and accept or dismiss each finding." and stop. Do not push, deploy, or touch GitHub issues.
         """
     }
 

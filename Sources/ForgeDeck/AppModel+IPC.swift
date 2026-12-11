@@ -29,7 +29,7 @@ extension AppModel {
     }
 
     /// Dispatches one IPC request on the main actor. Uses a Task wrapper for async operations via `handleIPC`.
-    private func dispatchIPC(_ request: IPCRequest) -> IPCResponse {
+    func dispatchIPC(_ request: IPCRequest) -> IPCResponse {
         // Synchronous fast-path for all methods that don't need to await.
         let p = request.params ?? [:]
         let source = request.source ?? "cli"
@@ -89,6 +89,8 @@ extension AppModel {
                     "state": .string(stateLabel),
                     "exitCode": exitCode,
                     "startedAt": .string(ISO8601DateFormatter().string(from: session.startedAt)),
+                    "lastOutputAt": session.lastOutputAt.map { .string(ISO8601DateFormatter().string(from: $0)) } ?? .null,
+                    "agent": agentProgram(in: session).map(JSONValue.string) ?? .null,
                     "planID": taskRun.map { .string($0.planID.uuidString) } ?? .null,
                     "stepID": taskRun.map { .string($0.stepID) } ?? .null,
                     "needsPerson": .bool(needsPerson),
@@ -103,18 +105,22 @@ extension AppModel {
             guard let session = resolveTerminal(sessionRef: p["session"]?.stringValue, productRef: p["product"]?.stringValue) else {
                 return .failure("No matching terminal session found.")
             }
-            let stripped = Toolbox.stripANSI(session.text)
-            let allLines = stripped.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
-            let tail = Array(allLines.suffix(linesCount))
+            // Clean once (ANSI and trailing blanks off) and send the text once: a large reply is what used to be cut short.
+            let tail = Array(TerminalLog.clean(session.text).suffix(linesCount))
             let owner = session.productID.flatMap { self.product($0) }
+            let needsPerson = session.isRunning && agentStates[session.id]?.state.needsPerson == true
             return .success(data: .object([
                 "id": .string(session.id.uuidString),
+                "shortID": .string(String(session.id.uuidString.prefix(8)).lowercased()),
                 "title": .string(session.title),
                 "productSlug": owner.map { .string($0.slug) } ?? .null,
+                "agent": agentProgram(in: session).map(JSONValue.string) ?? .null,
                 "isRunning": .bool(session.isRunning),
                 "activity": .string(session.activity),
                 "state": .string(agentStates[session.id]?.state.title ?? (session.isRunning ? "running" : "ended")),
-                "lines": .array(tail.map(JSONValue.string)),
+                "needsPerson": .bool(needsPerson),
+                "prompt": needsPerson ? (AgentPrompt.read(session.text)?.jsonValue ?? .null) : .null,
+                "lastOutputAt": session.lastOutputAt.map { .string(ISO8601DateFormatter().string(from: $0)) } ?? .null,
                 "text": .string(tail.joined(separator: "\n")),
             ]))
 
@@ -182,6 +188,28 @@ extension AppModel {
 
         // MARK: Plan Control
 
+        case "agents.access":
+            // Read with no agent; set one agent's level with agent and access.
+            if let program = p["agent"]?.stringValue {
+                guard AgentCatalog.spec(program) != nil else { return .failure("Unknown agent \"\(program)\".") }
+                guard let raw = p["access"]?.stringValue else { return .failure("Give an access level: ask, edits, auto, or full.") }
+                guard let access = AgentAccess(rawValue: raw) else { return .failure("Access is ask, edits, auto, or full.") }
+                guard access == .ask || AgentCatalog.supportsAccess(program) else {
+                    return .failure("\(AgentCatalog.name(program)) takes its permissions only from its own config.")
+                }
+                setAgentAccess(access, for: program)
+            }
+            let settings = overseerSettings
+            let rows: [JSONValue] = AgentCatalog.all.map { spec in
+                .object(["agent": .string(spec.program), "name": .string(spec.name),
+                         "installed": .bool(ExecutableLocator.find(spec.program) != nil),
+                         "access": .string(settings.access(for: spec.program).rawValue),
+                         "settable": .bool(AgentCatalog.supportsAccess(spec.program)),
+                         "flags": .array(AgentCatalog.accessFlags(spec.program, settings.access(for: spec.program)).map(JSONValue.string))])
+            }
+            let message = p["agent"]?.stringValue.map { "\(AgentCatalog.name($0)) now runs hands-off work with: \(settings.access(for: $0).title)." }
+            return .success(message, data: .array(rows))
+
         case "plan.approve":
             guard let product = requireRealProduct(p["product"]?.stringValue) else {
                 return .failure("Unknown or demo product.")
@@ -209,11 +237,14 @@ extension AppModel {
             if answers.values.contains(where: Redactor.looksLikeSecret) {
                 return .failure("Refused: an answer looks like it contains a secret. Use the Secrets Vault.")
             }
+            if let refused = missingInputsRefusal(plan, in: product, force: p["force"]?.boolValue == true) { return refused }
             let existingNotes = Dictionary(uniqueKeysWithValues: plan.steps.compactMap { step in step.note.map { (step.id, $0) } })
             executePlan(plan.id, in: product, skipped: skipped, notes: existingNotes, note: note, answers: answers)
             record("plan.approve", product: product, detail: "plan=\(plan.id.uuidString.prefix(8)) answers=\(answers.count) source=\(source)")
-            return .success("Approved and started plan \"\(plan.name)\" in \(product.name).",
-                            data: .object(["planID": .string(plan.id.uuidString), "name": .string(plan.name)]))
+            guard self.plan(plan.id, in: product.id)?.phase == .executing else {
+                return .failure(lastError ?? "Plan \"\(plan.name)\" was not approved.")
+            }
+            return startOutcome(plan, in: product, verb: "Approved and started plan")
 
         case "plan.start_task":
             guard let product = requireRealProduct(p["product"]?.stringValue) else {
@@ -229,10 +260,44 @@ extension AppModel {
             if let agent, AgentCatalog.spec(agent) == nil {
                 return .failure("Unknown agent \"\(agent)\".")
             }
+            if let refused = missingInputsRefusal(plan, in: product, force: p["force"]?.boolValue == true) { return refused }
+            if let autoContinue = p["autoContinue"]?.boolValue { setAutoContinue(plan, autoContinue, in: product) }
             let inOpen = p["inOpenTerminal"]?.boolValue ?? false
             startNextPlanTask(plan, in: product, inOpenTerminal: inOpen, program: agent)
             record("plan.task.start", product: product, detail: "plan=\(plan.id.uuidString.prefix(8)) source=\(source)")
-            return .success("Started next task of \"\(plan.name)\" in \(product.name).")
+            return startOutcome(plan, in: product, verb: "Started the next task of")
+
+        case "plan.start":
+            // One verb from away: approve a ready plan, or start the next task of an approved one that nothing runs.
+            guard let product = requireRealProduct(p["product"]?.stringValue) else {
+                return .failure("Unknown or demo product.")
+            }
+            guard let plan = resolvePlan(p["plan"]?.stringValue, in: product, preferredPhases: [.executing, .ready]) else {
+                return .failure("\(product.name) has no plan that is ready or approved.")
+            }
+            let force = p["force"]?.boolValue == true
+            if let autoContinue = p["autoContinue"]?.boolValue { setAutoContinue(plan, autoContinue, in: product) }
+            switch plan.phase {
+            case .ready:
+                if let refused = missingInputsRefusal(plan, in: product, force: force) { return refused }
+                let notes = Dictionary(uniqueKeysWithValues: plan.steps.compactMap { step in step.note.map { (step.id, $0) } })
+                executePlan(plan.id, in: product, skipped: Set(plan.steps.filter(\.isSkipped).map(\.id)), notes: notes, note: p["note"]?.stringValue ?? "")
+                record("plan.approve", product: product, detail: "plan=\(plan.id.uuidString.prefix(8)) via=start source=\(source)")
+                return startOutcome(plan, in: product, verb: "Approved and started plan")
+            case .executing:
+                if let running = runningTask(plan) {
+                    return .success("\"\(plan.name)\" is already running task \(running.run.stepID) in terminal \(running.session.id.uuidString.prefix(8).lowercased()). "
+                                    + "Auto-continue is \(self.plan(plan.id, in: product.id)?.autoContinue == true ? "on" : "off").")
+                }
+                if let refused = missingInputsRefusal(plan, in: product, force: force) { return refused }
+                startNextPlanTask(plan, in: product, program: p["agent"]?.stringValue)
+                record("plan.task.start", product: product, detail: "plan=\(plan.id.uuidString.prefix(8)) via=start source=\(source)")
+                return startOutcome(plan, in: product, verb: "Started the next task of")
+            case .planning:
+                return .failure("Plan \"\(plan.name)\" is still being written. Start it once it is ready.")
+            case .done:
+                return .failure("Plan \"\(plan.name)\" is done. Reopen it or add a step first.")
+            }
 
         case "plan.pause":
             guard let product = requireRealProduct(p["product"]?.stringValue) else {
@@ -336,9 +401,9 @@ extension AppModel {
             guard let plan = resolvePlan(p["plan"]?.stringValue, in: product, preferredPhases: [.executing, .ready]) else {
                 return .failure("\(product.name) has no matching plan.")
             }
-            let enabled = p["enabled"]?.boolValue ?? true
+            let enabled = p["autoContinue"]?.boolValue ?? p["enabled"]?.boolValue ?? true
             setAutoContinue(plan, enabled, in: product)
-            return .success("Set auto-continue=\(enabled) on \"\(plan.name)\".")
+            return planSettingsReply(plan, in: product, prefix: "Auto-continue is now \(enabled ? "on" : "off") for")
 
         case "plan.step.add":
             guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
@@ -349,10 +414,22 @@ extension AppModel {
                 return .failure("Provide a step title.")
             }
             let detail = p["detail"]?.stringValue ?? ""
-            guard addPlanStep(plan, title: title, detail: detail, in: product) else {
-                return .failure("Could not add step to \"\(plan.name)\".")
+            let after = p["after"]?.stringValue, before = p["before"]?.stringValue, position = p["position"]?.intValue
+            guard [after != nil, before != nil, position != nil].filter({ $0 }).count <= 1 else {
+                return .failure("Give one of after, before, or position.")
             }
-            return .success("Added step \"\(title)\" to \"\(plan.name)\".")
+            switch addPlanStep(plan, title: title, detail: detail, after: after, before: before, position: position, in: product) {
+            case .failure(let problem):
+                let named = after ?? before
+                return .failure(problem == .missing && named != nil
+                    ? "\"\(plan.name)\" has no step \(named!). `\(Brand.cliName) plan show \(product.slug)` lists them."
+                    : problem.message)
+            case .success(let step):
+                let steps = self.plan(plan.id, in: product.id)?.steps ?? []
+                let place = (steps.firstIndex { $0.id == step.id } ?? steps.count - 1) + 1
+                return .success("Added step \(step.id) \"\(step.title)\" at position \(place) of \(steps.count) in \"\(plan.name)\".",
+                                data: .object(["step": .string(step.id), "position": .int(place)]))
+            }
 
         case "plan.step.edit":
             guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
@@ -389,9 +466,21 @@ extension AppModel {
             guard let stepID = p["step"]?.stringValue, plan.steps.contains(where: { $0.id == stepID }) else {
                 return .failure("Provide a valid step id.")
             }
+            if let position = p["position"]?.intValue {
+                guard movePlanStep(plan, step: stepID, to: position, in: product) else {
+                    return .failure("Could not move step \(stepID) in \"\(plan.name)\".")
+                }
+                let steps = self.plan(plan.id, in: product.id)?.steps ?? []
+                let place = (steps.firstIndex { $0.id == stepID } ?? 0) + 1
+                return .success("Moved step \(stepID) to position \(place) of \(steps.count) in \"\(plan.name)\".")
+            }
             let offset = p["offset"]?.intValue ?? 0
-            guard offset != 0 else { return .failure("Provide a non-zero offset (e.g. -1 or 1).") }
+            guard offset != 0 else { return .failure("Give a position, or a non-zero offset (e.g. -1 or 1).") }
+            let before = plan.steps.map(\.id)
             movePlanStep(plan, step: stepID, by: offset, in: product)
+            guard self.plan(plan.id, in: product.id)?.steps.map(\.id) != before else {
+                return .failure("Step \(stepID) cannot move by \(offset) in \"\(plan.name)\": it would leave the plan.")
+            }
             return .success("Moved step \(stepID) by \(offset) in \"\(plan.name)\".")
 
         case "plan.critique.accept", "plan.critique.dismiss":
@@ -437,12 +526,18 @@ extension AppModel {
             guard let plan = resolvePlan(p["plan"]?.stringValue, in: product, preferredPhases: [.executing, .ready]) else {
                 return .failure("\(product.name) has no matching plan.")
             }
-            if let ac = p["autoContinue"]?.boolValue { setAutoContinue(plan, ac, in: product) }
-            if let rev = p["review"]?.boolValue { setPlanReview(plan, rev, in: product) }
-            if let onLimit = p["onLimit"]?.stringValue {
-                setPlanOnLimit(plan, onLimit.isEmpty || onLimit == "default" ? nil : onLimit, in: product)
+            let ac = p["autoContinue"]?.boolValue, rev = p["review"]?.boolValue, onLimit = p["onLimit"]?.stringValue
+            if let onLimit, !["", "default", "switch", "wait", "ask"].contains(onLimit) {
+                return .failure("on-limit is switch, wait, ask, or default.")
             }
-            return .success("Updated settings for plan \"\(plan.name)\".")
+            // Nothing to change: say what the settings are, so a mistyped flag is not mistaken for a change.
+            guard ac != nil || rev != nil || onLimit != nil else {
+                return planSettingsReply(plan, in: product, prefix: "Nothing changed. Settings of")
+            }
+            if let ac { setAutoContinue(plan, ac, in: product) }
+            if let rev { setPlanReview(plan, rev, in: product) }
+            if let onLimit { setPlanOnLimit(plan, onLimit.isEmpty || onLimit == "default" ? nil : onLimit, in: product) }
+            return planSettingsReply(plan, in: product, prefix: "Updated settings of")
 
         case "plan.fix_checkpoint":
             guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
@@ -678,6 +773,46 @@ extension AppModel {
     }
 
     // MARK: Helpers
+
+    /// The last error the app showed, when it is recent: an action that refused says why in a toast.
+    private var lastError: String? { toast?.isError == true ? toast?.text : nil }
+
+    /// Refuses to start a plan whose named input files are missing, unless forced. Notes it for the person either way.
+    private func missingInputsRefusal(_ plan: FeaturePlan, in product: Product, force: Bool) -> IPCResponse? {
+        let missing = PlanInputs.missing(in: plan, root: product.primaryCheckout?.path)
+        guard !missing.isEmpty else { return nil }
+        let message = PlanInputs.message(missing, plan: plan.name)
+        if force {
+            overseerNote("Started \u{201C}\(plan.name)\u{201D} without: \(missing.joined(separator: ", ")).", product: product)
+            return nil
+        }
+        record("plan.inputs.missing", product: product, detail: "plan=\(plan.id.uuidString.prefix(8)) files=\(missing.count)", outcome: "refused")
+        return .failure(message + " To start anyway, pass force (`--force`).")
+    }
+
+    /// Whether a task of the plan is running now, with its terminal, or why not.
+    private func startOutcome(_ plan: FeaturePlan, in product: Product, verb: String) -> IPCResponse {
+        let current = self.plan(plan.id, in: product.id) ?? plan
+        let auto = current.autoContinue == true ? "on" : "off"
+        if let running = runningTask(current) {
+            let sid = String(running.session.id.uuidString.prefix(8)).lowercased()
+            return .success("\(verb) \"\(plan.name)\" in \(product.name): task \(running.run.stepID) runs in terminal \(sid) with \(AgentCatalog.name(running.run.program)). Auto-continue is \(auto).",
+                            data: .object(["planID": .string(plan.id.uuidString), "name": .string(plan.name), "step": .string(running.run.stepID),
+                                           "session": .string(sid), "autoContinue": .bool(current.autoContinue == true)]))
+        }
+        return .failure(lastError ?? "No task of \"\(plan.name)\" started. Open \(Brand.name) on the Mac to see why.")
+    }
+
+    /// The plan's settings as they are now, read back after a change.
+    private func planSettingsReply(_ plan: FeaturePlan, in product: Product, prefix: String) -> IPCResponse {
+        let current = self.plan(plan.id, in: product.id) ?? plan
+        let auto = current.autoContinue == true
+        let review = current.review ?? overseerSettings.reviewTasks
+        let onLimit = current.onLimit ?? "default"
+        return .success("\(prefix) \"\(current.name)\": auto-continue \(auto ? "on" : "off") · review \(review ? "on" : "off") · on-limit \(onLimit).",
+                        data: .object(["planID": .string(current.id.uuidString), "autoContinue": .bool(auto),
+                                       "review": .bool(review), "onLimit": .string(onLimit)]))
+    }
 
     private func requireRealProduct(_ slug: String?) -> Product? {
         guard let slug, let product = findProduct(slug), !product.isDemo else { return nil }

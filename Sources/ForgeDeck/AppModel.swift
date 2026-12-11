@@ -132,6 +132,8 @@ enum SheetKind: Identifiable {
     case newProject
     case blueprint(UUID)
     case plan(productID: UUID, planID: UUID)
+    /// The New Plan form for a product.
+    case newPlan(UUID)
     /// Sidebar groups ForgeMaster or a request suggested, for the person to accept.
     case groupProposals
     /// Export or import a passphrase-sealed keys file.
@@ -165,6 +167,7 @@ enum SheetKind: Identifiable {
         case .newProject: "new-project"
         case .blueprint(let product): "blueprint-\(product)"
         case .plan(_, let plan): "plan-\(plan)"
+        case .newPlan(let product): "new-plan-\(product)"
         case .groupProposals: "group-proposals"
         case .keys(let mode): "keys-\(mode.id)"
         case .gitSync: "git-sync"
@@ -340,6 +343,23 @@ final class AppModel {
     var pendingPlay: (productID: UUID, recipeID: UUID, url: String?)?
     /// The Plans tab's plan type: nil for a feature brief, else the audit to plan from.
     var planType: PlanReviewFocus?
+    /// Reviews the person put off with Later in the review banner (ReviewItem ids), until the app restarts.
+    var reviewLater: Set<String> = []
+
+    /// Plans an agent finished writing that wait for the person: ready to review, newest first, with their product.
+    var plansToReview: [(product: Product, plan: FeaturePlan)] {
+        activeProducts.flatMap { product in
+            (product.plans ?? []).filter { $0.phase == .ready && $0.waitingForSkills != true }.map { (product, $0) }
+        }
+        .sorted { $0.plan.createdAt > $1.plan.createdAt }
+    }
+
+    /// Opens a plan to review: its product's Work tab underneath, the plan's review sheet on top.
+    func reviewPlan(_ plan: FeaturePlan, in product: Product) {
+        route = .product(product.id)
+        productTab = .plans
+        sheet = .plan(productID: product.id, planID: plan.id)
+    }
     /// Play opened the run setup review. Saving a Play command there runs it at once.
     var pendingRunSetupPlay: UUID?
 
@@ -438,6 +458,8 @@ final class AppModel {
     @ObservationIgnored var forgeMasterRunner: (any ProcessRunning)?
     /// Local Unix socket IPC server for synchronous CLI & MCP control while the app runs.
     @ObservationIgnored var ipcServer: IPCServer?
+    /// When saved terminal logs were last cleaned up (see TerminalLog.prune).
+    @ObservationIgnored var lastTerminalLogPrune: Date?
     /// Persisted draft text per product so switching tabs never loses in-progress plans or issues.
     var planBriefDrafts: [UUID: String] = [:]
     var planImportDrafts: [UUID: String] = [:]

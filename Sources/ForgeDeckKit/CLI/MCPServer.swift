@@ -218,10 +218,24 @@ public struct ForgeDeckMCPServer: Sendable {
              inputSchema: schema(properties: ["product": prop("string", "Optional product slug filter")]),
              readOnly: true, idempotent: true),
         tool(name: "read_terminal",
-             description: "Read the last N ANSI-stripped lines of a live terminal in ForgeDeck to see errors, prompts, or questions.",
+             description: "Read the last N ANSI-stripped lines of a ForgeDeck terminal to see errors, prompts, or questions, with when it last printed. When the app cannot answer, or the terminal has ended, this reads the log the app saved (marked live: false).",
              inputSchema: schema(properties: [
                 "target": prop("string", "Terminal session ID prefix or product slug"),
                 "lines": prop("integer", "Number of lines to return (default 60, max 400)"),
+             ], required: ["target"]),
+             readOnly: true, idempotent: true),
+        tool(name: "agent_access",
+             description: "Read or set what each coding agent may do without asking when ForgeDeck starts it for hands-off work (plan tasks, helpers, reviews): ask (agent default), edits (accept file edits), auto (edits and commands in the project, sandboxed where the agent can), full (no prompts, no sandbox). Applied as that session's flags; no agent config file changes. Omit agent to read.",
+             inputSchema: schema(properties: [
+                "agent": prop("string", "Agent program: claude, codex, agy, gemini"),
+                "access": prop("string", "Access level", enumValues: AgentAccess.allCases.map(\.rawValue)),
+             ]),
+             readOnly: false),
+        tool(name: "watch_terminal",
+             description: "Follow a ForgeDeck terminal: returns the new output once the agent waits on the person (with its question and choices), ends, or wait_seconds pass. Use it instead of polling read_terminal.",
+             inputSchema: schema(properties: [
+                "target": prop("string", "Terminal session ID prefix or product slug"),
+                "wait_seconds": prop("integer", "How long to follow, 5 to 300 (default 120)"),
              ], required: ["target"]),
              readOnly: true, idempotent: true),
         tool(name: "reply_to_agent",
@@ -274,15 +288,16 @@ public struct ForgeDeckMCPServer: Sendable {
              ], required: ["product", "plan_json"]),
              readOnly: false),
         tool(name: "control_plan",
-             description: "Control a plan's lifecycle in ForgeDeck: approve, start_task, pause, resume, restart, mark_done, send_back, critique, review, set_auto_continue, done, reopen, delete, or fix_checkpoint.",
+             description: "Control a plan's lifecycle in ForgeDeck: start (approve a ready plan, or start the next task of an approved plan nothing runs), approve, start_task, pause, resume, restart, mark_done, send_back, critique, review, set_auto_continue, done, reopen, delete, or fix_checkpoint. Starting refuses when the plan names files missing from the checkout, unless force is set.",
              inputSchema: schema(properties: [
                 "product": prop("string", "Product slug"),
-                "action": prop("string", "Action to perform", enumValues: ["approve", "start_task", "pause", "resume", "restart", "mark_done", "send_back", "critique", "review", "set_auto_continue", "done", "reopen", "delete", "fix_checkpoint"]),
+                "action": prop("string", "Action to perform", enumValues: ["start", "approve", "start_task", "pause", "resume", "restart", "mark_done", "send_back", "critique", "review", "set_auto_continue", "done", "reopen", "delete", "fix_checkpoint"]),
                 "plan": prop("string", "Optional plan ID prefix or name"),
                 "step": prop("string", "Optional step ID (for mark_done, send_back, review)"),
                 "agent": prop("string", "Optional agent program (for start_task, critique)"),
                 "skip": .object(["type": .string("array"), "items": .object(["type": .string("string")]), "description": .string("Step IDs to skip on approve")]),
-                "auto_continue": prop("boolean", "Enable/disable auto-continue"),
+                "auto_continue": prop("boolean", "Enable/disable auto-continue (set_auto_continue; also applied on start, approve, start_task)"),
+                "force": prop("boolean", "Start even though the plan names files that are missing (start, approve, start_task)"),
                 "review": prop("boolean", "Enable peer review on approve"),
                 "note": prop("string", "Optional note on approve"),
                 "answers": .object(["type": .string("object"), "additionalProperties": .object(["type": .string("string")]),
@@ -299,6 +314,9 @@ public struct ForgeDeckMCPServer: Sendable {
                 "title": prop("string", "Step title (for add_step, edit_step)"),
                 "detail": prop("string", "Step detail (for add_step, edit_step)"),
                 "offset": prop("integer", "Move offset (-1 up, 1 down) for move_step"),
+                "after": prop("string", "add_step: insert right after this step ID"),
+                "before": prop("string", "add_step: insert right before this step ID"),
+                "position": prop("integer", "add_step: insert at this 1-based position; move_step: move to this 1-based position"),
                 "finding": prop("integer", "1-based critique finding index (for accept_critique, dismiss_critique)"),
                 "auto_continue": prop("boolean", "For config"),
                 "review": prop("boolean", "For config"),
@@ -373,13 +391,15 @@ public struct ForgeDeckMCPServer: Sendable {
         return (code, capture.stdout, capture.stderr)
     }
 
-    private func callIPC(_ method: String, params: [String: JSONValue] = [:]) -> IPCResponse? {
-        RemoteIPC.call(IPCRequest(method: method, params: params.isEmpty ? nil : params, source: "mcp"), location: store.location)
+    private func callIPC(_ method: String, params: [String: JSONValue] = [:]) -> Result<IPCResponse, RemoteIPC.Failure> {
+        RemoteIPC.send(IPCRequest(method: method, params: params.isEmpty ? nil : params, source: "mcp"), location: store.location)
     }
 
-    private func toolFromIPC(_ response: IPCResponse?) -> JSONValue {
-        guard let response else {
-            return toolError("\(Brand.name) is not running. Open \(Brand.name) on this Mac for live terminal and plan control.")
+    private func toolFromIPC(_ result: Result<IPCResponse, RemoteIPC.Failure>) -> JSONValue {
+        let response: IPCResponse
+        switch result {
+        case .success(let r): response = r
+        case .failure(let why): return toolError(why.message)
         }
         if response.ok {
             if let data = response.data { return toolJSON(data) }
@@ -460,17 +480,35 @@ public struct ForgeDeckMCPServer: Sendable {
             let r = await callCLI(["memory", "list", slug, "--json"])
             return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
 
+        // Through the CLI, which falls back to the saved logs when the app cannot answer.
         case "list_terminals":
-            var params: [String: JSONValue] = [:]
-            if let slug = args["product"]?.stringValue { params["product"] = .string(slug) }
-            return toolFromIPC(callIPC("terminal.list", params: params))
+            var cliArgs = ["terminal", "list", "--json"]
+            if let slug = args["product"]?.stringValue, !slug.isEmpty { cliArgs.insert(slug, at: 2) }
+            let r = await callCLI(cliArgs)
+            return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr.isEmpty ? r.stdout : r.stderr)
 
         case "read_terminal":
             guard let target = args["target"]?.stringValue else { return toolError("Missing target") }
-            let lines = args["lines"]?.intValue ?? 60
-            return toolFromIPC(callIPC("terminal.tail", params: [
-                "session": .string(target), "product": .string(target), "lines": .int(lines),
-            ]))
+            let lines = min(400, max(1, args["lines"]?.intValue ?? 60))
+            let r = await callCLI(["terminal", "tail", target, "--lines", String(lines), "--json"])
+            return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr.isEmpty ? r.stdout : r.stderr)
+
+        case "agent_access":
+            var cliArgs = ["agents", "access"]
+            if let agent = args["agent"]?.stringValue, !agent.isEmpty {
+                guard let access = args["access"]?.stringValue else { return toolError("Give access with agent.") }
+                cliArgs += [agent, access]
+            }
+            cliArgs.append("--json")
+            let r = await callCLI(cliArgs)
+            return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr.isEmpty ? r.stdout : r.stderr)
+
+        case "watch_terminal":
+            guard let target = args["target"]?.stringValue else { return toolError("Missing target") }
+            let wait = min(300, max(5, args["wait_seconds"]?.intValue ?? 120))
+            let r = await callCLI(["terminal", "watch", target, "--json", "--timeout", String(wait)])
+            if r.code == 2 { return toolOK(r.stdout.isEmpty ? "{\"timedOut\": true, \"lines\": []}" : r.stdout) }
+            return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr.isEmpty ? r.stdout : r.stderr)
 
         case "reply_to_agent":
             guard let target = args["target"]?.stringValue else { return toolError("Missing target") }
@@ -569,6 +607,7 @@ public struct ForgeDeckMCPServer: Sendable {
                 params["enabled"] = .bool(ac)
             }
             if let rev = args["review"]?.boolValue { params["review"] = .bool(rev) }
+            if args["force"]?.boolValue == true { params["force"] = .bool(true) }
             if let note = args["note"]?.stringValue { params["note"] = .string(note) }
             if let given = args["answers"]?.objectValue, !given.isEmpty {
                 var answers: [String: JSONValue] = [:]
@@ -596,6 +635,9 @@ public struct ForgeDeckMCPServer: Sendable {
             if let title = args["title"]?.stringValue { params["title"] = .string(title) }
             if let detail = args["detail"]?.stringValue { params["detail"] = .string(detail) }
             if let offset = args["offset"]?.intValue { params["offset"] = .int(offset) }
+            if let after = args["after"]?.stringValue { params["after"] = .string(after) }
+            if let before = args["before"]?.stringValue { params["before"] = .string(before) }
+            if let position = args["position"]?.intValue { params["position"] = .int(position) }
             if let finding = args["finding"]?.intValue { params["finding"] = .int(finding) }
             if let ac = args["auto_continue"]?.boolValue { params["autoContinue"] = .bool(ac) }
             if let rev = args["review"]?.boolValue { params["review"] = .bool(rev) }

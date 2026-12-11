@@ -83,7 +83,7 @@ public enum ForgeDeckSkill {
         "github": "production", "note": "which files told you"}]}`
            Tiers: production, staging, development, preview, custom. Domains are hosts only. URLs are https.
         4. Run `\(tool) env check <slug>` and fix every problem it prints.
-        5. Tell the person to open the product in \(Brand.name) and press Review… on Proposed environments. Nothing is added before that.
+        5. Tell the person, in one line, to press Review… in the Ready to review banner at the top of the \(Brand.name) window (or Review… on Proposed environments, on the product's Overview). Nothing is added before that.
 
         ## Set up how a product runs
 
@@ -97,7 +97,7 @@ public enum ForgeDeckSkill {
            kind web, desktop, mobile, or site goes on Play; leave it out for tests and builds. Each step is a program and its \
         arguments: no shell strings, `&&`, or pipes. url is a page on this Mac. Nothing that deploys, publishes, or pushes.
         3. Run `\(tool) run check <slug>` and fix every problem it prints.
-        4. Tell the person to press Play in \(Brand.name): it reviews the command and runs it on Save. Nothing is saved before that.
+        4. Tell the person, in one line, to press Review… in the Ready to review banner at the top of the \(Brand.name) window (or press Play on the product): it shows the command and runs it on Save. Nothing is saved before that.
 
         ## Leads, signups, and purchases
 

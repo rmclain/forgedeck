@@ -29,6 +29,29 @@ public struct AgentSpec: Sendable, Hashable, Identifiable {
     public var listModels: [String]?
 }
 
+/// How much an agent may do without asking, when ForgeDeck starts it for hands-off work (plan tasks, helpers,
+/// reviews, setup). Passed as the agent's own command-line flags for that one session: nothing is written to the
+/// agent's config files, and a terminal the person opens themselves keeps the agent's usual prompts.
+public enum AgentAccess: String, CaseIterable, Codable, Sendable {
+    /// The agent's own defaults: it asks before edits and commands as it usually does.
+    case ask
+    /// File edits go ahead; commands still ask.
+    case edits
+    /// Edits and commands in the project go ahead without asking, inside the agent's sandbox where it has one.
+    case auto
+    /// Nothing asks and nothing is sandboxed. Only for a machine and repositories you trust.
+    case full
+
+    public var title: String {
+        switch self {
+        case .ask: "Ask (agent default)"
+        case .edits: "Accept edits"
+        case .auto: "Auto in the project"
+        case .full: "Full access, never ask"
+        }
+    }
+}
+
 public enum AgentCatalog {
     public static let all: [AgentSpec] = [
         AgentSpec(program: "claude", name: "Claude Code", addFolderFlag: "--add-dir", modelFlag: "--model", firstMessage: .positional,
@@ -43,6 +66,30 @@ public enum AgentCatalog {
     ]
 
     public static func spec(_ program: String) -> AgentSpec? { all.first { $0.program == program } }
+
+    /// The flags that give an agent this access for one session. Empty for `ask`, and for an agent without such
+    /// flags (OpenCode reads permissions only from its own config).
+    public static func accessFlags(_ program: String, _ access: AgentAccess) -> [String] {
+        switch (program, access) {
+        case (_, .ask): []
+        case ("claude", .edits): ["--permission-mode", "acceptEdits"]
+        case ("claude", .auto): ["--permission-mode", "auto"]
+        case ("claude", .full): ["--dangerously-skip-permissions"]
+        case ("codex", .edits): ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"]
+        case ("codex", .auto): ["--sandbox", "workspace-write", "--ask-for-approval", "never"]
+        case ("codex", .full): ["--dangerously-bypass-approvals-and-sandbox"]
+        case ("agy", .edits): ["--mode", "accept-edits"]
+        case ("agy", .auto): ["--mode", "auto"]
+        case ("agy", .full): ["--dangerously-skip-permissions"]
+        case ("gemini", .edits): ["--approval-mode", "auto_edit"]
+        case ("gemini", .auto): ["--approval-mode", "yolo", "--sandbox"]
+        case ("gemini", .full): ["--approval-mode", "yolo"]
+        default: []
+        }
+    }
+
+    /// Whether ForgeDeck can set this agent's access from here.
+    public static func supportsAccess(_ program: String) -> Bool { !accessFlags(program, .full).isEmpty }
     public static func name(_ program: String) -> String { spec(program)?.name ?? program }
     public static func installed() -> [AgentSpec] { all.filter { ExecutableLocator.find($0.program) != nil } }
 
@@ -53,10 +100,10 @@ public enum AgentCatalog {
     ///   otherwise it leads the first message.
     /// - message: what the agent should do first, if anything.
     public static func command(program: URL, folders: [String], contextFolders: [String] = [], pointer: String?, message: String?,
-                               model: String?, workingDirectory: String) -> [String] {
+                               model: String?, workingDirectory: String, access: AgentAccess = .ask) -> [String] {
         let name = program.lastPathComponent
         guard let spec = spec(name) else { return [program.path] }
-        var argv = [program.path]
+        var argv = [program.path] + accessFlags(name, access)
         if spec.grantsReadBySettings, let settings = readSettings(contextFolders) {
             argv += ["--settings", settings]
             if let flag = spec.addFolderFlag { argv += folders.flatMap { [flag, $0] } }

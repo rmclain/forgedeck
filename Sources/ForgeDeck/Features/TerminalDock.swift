@@ -28,6 +28,11 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var poll: Timer?
     @ObservationIgnored private var delegateBox: Delegate?
     @ObservationIgnored var onExit: ((TerminalSession) -> Void)?
+    /// When the program last printed anything. Set from the output flag once a second, not on every byte.
+    @ObservationIgnored private(set) var lastOutputAt: Date?
+    /// Output arrived since the log was last written.
+    @ObservationIgnored var logDirty = true
+    @ObservationIgnored private let outputFlag = OutputFlag()
 
     var isRunning: Bool { state == .running }
     /// Running something other than an idle shell.
@@ -52,6 +57,8 @@ final class TerminalSession: Identifiable {
         let box = Delegate(session: self)
         delegateBox = box
         view.processDelegate = box
+        let flag = outputFlag
+        view.setProcessOutputHandler { flag.mark() }
         if let banner = launch.banner { view.feed(text: banner) }
         view.startProcess(executable: launch.executable, args: launch.arguments, environment: launch.environment,
                           execName: launch.execName, currentDirectory: launch.directory)
@@ -74,6 +81,10 @@ final class TerminalSession: Identifiable {
     }
 
     func refreshForeground() {
+        if outputFlag.take() {
+            lastOutputAt = .now
+            logDirty = true
+        }
         guard isRunning else { return }
         let process = view.process
         let found = process.map { ProcessInspector.foreground(ptyFD: $0.childfd, shellPID: $0.shellPid)?.name } ?? nil
@@ -101,6 +112,8 @@ final class TerminalSession: Identifiable {
 
     fileprivate func finished(_ code: Int32?) {
         poll?.invalidate()
+        if outputFlag.take() { lastOutputAt = .now }
+        logDirty = true
         foreground = nil
         state = .exited(code)
         onExit?(self)
@@ -121,6 +134,14 @@ final class TerminalSession: Identifiable {
             session?.state = .failed(String(describing: error))
         }
     }
+}
+
+/// Set on SwiftTerm's I/O thread when output arrives, read on the main actor.
+nonisolated private final class OutputFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var arrived = false
+    func mark() { lock.lock(); arrived = true; lock.unlock() }
+    func take() -> Bool { lock.lock(); defer { arrived = false; lock.unlock() }; return arrived }
 }
 
 /// All terminal sessions, and the dock that shows them.

@@ -14,11 +14,9 @@ struct ProductPage: View {
         case .secrets:
             let n = model.portfolio.variables.filter { $0.scope.productID == product.id }.count
             return n > 0 ? "\(n)" : nil
-        case .issues:
-            let n = ProductIssues.openCount(product, cache: model.cache)
-            return n > 0 ? "\(n)" : nil
-        case .plans:
-            let n = (product.plans ?? []).filter { $0.phase != .done }.count
+        case .issues, .plans:
+            // The Work tab: plans not done, and open backlog items.
+            let n = (product.plans ?? []).filter { $0.phase != .done }.count + ProductIssues.openCount(product, cache: model.cache)
             return n > 0 ? "\(n)" : nil
         case .memory:
             let n = ProductMemory.count(product)
@@ -43,8 +41,7 @@ struct ProductPage: View {
                 Group {
                     switch model.productTab {
                     case .overview: ProductOverviewTab(product: product)
-                    case .issues: IssuesTab(product: product).id(IssuesTab.startsOnDone)
-                    case .plans: PlansTab(product: product)
+                    case .issues, .plans: WorkTab(product: product)
                     case .memory: MemoryTab(product: product)
                     case .development: DevelopmentTab(product: product)
                     case .environments: EnvironmentsTab(product: product)
@@ -153,7 +150,31 @@ struct ProductPage: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: Space.lg) {
+        VStack(alignment: .leading, spacing: model.productTab == .overview ? Space.lg : Space.md) {
+            if model.productTab == .overview { fullHeader } else { slimHeader }
+            tabBar
+        }
+        .padding(.horizontal, Metric.pagePadding).padding(.top, model.productTab == .overview ? Space.xl : Space.lg)
+        .hairlineBelow()
+    }
+
+    /// On every tab but Overview: one line with the name, its state, and the actions, so the tab's own content starts
+    /// near the top of the window. The description, stack, and folder are on Overview.
+    private var slimHeader: some View {
+        HStack(spacing: Space.md) {
+            ProjectIcon(product, size: 28)
+            Text(product.name).kitType(.cardTitle).lineLimit(1).accessibilityAddTraits(.isHeader)
+            StatusPill(model.badge(product))
+            if product.isDemo { DemoBadge() }
+            if product.isArchived { TagBadge("Archived") }
+            TerminalIndicator(product: product)
+            MCPBadge(product: product)
+            Spacer(minLength: Space.sm)
+            headerActions(compact: true)
+        }
+    }
+
+    private var fullHeader: some View {
             HStack(alignment: .top, spacing: Space.lg) {
                 ProjectIcon(product, size: 56)
                 VStack(alignment: .leading, spacing: 2) {
@@ -181,13 +202,10 @@ struct ProductPage: View {
                     headerActions(compact: true)
                 }
             }
-            tabBar
-        }
-        .padding(.horizontal, Metric.pagePadding).padding(.top, Space.xl)
-        .hairlineBelow()
     }
 
-    private static let primaryTabs: [ProductTab] = [.overview, .plans, .issues, .development, .memory, .actions, .mcp, .secrets]
+    /// `.plans` is shown as Work, and `.issues` opens it too: plans and the backlog are one tab.
+    private static let primaryTabs: [ProductTab] = [.overview, .plans, .development, .memory, .actions, .mcp, .secrets]
     private static let secondaryTabs: [ProductTab] = [.environments, .metrics, .connections, .activity, .settings]
 
     private var tabBar: some View {
@@ -223,11 +241,18 @@ struct ProductPage: View {
     }
 
     private func tabButton(_ tab: ProductTab) -> some View {
-        let on = model.productTab == tab
+        let work = tab == .plans || tab == .issues
+        let on = model.productTab == tab || (work && (model.productTab == .plans || model.productTab == .issues))
         return Button { model.productTab = tab } label: {
             HStack(spacing: Space.xs) {
-                Text(tab.rawValue).kitType(.bodyMedium, on ? Ink.text : Ink.text2)
-                if let count = count(tab) {
+                Text(work ? "Work" : tab.rawValue).kitType(.bodyMedium, on ? Ink.text : Ink.text2)
+                // Work with a plan to review: say so, in the accent color, instead of a plain count.
+                let reviews = model.reviewCount(product, tab: tab)
+                if reviews > 0 {
+                    Text("\(reviews) to review").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Ink.accentText)
+                        .padding(.horizontal, 6).padding(.vertical, 1) // grid: ok count inset from the design
+                        .background(Ink.accent.soft(0.14), in: Capsule())
+                } else if let count = count(tab) {
                     Text(count).font(.system(size: 10.5)).foregroundStyle(Ink.text3)
                         .padding(.horizontal, 6).padding(.vertical, 1) // grid: ok count inset from the design
                         .background(Ink.chip, in: Capsule())

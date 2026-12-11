@@ -315,7 +315,7 @@ public enum SkillSuggestions {
         2. Find between 3 and 8 skills that fit that work.
         \(findAndWrite(indent: "   "))
         3. Run `\(tool) skills check \(product.slug)` and fix every problem it prints.
-        4. Show me a short table (name, why, skill or plugin), then tell me to \(brief == nil ? "open \(product.name) › Development › Skills" : "look at the Skills card in \(product.name) › Plans") \
+        4. Show me a short table (name, why, skill or plugin), then tell me to \(brief == nil ? "press Review… in the Ready to review banner at the top of \(Brand.name), or open \(product.name) › Development › Skills" : "look at the Skills card in \(product.name) › Work") \
         in \(Brand.name) and press Install or Use on the ones I want. Nothing is installed before that.\(brief == nil ? "" : " Then stop: \(Brand.name) starts a fresh session for the plan, so the skills load. Do not plan or write code.")
         \(brief.map { "\nThe kickoff prompt:\n" + quoted(String($0.prefix(briefLimit))) + ($0.count > briefLimit ? "\n(cut here; the rest is details)" : "") } ?? "")
         """

@@ -22,6 +22,8 @@ public struct WorkStatus: Codable, Hashable, Sendable {
         public var detail: String?
         public var since: Date?
         public var autoContinue: Bool
+        /// When the agent's terminal last printed anything.
+        public var lastOutput: Date?
     }
 
     public struct Session: Codable, Hashable, Sendable {
@@ -29,6 +31,7 @@ public struct WorkStatus: Codable, Hashable, Sendable {
         public var agent: String
         public var state: String
         public var since: Date
+        public var lastOutput: Date?
     }
 
     /// When the app last wrote its status, and whether that is recent enough to call the states live.
@@ -66,7 +69,7 @@ public struct WorkStatus: Codable, Hashable, Sendable {
                                   taskNumber: index + 1, taskCount: chosen.count, done: chosen.filter(\.isDone).count,
                                   stepID: step.id, stepTitle: row?.isReview == true ? (row?.task ?? step.title) : step.title,
                                   agent: row?.agent, state: row?.state, detail: row?.detail, since: row?.since,
-                                  autoContinue: plan.autoContinue == true))
+                                  autoContinue: plan.autoContinue == true, lastOutput: row?.lastOutput))
             }
         }
         // Agents first, then the plans no agent is on; each group by product name.
@@ -74,7 +77,7 @@ public struct WorkStatus: Codable, Hashable, Sendable {
         let sessions = rows.indices.filter { !usedRows.contains($0) && rows[$0].planID == nil && (rows[$0].plan ?? "").isEmpty }.map { i in
             let row = rows[i]
             let title = [row.product, row.task ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-            return Session(title: title, agent: row.agent, state: row.state, since: row.since)
+            return Session(title: title, agent: row.agent, state: row.state, since: row.since, lastOutput: row.lastOutput)
         }
         return WorkStatus(updated: overseer?.written, live: live, plans: plans, sessions: sessions,
                           queue: live ? overseer?.queue ?? [] : [], usage: live ? overseer?.usage ?? [] : [])
@@ -99,6 +102,7 @@ public struct WorkStatus: Codable, Hashable, Sendable {
             if let agent = plan.agent, let state = plan.state {
                 let since = plan.since.map { " · " + RelativeTime.compact($0, now: now) } ?? ""
                 lines.append("  \(Self.mark(state)) \(state) · \(AgentCatalog.name(agent))\(since)")
+                if let output = Self.outputLine(state: state, since: plan.since, lastOutput: plan.lastOutput, now: now) { lines.append("  " + output) }
                 if let detail = plan.detail, !detail.isEmpty, detail != state, state != "Working" { lines.append("  " + Self.clip(detail, 120)) }
             } else {
                 lines.append(live ? "  ○ No agent running" + (plan.autoContinue ? "" : " · start the next task in \(Brand.name)")
@@ -112,6 +116,7 @@ public struct WorkStatus: Codable, Hashable, Sendable {
             for session in sessions {
                 lines.append("  \(Self.mark(session.state)) \(Self.clip(session.title, 40))")
                 lines.append("    \(session.state) · \(AgentCatalog.name(session.agent)) · \(RelativeTime.compact(session.since, now: now))")
+                if let output = Self.outputLine(state: session.state, since: session.since, lastOutput: session.lastOutput, now: now) { lines.append("    " + output) }
             }
         }
         if !queue.isEmpty {
@@ -124,6 +129,18 @@ public struct WorkStatus: Codable, Hashable, Sendable {
             lines.append("Usage left: " + left.joined(separator: " · "))
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// When the terminal last printed, and a warning when that is newer than the state: a task marked Blocked or
+    /// waiting whose agent is still printing has moved on, and its state is out of date.
+    static func outputLine(state: String, since: Date?, lastOutput: Date?, now: Date) -> String? {
+        guard let lastOutput else { return nil }
+        let ago = RelativeTime.compact(lastOutput, now: now)
+        let quiet = ["Working"].contains(state)
+        if !quiet, let since, lastOutput.timeIntervalSince(since) > 60 {
+            return "↻ still printing (last output \(ago) ago); the state above may be out of date"
+        }
+        return "last output \(ago) ago"
     }
 
     /// A glyph so the state reads at a glance; the words follow it.

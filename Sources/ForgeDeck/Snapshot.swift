@@ -354,6 +354,13 @@ enum Snapshot {
                 model.productTab = .issues
                 model.sheet = .plan(productID: lumen.id, planID: plan.id)
             },
+            Shot(name: "sheet-new-plan") { model in
+                guard let lumen = model.products.first(where: { $0.slug == "lumen" }) else { return }
+                model.route = .product(lumen.id)
+                model.productTab = .plans
+                model.planType = nil
+                model.sheet = .newPlan(lumen.id)
+            },
             Shot(name: "sheet-plan-critique") { model in
                 // A plan under review with the experience critic's findings: one used, two open.
                 guard let lumen = model.products.first(where: { $0.slug == "lumen" }),

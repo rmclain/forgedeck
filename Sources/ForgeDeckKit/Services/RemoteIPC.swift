@@ -154,34 +154,75 @@ public enum RemoteIPC {
         return "/tmp/forgedeck-ipc-\(hex).sock"
     }
 
-    /// Sends one synchronous request to the running ForgeDeck app. Returns nil if the app is not listening.
+    /// Why a request got no answer. `notRunning` means nothing listens; `noResponse` means the app accepted the
+    /// connection and then gave no readable answer (busy, hung up early, or timed out).
+    public enum Failure: Error, Equatable, Sendable {
+        case notRunning
+        case noResponse(String)
+
+        public var message: String {
+            switch self {
+            case .notRunning:
+                "\(Brand.name) is not running (or its IPC socket is unavailable). Open \(Brand.name) first."
+            case .noResponse(let why):
+                "\(Brand.name) is running but did not answer (\(why)). Try again; if it keeps happening, restart \(Brand.name)."
+            }
+        }
+    }
+
+    /// Sends one synchronous request to the running ForgeDeck app. Returns nil if the app is not listening
+    /// or gave no answer; `send` says which.
     public static func call(_ request: IPCRequest, location: StoreLocation, timeoutSeconds: Int = 10) -> IPCResponse? {
+        try? send(request, location: location, timeoutSeconds: timeoutSeconds).get()
+    }
+
+    /// Sends one request and says why when there is no answer. Never raises SIGPIPE: a peer that hangs up early is
+    /// an error here, not the end of the calling process (the CLI and the MCP server both run this).
+    public static func send(_ request: IPCRequest, location: StoreLocation, timeoutSeconds: Int = 10) -> Result<IPCResponse, Failure> {
         let path = socketPath(for: location)
-        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        guard FileManager.default.fileExists(atPath: path) else { return .failure(.notRunning) }
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { return nil }
+        guard fd >= 0 else { return .failure(.notRunning) }
         defer { Darwin.close(fd) }
+        noSigPipe(fd)
 
         var tv = timeval(tv_sec: timeoutSeconds, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
-        guard var addr = makeSockAddr(path: path) else { return nil }
+        guard var addr = makeSockAddr(path: path) else { return .failure(.notRunning) }
         let connected = withUnsafePointer(to: &addr) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        guard connected == 0 else { return nil }
+        // A socket file with no listener behind it is a closed app (or one that crashed).
+        guard connected == 0 else { return .failure(.notRunning) }
 
-        guard var payload = try? JSONCoding.encoder(pretty: false).encode(request) else { return nil }
+        guard var payload = try? JSONCoding.encoder(pretty: false).encode(request) else { return .failure(.noResponse("could not encode the request")) }
         payload.append(0x0A) // newline
-        guard writeAll(fd: fd, data: payload) else { return nil }
+        guard writeAll(fd: fd, data: payload) else { return .failure(.noResponse("it closed the connection")) }
         Darwin.shutdown(fd, SHUT_WR)
 
         let responseData = readLine(fd: fd, maxBytes: 4 * 1024 * 1024)
-        guard !responseData.isEmpty else { return nil }
-        return try? JSONCoding.decoder().decode(IPCResponse.self, from: responseData)
+        guard !responseData.isEmpty else { return .failure(.noResponse("no reply within \(timeoutSeconds) seconds")) }
+        guard let response = try? JSONCoding.decoder().decode(IPCResponse.self, from: responseData) else {
+            return .failure(.noResponse("the reply was cut short"))
+        }
+        return .success(response)
+    }
+
+    /// Writes to a peer that has gone return EPIPE instead of killing the process.
+    static func noSigPipe(_ fd: Int32) {
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    }
+
+    /// macOS (like every BSD) gives an accepted socket the listener's O_NONBLOCK. The server reads and writes each
+    /// connection synchronously, so it must block; otherwise a read before the request arrives returns EAGAIN at once.
+    static func makeBlocking(_ fd: Int32) {
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0, flags & O_NONBLOCK != 0 { _ = fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) }
     }
 
     static func makeSockAddr(path: String) -> sockaddr_un? {
@@ -205,7 +246,7 @@ public enum RemoteIPC {
             while sent < data.count {
                 let n = Darwin.write(fd, base.advanced(by: sent), data.count - sent)
                 if n <= 0 {
-                    if errno == EINTR { continue }
+                    if n < 0, errno == EINTR { continue }
                     return false
                 }
                 sent += n
@@ -308,22 +349,42 @@ public final class IPCServer: @unchecked Sendable {
         }
     }
 
+    private final class Box: @unchecked Sendable { var response: IPCResponse? }
+
+    /// Runs the async handler and waits for it on this (Dispatch) thread, up to the client's own timeout.
+    static func wait(for request: IPCRequest, handler: @escaping Handler) -> IPCResponse {
+        let box = Box()
+        let done = DispatchSemaphore(value: 0)
+        Task {
+            box.response = await handler(request)
+            done.signal()
+        }
+        guard done.wait(timeout: .now() + 9) == .success, let response = box.response else {
+            return .failure("\(Brand.name) took too long to answer \(request.method).")
+        }
+        return response
+    }
+
     private func acceptPending() {
         while serverFD >= 0 {
             let clientFD = Darwin.accept(serverFD, nil, nil)
             if clientFD < 0 { break }
+            RemoteIPC.makeBlocking(clientFD)
+            RemoteIPC.noSigPipe(clientFD)
             var tv = timeval(tv_sec: 10, tv_usec: 0)
             setsockopt(clientFD, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
             setsockopt(clientFD, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
             let handler = self.handler
-            Task.detached {
+            // Each connection reads and writes on a Dispatch thread, never on Swift concurrency's few shared threads:
+            // a blocking read there could hold one while a slow client sends, and starve the handlers.
+            DispatchQueue.global(qos: .userInitiated).async {
                 defer { Darwin.close(clientFD) }
                 let data = RemoteIPC.readLine(fd: clientFD, maxBytes: 1024 * 1024)
                 let response: IPCResponse
                 if let request = try? JSONCoding.decoder().decode(IPCRequest.self, from: data) {
-                    response = await handler(request)
+                    response = Self.wait(for: request, handler: handler)
                 } else {
-                    response = .failure("Invalid IPC request JSON.")
+                    response = .failure(data.isEmpty ? "No request arrived within 10 seconds." : "Invalid IPC request JSON.")
                 }
                 if var encoded = try? JSONCoding.encoder(pretty: false).encode(response) {
                     encoded.append(0x0A)
