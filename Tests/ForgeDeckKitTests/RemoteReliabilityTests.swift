@@ -288,3 +288,23 @@ struct RemoteReliabilityTests {
         #expect(CLI.onOff("70e320b9") == nil)
     }
 }
+
+struct TerminalLogCleanTests {
+    @Test func cleaningTrimsLinesAndStripsCodesOnlyWhenPresent() {
+        #expect(TerminalLog.clean("one  \t\ntwo\n\n  \n") == ["one", "two"])
+        #expect(TerminalLog.clean("\u{1b}[31mred\u{1b}[0m   \n") == ["red"])
+        #expect(TerminalLog.clean("  indented stays") == ["  indented stays"])
+        #expect(TerminalLog.body("a  \nb\n\n") == "a\nb\n")
+    }
+
+    @Test func factsIgnoreWhenTheyWereSaved() {
+        let now = Date.now
+        let a = TerminalLog.Meta(id: UUID(), title: "t", productSlug: nil, agent: nil, startedAt: now, lastOutputAt: nil,
+                                 updatedAt: now, isRunning: true, state: "working")
+        var b = a
+        b.updatedAt = now.addingTimeInterval(30)
+        #expect(TerminalLog.sameFacts(a, b))
+        b.state = "idle"
+        #expect(!TerminalLog.sameFacts(a, b))
+    }
+}

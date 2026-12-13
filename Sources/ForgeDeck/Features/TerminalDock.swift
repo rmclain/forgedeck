@@ -32,6 +32,9 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private(set) var lastOutputAt: Date?
     /// Output arrived since the log was last written.
     @ObservationIgnored var logDirty = true
+    /// The facts last saved for this terminal's log, and the writer that remembers its last body.
+    @ObservationIgnored var savedLogMeta: TerminalLog.Meta?
+    @ObservationIgnored let logWriter = TerminalLogWriter()
     @ObservationIgnored private let outputFlag = OutputFlag()
 
     var isRunning: Bool { state == .running }
@@ -96,16 +99,21 @@ final class TerminalSession: Identifiable {
 
     func send(_ text: String) { view.send(txt: text) }
 
-    /// Ends the session: hang up the whole process group, like closing a terminal window.
+    /// Ends the session: hang up the whole process group, like closing a terminal window, and end everything started
+    /// under the shell too. A test's headless browser or a dev server often runs in its own process group and would
+    /// otherwise outlive the terminal. The tree is read before anything is signalled; the waiting happens off the
+    /// main thread.
     func terminate() {
         poll?.invalidate()
         guard isRunning, let process = view.process else { return }
         let pid = process.shellPid
+        let tree = pid > 0 ? ProcessInspector.descendants(of: pid) : []
         if pid > 0 {
             kill(-pid, SIGHUP)
             kill(pid, SIGHUP)
         }
         view.terminate()
+        if !tree.isEmpty { DispatchQueue.global(qos: .utility).async { ProcessInspector.end(tree, grace: 2) } }
     }
 
     func stopPolling() { poll?.invalidate() }

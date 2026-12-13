@@ -460,6 +460,9 @@ final class AppModel {
     @ObservationIgnored var ipcServer: IPCServer?
     /// When saved terminal logs were last cleaned up (see TerminalLog.prune).
     @ObservationIgnored var lastTerminalLogPrune: Date?
+    @ObservationIgnored var lastMemoryCheck: Date?
+    /// The highest memory level each terminal reached, so a warning is shown once and not every 10 seconds.
+    @ObservationIgnored var memoryLevels: [UUID: MemoryGuard.Level] = [:]
     /// Persisted draft text per product so switching tabs never loses in-progress plans or issues.
     var planBriefDrafts: [UUID: String] = [:]
     var planImportDrafts: [UUID: String] = [:]

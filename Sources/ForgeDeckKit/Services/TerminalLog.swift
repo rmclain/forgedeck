@@ -59,24 +59,45 @@ public enum TerminalLog {
     }
 
     /// The last `keepLines` lines of terminal text, without ANSI codes and trailing blank lines.
+    /// Runs every few seconds for every terminal that printed, so it avoids regular expressions per line: ANSI codes
+    /// are stripped only when the text has an escape at all (a terminal's buffer text usually has none), and only the
+    /// last `keepLines` lines are trimmed.
     public static func clean(_ text: String) -> [String] {
-        var lines = Toolbox.stripANSI(text).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { line in
-            let trimmed = String(line).replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
-            return trimmed.count > maxLineLength ? String(trimmed.prefix(maxLineLength)) + " …" : trimmed
+        let plain = text.utf8.contains(0x1B) ? Toolbox.stripANSI(text) : text
+        var raw = plain.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        while let last = raw.last, last.allSatisfy(\.isWhitespace) { raw.removeLast() }
+        return raw.suffix(keepLines).map { line in
+            let trimmed = line.reversed().drop(while: \.isWhitespace).count
+            let kept = line.prefix(trimmed)
+            return kept.count > maxLineLength ? String(kept.prefix(maxLineLength)) + " …" : String(kept)
         }
-        while let last = lines.last, last.isEmpty { lines.removeLast() }
-        return Array(lines.suffix(keepLines))
     }
+
+    /// The text a log file holds for this terminal text: what `write` saves, so a caller can skip an unchanged one.
+    public static func body(_ text: String) -> String { clean(text).joined(separator: "\n") + "\n" }
 
     /// Writes one terminal's text and facts. Never throws: a log is a convenience, not a record.
     public static func write(_ meta: Meta, text: String, location: StoreLocation) {
+        write(meta, body: body(text), location: location)
+    }
+
+    /// Writes a body already made by `body(_:)`.
+    public static func write(_ meta: Meta, body: String, location: StoreLocation) {
         let dir = directory(location)
-        let fm = FileManager.default
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let body = clean(text).joined(separator: "\n") + "\n"
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try? Data(body.utf8).write(to: dir.appending(path: "\(meta.id.uuidString).log"), options: .atomic)
         writeMeta(meta, location: location)
     }
+
+    /// The facts of a Meta that matter to a reader, without the time it was saved: equal ones need no new write.
+    public static func sameFacts(_ a: Meta, _ b: Meta) -> Bool {
+        var a = a
+        a.updatedAt = b.updatedAt
+        return a == b
+    }
+
+    /// A Meta whose facts did not change is still written now and then, so "saved … ago" stays truthful.
+    public static let metaRefresh: TimeInterval = 60
 
     /// Writes only the facts, for a terminal whose text has not changed.
     public static func writeMeta(_ meta: Meta, location: StoreLocation) {

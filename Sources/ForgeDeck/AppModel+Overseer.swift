@@ -117,6 +117,7 @@ extension AppModel {
         resumeWaitingTasks(now)
         runQueue(now)
         saveTerminalLogs(now)
+        guardTerminalMemory(now)
         writeOverseerStatus(now)
     }
 
