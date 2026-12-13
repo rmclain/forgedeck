@@ -756,6 +756,11 @@ private struct CLIHarness {
         #expect(text.contains("## Plan a feature in ForgeDeck") && text.contains("forgedeck plan add <slug> <file> --brief"))
         #expect(ForgeDeckSkill.description.contains("plan a feature"))
         #expect(ForgeDeckSkill.allowedCommands(cli: "forgedeck").contains("forgedeck plan check *"))
+        // Following a terminal only reads; starting a plan still asks.
+        #expect(ForgeDeckSkill.allowedCommands(cli: "forgedeck").contains("forgedeck terminal watch *"))
+        #expect(!ForgeDeckSkill.allowedCommands(cli: "forgedeck").contains { $0.contains("plan start") })
+        let skill = ForgeDeckSkill.text(cli: "forgedeck")
+        #expect(skill.contains("forgedeck plan start <slug>") && skill.contains("forgedeck terminal watch <session-id|slug>"))
         #expect(!ForgeDeckSkill.allowedCommands(cli: "forgedeck").contains { $0.contains("plan add") }, "adding asks the person")
     }
 }

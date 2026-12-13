@@ -380,10 +380,16 @@ enum SelfTest {
         first.refreshForeground()
         check("a terminal records when it last printed", first.lastOutputAt != nil)
         model.saveTerminalLogs(.now)
+        AppModel.logQueue.sync {}  // Logs are written off the main thread.
         let saved = TerminalLog.find(String(first.id.uuidString.prefix(8)), location: model.store.location)
         check("a terminal's output is saved where the command line reads it without the app",
               saved.map { TerminalLog.read($0, lines: 20, location: model.store.location).lines.contains("forgedeck-pty-ok") } == true
               && saved?.isRunning == false, saved.map { "\($0)" } ?? "no log")
+
+        // The memory guard measures a terminal's whole process tree and never picks its shell to stop.
+        let own = MemoryGuard.usage(tree: getpid())
+        check("the memory guard measures a process tree", own.first.map { $0.bytes > 0 } == true, "\(own.prefix(3))")
+        check("the memory guard never stops a terminal's own shell", MemoryGuard.victim(own, root: getpid())?.pid != getpid())
 
         // A plain shell without the user's startup files, so the check does not depend on them.
         var shell = TerminalLaunch.shell(in: folder, title: "shell")
@@ -1266,6 +1272,7 @@ enum SelfTest {
         let current = model.product(product.id) ?? product
         let bundle = try? AgentContextBundle.write(for: current, portfolio: model.portfolio, cache: model.cache, location: model.contextLocation)
         let context = bundle.flatMap { try? String(contentsOf: $0.contextFile, encoding: .utf8) } ?? ""
+        check("every session's prompt carries the browser-testing rules", bundle?.pointer.contains("one browser at a time") == true)
         check("every session's prompt and context file carry the memory", bundle?.pointer.contains("]: Run the tests with make test.") == true
               && bundle?.pointer.contains(ProductMemory.relativePath) == true && context.contains("]: Webhooks retry"))
         if let learned { model.deleteMemory(learned, from: current) }

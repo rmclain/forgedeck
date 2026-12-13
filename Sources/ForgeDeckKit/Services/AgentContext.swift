@@ -433,6 +433,8 @@ public struct AgentContextBundle: Sendable, Equatable {
     /// The product's memory and how to add to it, for the prompt. nil for a demo product.
     public var memory: String?
     public var memoryCount = 0
+    /// How to test in a browser on this Mac, for the prompt. nil for a demo product.
+    public var browserRule: String?
 
     public init(contextFile: URL, workingDirectory: String, readableFolders: [String], relatedNames: [String], approxTokens: Int,
                 contextFolders: [String] = [], skillsLine: String? = nil, skillNames: [String] = []) {
@@ -493,6 +495,7 @@ public struct AgentContextBundle: Sendable, Equatable {
         if !product.isDemo {
             bundle.memory = ProductMemory.prompt(product)
             bundle.memoryCount = ProductMemory.count(product)
+            bundle.browserRule = BrowserTesting.rule(browser: BrowserTesting.installed())
         }
         return bundle
     }
@@ -538,6 +541,7 @@ public struct AgentContextBundle: Sendable, Equatable {
         "\(Brand.name) wrote a context file for this session at \(contextFile.path). Read it before working across repositories."
             + (relatedNames.isEmpty ? "" : " Related repositories you may read: \(relatedNames.joined(separator: ", ")).")
             + (skillsLine.map { " " + $0 } ?? "")
+            + (browserRule.map { "\n\n" + $0 } ?? "")
             + (memory.map { "\n\n" + $0 } ?? "")
     }
 

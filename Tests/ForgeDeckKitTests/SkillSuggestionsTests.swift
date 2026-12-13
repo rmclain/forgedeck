@@ -148,13 +148,30 @@ import Testing
         #expect(SkillSuggestions.suggestions(for: product, entries: first).map(\.entry.name) == ["tester", "docs"])
         #expect(SkillSuggestions.toReview(for: product, entries: first).isEmpty)
 
-        // A later suggestion the person has not seen asks again.
+        // A later suggestion stays on the card but never asks for review again: skills were settled once.
         let later = first + [ProposedSkill(name: "perf", repo: "example/skills")]
-        #expect(SkillSuggestions.toReview(for: product, entries: later).map(\.entry.name) == ["perf"])
+        #expect(SkillSuggestions.toReview(for: product, entries: later).isEmpty)
+        #expect(SkillSuggestions.suggestions(for: product, entries: later).map(\.entry.name).contains("perf"))
 
         // Older files have no reviewed list and decode unchanged.
         let data = try JSONEncoder().encode(Product(name: "Old"))
         #expect(try JSONDecoder().decode(Product.self, from: data).skillsReviewed == nil)
+    }
+
+    @Test func skillsAreReviewedOnlyBeforeAProductHasSkillsOrMovesOn() {
+        let entries = ["tester", "docs"].map { ProposedSkill(name: $0, repo: "example/skills") }
+        // A new product's first suggestions ask for review.
+        #expect(SkillSuggestions.toReview(for: Product(name: "Fresh"), entries: entries).count == 2)
+
+        // Already has a skill, even from before the reviewed list existed: no review.
+        var withSkills = Product(name: "Old")
+        withSkills.agentSkills = [ProposedSkill(name: "lint", repo: "example/skills").skill]
+        #expect(SkillSuggestions.toReview(for: withSkills, entries: entries).isEmpty)
+
+        // Past the step: it has a plan.
+        var planned = Product(name: "Planned")
+        planned.plans = [FeaturePlan(request: "Dark mode")]
+        #expect(SkillSuggestions.toReview(for: planned, entries: entries).isEmpty)
     }
 
     @Test func aPluginChosenByItsPluginNameIsNotSuggestedAgain() {

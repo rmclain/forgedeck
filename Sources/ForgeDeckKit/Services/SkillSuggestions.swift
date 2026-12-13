@@ -164,11 +164,18 @@ public enum SkillSuggestions {
         return entries.filter { !known.contains($0.name) && !($0.plugin.map(known.contains) ?? false) }.map(check)
     }
 
-    /// Suggestions still waiting for the person: valid, and not on the list the last time they chose or turned one down.
-    /// Choosing some skills reviews the whole list, so the ones left over stop asking for review.
+    /// Suggestions still waiting for the person. Skills are reviewed once, after the first suggestions: a product that
+    /// already has skills (chosen or turned down), was reviewed before, or is past that step (it has plans, or its
+    /// blueprint is approved) never asks again. Later suggestions stay on the Skills card without a review notice.
     public static func toReview(for product: Product, entries: [ProposedSkill]) -> [SkillSuggestion] {
-        let reviewed = Set(product.skillsReviewed ?? [])
-        return suggestions(for: product, entries: entries).filter { $0.isValid && !reviewed.contains($0.entry.name) }
+        guard awaitsFirstReview(product) else { return [] }
+        return suggestions(for: product, entries: entries).filter(\.isValid)
+    }
+
+    /// True until the person has settled skills for the product once, or the product moved past that step.
+    public static func awaitsFirstReview(_ product: Product) -> Bool {
+        (product.agentSkills ?? []).isEmpty && (product.skillsReviewed ?? []).isEmpty
+            && (product.plans ?? []).isEmpty && product.genesis?.approvedStack == nil
     }
 
     /// Records every suggestion on the list as reviewed. Called when the person chooses or turns down a skill.

@@ -128,8 +128,11 @@ public enum ForgeDeckSkill {
         each plan task an agent is on, its state in words (working, waiting on you, out of usage, blocked), the usage left per \
         agent, and the overnight queue. Use `\(tool) terminal tail <session-id|slug> --lines 60` to read what a stuck or waiting terminal actually printed, \
         and `\(tool) plan show <slug> [<plan-id>]` to inspect steps, gates, checkpoints, and critique findings. Answer in a few lines. To act:
-        - `\(tool) request approve <slug> [<plan-id>] [--auto-continue] --from remote`: approve and start a ready plan.
-        - `\(tool) request start-task <slug> [<plan-id>] [--agent <name>] --from remote`: start the next task on an executing plan.
+        - `\(tool) plan start <slug> [<plan-id>] [--auto-continue] --from remote`: approve a ready plan, or start the next task \
+        on an executing one. It answers at once with what started (or why not). Only when it says \(Brand.name) is not answering, \
+        queue it instead: `\(tool) request approve <slug> [<plan-id>] --from remote` or `\(tool) request start-task <slug> [<plan-id>] --from remote`.
+        - `\(tool) terminal watch <session-id|slug> --from remote`: follow a terminal until its agent waits on the person or ends \
+        (up to 9 minutes; run it again to keep watching). Use it after starting work instead of reading `terminal tail` over and over.
         - `\(tool) request pause|resume|restart <slug> --from remote`: pause, resume, or restart the running task.
         - `\(tool) request switch <slug> <agent> --from remote`: continue the product's running task with another agent.
         - `\(tool) request queue|unqueue <slug> --from remote`, `\(tool) request start-queue [HH:MM] --from remote`, `\(tool) request stop-queue --from remote`: manage the overnight queue.
@@ -184,7 +187,7 @@ public enum ForgeDeckSkill {
         let tool = cli.contains(" ") ? "\"\(cli)\"" : cli
         let bare = ["find", "list", "usage", "agents", "alerts", "attention", "git status", "mcp", "audit", "terminal list", "plan list --all"].map { "\(tool) \($0)" }
         let withArguments = ["find", "list", "context", "memory", "status", "links", "leads", "skills", "issue list", "plan list", "plan show", "plan check", "env check", "run check", "blueprint check",
-                             "agents", "usage", "alerts", "attention", "git status", "mcp", "releases", "audit", "actions list", "terminal list", "terminal tail"]
+                             "agents", "usage", "alerts", "attention", "git status", "mcp", "releases", "audit", "actions list", "terminal list", "terminal tail", "terminal watch"]
             .map { "\(tool) \($0) *" }
         return (bare + withArguments + ["\(tool) ci * --brief"]).sorted()
     }
