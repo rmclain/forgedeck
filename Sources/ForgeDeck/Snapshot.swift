@@ -87,6 +87,17 @@ enum Snapshot {
                 model.selectedIssues = Set((product.issues ?? []).filter { !$0.isDone }.prefix(2).map(\.id))
                 model.selectedGitHubIssues = Set(ProductIssues.githubIssues(product, cache: model.cache).prefix(1).map(\.id))
             })
+            shots.append(Shot(name: "product-running-strip") { model in
+                // A plan running while another tab is open: Work comes first, and the strip says what the agent is doing.
+                guard var plan = (model.product(product.id)?.plans ?? []).first(where: { $0.phase == .ready || $0.phase == .executing }),
+                      plan.steps.count >= 3 else { return }
+                plan.phase = .executing
+                plan.steps[0].doneAt = .now
+                plan.steps[1].doneAt = .now
+                model.updatePlan(plan.id, in: product.id) { $0 = plan }
+                model.route = .product(product.id)
+                model.productTab = .development
+            })
             shots.append(Shot(name: "product-plans-executing") { model in
                 // The ready demo plan, running: step 1 done, step 2 working, step 3's checkpoint unreadable.
                 guard var plan = (model.product(product.id)?.plans ?? []).first(where: { $0.phase == .ready || $0.phase == .executing }),

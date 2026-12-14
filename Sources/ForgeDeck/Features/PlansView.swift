@@ -630,23 +630,7 @@ struct PlanRows: View {
         }
     }
 
-    /// What the running plan's agent is doing now, in one line: the task, the agent, its state, and when it last printed.
-    private func nowLine(_ plan: FeaturePlan) -> (text: String, tone: Tone) {
-        let chosen = plan.chosenSteps
-        guard let index = chosen.firstIndex(where: { !$0.isDone }) else { return ("Every task is done", .ok) }
-        let step = chosen[index]
-        var parts = ["Task \(index + 1) of \(chosen.count): \(step.shownTitle)"]
-        guard let running = model.runningTask(plan) else {
-            parts.append(plan.autoContinue == true ? "starting next" : "no agent running")
-            return (parts.joined(separator: " · "), plan.autoContinue == true ? .accent : .warn)
-        }
-        parts.append(AgentCatalog.name(running.run.program))
-        let state = model.agentStates[running.session.id]?.state
-        parts.append(state?.title ?? "Working")
-        if let last = running.session.lastOutputAt { parts.append("last output \(RelativeTime.compact(last, now: model.now)) ago") }
-        let tone: Tone = state?.needsPerson == true ? .warn : .accent
-        return (parts.joined(separator: " · "), tone)
-    }
+    private func nowLine(_ plan: FeaturePlan) -> (text: String, tone: Tone) { model.planNowLine(plan) }
 
     /// The last few lines the running task's terminal printed, so the page shows the work without opening it.
     @ViewBuilder private func terminalTail(_ plan: FeaturePlan) -> some View {
@@ -1695,5 +1679,31 @@ extension AppModel {
             sheet = .plan(productID: product.id, planID: ready.id)
             return true
         } catch { show("Could not import plan JSON: \(error.localizedDescription)", isError: true); return false }
+    }
+}
+
+extension AppModel {
+    /// The product's running plan: the one executing, the one with an agent at work first.
+    func activePlan(_ product: Product) -> FeaturePlan? {
+        let running = (product.plans ?? []).filter { $0.phase == .executing }
+        return running.first { runningTask($0) != nil } ?? running.first
+    }
+
+    /// What the running plan's agent is doing now, in one line: the task, the agent, its state, and when it last printed.
+    func planNowLine(_ plan: FeaturePlan) -> (text: String, tone: Tone) {
+        let chosen = plan.chosenSteps
+        guard let index = chosen.firstIndex(where: { !$0.isDone }) else { return ("Every task is done", .ok) }
+        let step = chosen[index]
+        var parts = ["Task \(index + 1) of \(chosen.count): \(step.shownTitle)"]
+        guard let running = runningTask(plan) else {
+            parts.append(plan.autoContinue == true ? "starting next" : "no agent running")
+            return (parts.joined(separator: " · "), plan.autoContinue == true ? .accent : .warn)
+        }
+        parts.append(AgentCatalog.name(running.run.program))
+        let state = agentStates[running.session.id]?.state
+        parts.append(state?.title ?? "Working")
+        if let last = running.session.lastOutputAt { parts.append("last output \(RelativeTime.compact(last, now: now)) ago") }
+        let tone: Tone = state?.needsPerson == true ? .warn : .accent
+        return (parts.joined(separator: " · "), tone)
     }
 }

@@ -604,8 +604,10 @@ final class AppModel {
         paletteOpen = false
     }
 
-    func open(_ product: Product, tab: ProductTab = .overview) {
-        productTab = tab
+    /// Opens a product on `tab`, or with none given, on Work while a plan runs (that's what you came to check) and on
+    /// Overview otherwise.
+    func open(_ product: Product, tab: ProductTab? = nil) {
+        productTab = tab ?? (activePlan(self.product(product.id) ?? product) != nil ? .plans : .overview)
         go(.product(product.id))
         update(product.id) { $0.lastOpenedAt = .now }
     }

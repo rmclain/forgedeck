@@ -1157,6 +1157,21 @@ enum SelfTest {
               let product = model.products.first(where: { $0.checkouts.first?.path == root.appending(path: "selftest-remote").path }) else {
             return check("a product for the Remote Mac checks", false)
         }
+        // A product opens on Work while a plan runs, and on Overview otherwise.
+        model.open(product)
+        check("a product with no running plan opens on Overview", model.productTab == .overview)
+        var running = FeaturePlan(request: "Selftest running plan")
+        running.phase = .executing
+        running.steps = [.init(id: "S01", title: "S01 · First"), .init(id: "S02", title: "Second")]
+        model.update(product.id) { $0.plans = [running] }
+        model.route = .overview
+        model.open(product)
+        check("a product with a running plan opens on Work", model.productTab == .plans)
+        check("a step's title doesn't repeat its id", running.steps[0].shownTitle == "First" && running.number(of: running.steps[1]) == 2)
+        model.open(product, tab: .mcp)
+        check("a chosen tab still wins over Work", model.productTab == .mcp)
+        model.update(product.id) { $0.plans = [] }
+
         let saved = model.remoteClient
         model.remoteClient = RemoteMacClient(runner: RemoteLoopback(model: model))
         defer { model.remoteClient = saved }
