@@ -133,14 +133,11 @@ struct AgentRow: View {
             EmptyView()
         }
         if row.sessionID != nil, !row.isReview, !row.isSession, !row.isDemo, !others.isEmpty {
-            Menu {
-                ForEach(others) { spec in
-                    let left = AgentHeadroom.left(spec.program, usage: model.usage, now: model.now)
-                    Button("\(spec.name)" + (left.map { " · \(Int($0))% left" } ?? "")) { model.continueTask(row, with: spec.program) }
-                }
-            } label: { Icon(.handoff, size: 12) }
+            AgentModelMenu(product: row.productID.flatMap { model.product($0) }, excluding: row.program,
+                           detail: { program in AgentHeadroom.left(program, usage: model.usage, now: model.now).map { "\(Int($0))% left" } },
+                           action: { program, chosen in model.continueTask(row, with: program, model: chosen) }) { Icon(.handoff, size: 12) }
                 .menuStyle(.button).buttonStyle(.kit(.icon)).menuIndicator(.hidden).fixedSize()
-                .help("Continue task \(row.stepID) with another agent").accessibilityLabel("Continue task \(row.stepID) with another agent")
+                .help("Continue task \(row.stepID) with another agent and model").accessibilityLabel("Continue task \(row.stepID) with another agent")
         }
         IconButton(.terminal, label: row.sessionID == nil ? "Open the plan" : "Show the terminal") { model.showSession(row) }
     }
@@ -355,6 +352,7 @@ struct ForgeMasterPage: View {
                 }
                 .frame(minWidth: 320)
             }
+            PlanHistoryCard(entries: PlanHistory.entries(model.activeProducts, includingDemo: true), subtitle: "every product, newest first")
             ForgeMasterLogCard()
         }
     }

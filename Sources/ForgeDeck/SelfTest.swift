@@ -843,6 +843,22 @@ enum SelfTest {
         model.startNextPlanTask(started, in: model.product(product.id) ?? product, program: missing)
         check("starting a task records its agent without crashing", model.plan(started.id, in: product.id)?.steps.first?.agent == missing,
               model.toast?.text ?? "")
+        model.startNextPlanTask(started, in: model.product(product.id) ?? product, program: missing, model: "selftest-model")
+        check("a model picked for a task is kept on the task for its next run", model.plan(started.id, in: product.id)?.steps.first?.model == "selftest-model")
+        model.startNextPlanTask(started, in: model.product(product.id) ?? product, program: missing)
+        check("starting it again on the same agent keeps the picked model", model.plan(started.id, in: product.id)?.steps.first?.model == "selftest-model")
+
+        // Finished plans stay in the history until deleted, newest first, on the Work tab and the ForgeMaster page.
+        let history = PlanHistory.done(model.product(product.id)?.plans ?? [])
+        check("a finished plan stays in the history", !history.isEmpty && history.allSatisfy { $0.phase == .done }
+              && PlanHistory.entries(model.activeProducts).contains { $0.plan.id == history[0].id })
+
+        // Waiting on you says why: an agent's question outranks a plan to review.
+        let asking = AgentBoardRow(id: "selftest", productID: product.id, productName: product.name, planID: nil, planName: "", stepID: "1", stepTitle: "Build",
+                                   program: "claude", state: .waitingOnYou("Keep it?"), since: .now)
+        let reasons = model.waitReasons(board: [asking], reviews: [ReviewItem(id: "plan-x", kind: .plan, product: product, title: "Plan", detail: "", tab: .plans)])
+        check("Waiting on you shows why, most urgent first", reasons[product.id] == [.asks, .plan],
+              reasons[product.id].map { "\($0)" } ?? "none")
     }
 
     /// The overseer on a real project, without starting a real agent: a session stopped at its usage limit, the
@@ -1150,6 +1166,9 @@ enum SelfTest {
         model.openAgent(current)
         check("Open with starts the product's own agent", model.toast?.text.contains("selftest-agent is not installed") == true
               && model.terminals.sessions(for: product.id).isEmpty, model.toast?.text ?? "")
+        model.openAgent(current, program: "selftest-other-agent", model: "selftest-other-model")
+        check("Open With starts the agent picked for this one session", model.toast?.text.contains("selftest-other-agent is not installed") == true
+              && model.portfolio.agentProgram(for: model.product(product.id)) == "selftest-agent", model.toast?.text ?? "")
 
         guard let launch = TerminalLaunch.command(["/bin/sleep", "30"], kind: .agent, title: "agent", in: folder.path) else {
             return check("a stand-in agent session starts", false)

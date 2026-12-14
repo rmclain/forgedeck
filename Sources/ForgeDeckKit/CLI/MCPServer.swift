@@ -295,6 +295,7 @@ public struct ForgeDeckMCPServer: Sendable {
                 "plan": prop("string", "Optional plan ID prefix or name"),
                 "step": prop("string", "Optional step ID (for mark_done, send_back, review)"),
                 "agent": prop("string", "Optional agent program (for start_task, critique)"),
+                "model": prop("string", "Optional model for that agent, such as opus or sonnet; the agent's model for the product when left out"),
                 "skip": .object(["type": .string("array"), "items": .object(["type": .string("string")]), "description": .string("Step IDs to skip on approve")]),
                 "auto_continue": prop("boolean", "Enable/disable auto-continue (set_auto_continue; also applied on start, approve, start_task)"),
                 "force": prop("boolean", "Start even though the plan names files that are missing (start, approve, start_task)"),
@@ -348,6 +349,7 @@ public struct ForgeDeckMCPServer: Sendable {
                 "text": prop("string", "Text to send (for send)"),
                 "key": prop("string", "Key to send (for interrupt: esc, ctrl-c, enter)", enumValues: ["esc", "ctrl-c", "enter"]),
                 "agent": prop("string", "Agent program (for switch_agent / start_agent)"),
+                "model": prop("string", "Optional model for that agent, such as opus or sonnet; the agent's model for the product when left out"),
                 "prompt": prop("string", "Optional initial prompt (for start_agent)"),
              ], required: ["action", "target"]),
              readOnly: false, destructive: true),
@@ -601,6 +603,7 @@ public struct ForgeDeckMCPServer: Sendable {
             if let plan = args["plan"]?.stringValue { params["plan"] = .string(plan) }
             if let step = args["step"]?.stringValue { params["step"] = .string(step) }
             if let agent = args["agent"]?.stringValue { params["agent"] = .string(agent) }
+            if let model = args["model"]?.stringValue { params["model"] = .string(model) }
             if let skip = args["skip"] { params["skip"] = skip }
             if let ac = args["auto_continue"]?.boolValue {
                 params["autoContinue"] = .bool(ac)
@@ -691,10 +694,11 @@ public struct ForgeDeckMCPServer: Sendable {
                 return toolFromIPC(callIPC("terminal.send", params: ["session": .string(target), "product": .string(target), "key": .string(key)]))
             case "switch_agent":
                 guard let agent = args["agent"]?.stringValue else { return toolError("Missing agent") }
-                return toolFromIPC(callIPC("task.switch_agent", params: ["product": .string(target), "agent": .string(agent)]))
+                return toolFromIPC(callIPC("task.switch_agent", params: ["product": .string(target), "agent": .string(agent)].merging(args["model"]?.stringValue.map { ["model": JSONValue.string($0)] } ?? [:]) { a, _ in a }))
             case "start_agent":
                 var params: [String: JSONValue] = ["product": .string(target)]
                 if let agent = args["agent"]?.stringValue { params["agent"] = .string(agent) }
+                if let model = args["model"]?.stringValue { params["model"] = .string(model) }
                 if let prompt = args["prompt"]?.stringValue { params["prompt"] = .string(prompt) }
                 return toolFromIPC(callIPC("agent.start", params: params))
             case "close":

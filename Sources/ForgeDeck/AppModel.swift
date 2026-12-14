@@ -425,6 +425,8 @@ final class AppModel {
     var now = Date.now
     // Overseer: the plan tasks running in terminals here, what each is doing, and what the overseer did about it.
     var taskRuns: [UUID: TaskRun] = [:]
+    /// Models each agent offers, read once from the agent when it can list them; menus fall back to its suggestions.
+    var agentModelLists: [String: [AgentModelOption]] = [:]
     /// Task terminals the person paused, by session. The overseer leaves them alone until Resume.
     var pausedTasks: Set<UUID> = []
     /// Every other agent running in a terminal here (Start Agent, setup agents, Forge Remote, an agent typed into a

@@ -71,3 +71,26 @@ import Testing
         #expect(AgentCatalog.name("gemini") == "Gemini CLI")
     }
 }
+
+@Suite struct AgentModelOptionTests {
+    @Test func aBlankOrSpacedModelMeansTheAgentsOwn() {
+        #expect(AgentModelOption.clean("  ") == nil)
+        #expect(AgentModelOption.clean(nil) == nil)
+        #expect(AgentModelOption.clean("rm -rf") == nil)
+        #expect(AgentModelOption.clean(" opus ") == "opus")
+    }
+
+    @Test func menusOfferSuggestionsAndKeepTheChosenModel() throws {
+        let claude = try #require(AgentCatalog.spec("claude"))
+        #expect(AgentModelOption.options(claude, listed: nil, current: nil).map(\.id) == ["opus", "sonnet", "haiku"])
+        #expect(AgentModelOption.options(claude, listed: nil, current: "claude-opus-5-5").first?.id == "claude-opus-5-5")
+        let listed = [AgentModelOption(id: "m1", name: "Model One")]
+        #expect(AgentModelOption.options(claude, listed: listed, current: "m1") == listed)
+    }
+
+    @Test func aPickedModelGoesOnTheCommandLine() {
+        let argv = AgentCatalog.command(program: URL(fileURLWithPath: "/usr/local/bin/codex"), folders: [], pointer: nil, message: nil,
+                                        model: "gpt-5-codex", workingDirectory: "/tmp")
+        #expect(argv.contains("--model") && argv.last == "gpt-5-codex")
+    }
+}

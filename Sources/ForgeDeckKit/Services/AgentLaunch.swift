@@ -149,3 +149,26 @@ public enum AgentCatalog {
         return spec.suggestedModels.map { (id: $0, name: $0) }
     }
 }
+
+/// One model an agent can start with, for menus that pick an agent and its model together.
+public struct AgentModelOption: Hashable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public init(id: String, name: String) { self.id = id; self.name = name }
+
+    /// A model name typed or picked, trimmed; nil when empty, so the agent's usual model applies.
+    public static func clean(_ model: String?) -> String? {
+        guard let trimmed = model?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty, !trimmed.contains(" ") else { return nil }
+        return trimmed
+    }
+
+    /// What a menu offers for an agent: its listed models when known (an empty list is still loading), else its suggestions, with the model already
+    /// chosen for it kept on the list.
+    public static func options(_ spec: AgentSpec, listed: [AgentModelOption]?, current: String?) -> [AgentModelOption] {
+        var options = listed.flatMap { $0.isEmpty ? nil : $0 } ?? spec.suggestedModels.map { AgentModelOption(id: $0, name: $0) }
+        if let current = clean(current), !options.contains(where: { $0.id == current }) {
+            options.insert(AgentModelOption(id: current, name: current), at: 0)
+        }
+        return options
+    }
+}

@@ -43,6 +43,8 @@ public enum MCPSuggestions {
         /// A game: an engine project or game libraries. Godot projects also set `godot`.
         public var game = false
         public var godot = false
+        /// A Unity project. Also sets `game`.
+        public var unity = false
         /// Visual or media work: 3D, video, animation, design.
         public var design = false
 
@@ -125,6 +127,7 @@ public enum MCPSuggestions {
         if words.contains("vercel") { signals.vercel = true }
         if !words.isDisjoint(with: ["game", "games", "unity", "godot", "phaser", "three.js", "threejs", "bevy", "love2d", "pixi", "babylon", "unreal"]) { signals.game = true }
         if words.contains("godot") { signals.godot = true }
+        if words.contains("unity") { signals.unity = true }
         if !words.isDisjoint(with: ["design", "3d", "blender", "video", "animation", "media", "figma", "motion"]) { signals.design = true }
         for folder in folders {
             let root = URL(fileURLWithPath: folder)
@@ -137,7 +140,7 @@ public enum MCPSuggestions {
             if exists("default.project.json") || exists("aftman.toml") || exists("rokit.toml") || exists("wally.toml") { signals.roblox = true }
             if exists("vercel.json") || exists(".vercel") { signals.vercel = true }
             if exists("project.godot") { signals.godot = true; signals.game = true }
-            if exists("ProjectSettings/ProjectVersion.txt") { signals.game = true }
+            if exists("ProjectSettings/ProjectVersion.txt") { signals.unity = true; signals.game = true }
             if exists("supabase/config.toml") { signals.supabase = true }
             if exists("wp-content") || exists("style.css") && exists("functions.php") { signals.web = true }
             if let data = fm.contents(atPath: root.appending(path: "package.json").path), data.count < 1_000_000,

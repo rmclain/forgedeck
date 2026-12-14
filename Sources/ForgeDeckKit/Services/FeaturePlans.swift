@@ -56,6 +56,8 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         public var questions: [Question]?
         /// The agent the task's current run started with, by program name. nil: the product's agent.
         public var agent: String?
+        /// The model the task's current run started with, when one was picked for it. nil: the agent's model for the product.
+        public var model: String?
         /// How many times the overseer moved this task to another agent.
         public var switches: Int?
         /// The overseer's notes on this task: handoffs, answers, waits. Newest last.
@@ -156,6 +158,35 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         return chosenSteps.first { !$0.isDone }
     }
     public var progress: (done: Int, total: Int) { (chosenSteps.filter(\.isDone).count, chosenSteps.count) }
+
+    /// When the plan finished, for its place in the history. Older plans without a date use when they were made.
+    public var finishedAt: Date { doneAt ?? createdAt }
+}
+
+/// Finished plans, kept until the person deletes one: nothing prunes them by age or count.
+public enum PlanHistory {
+    /// A product's finished plans, newest first.
+    public static func done(_ plans: [FeaturePlan]) -> [FeaturePlan] {
+        plans.filter { $0.phase == .done }.sorted { $0.finishedAt > $1.finishedAt }
+    }
+
+    /// Every finished plan across these products, newest first, with its product. Demo products only when asked;
+    /// their rows carry the demo badge.
+    public static func entries(_ products: [Product], includingDemo: Bool = false) -> [(product: Product, plan: FeaturePlan)] {
+        products.filter { includingDemo || !$0.isDemo }
+            .flatMap { product in done(product.plans ?? []).map { (product: product, plan: $0) } }
+            .sorted { $0.plan.finishedAt > $1.plan.finishedAt }
+    }
+
+    /// The agents that ran the plan's tasks, by name, in the order they first appear.
+    public static func agents(_ plan: FeaturePlan, default program: String) -> [String] {
+        var seen: [String] = []
+        for step in plan.chosenSteps where step.isDone {
+            let name = AgentCatalog.name(step.agent ?? program)
+            if !seen.contains(name) { seen.append(name) }
+        }
+        return seen
+    }
 }
 
 /// What `.forgedeck/plan.json` held, checked.

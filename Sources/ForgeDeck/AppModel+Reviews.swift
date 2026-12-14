@@ -88,3 +88,61 @@ extension AppModel {
         }
     }
 }
+
+extension ReviewItem {
+    /// Why this review keeps its product under Waiting on you.
+    var waitReason: WaitReason? {
+        switch kind {
+        case .plan: .plan
+        case .blueprint: .blueprint
+        case .runSetup: .runSetup
+        case .environments: isProduction ? .production : .environments
+        case .skills: .skills
+        case .groups: nil
+        }
+    }
+}
+
+extension WaitReason {
+    /// The sidebar's icon for the reason.
+    var icon: KitIcon {
+        switch self {
+        case .asks: .question
+        case .blocked: .alert
+        case .stopped: .error
+        case .outOfUsage: .gauge
+        case .idle: .clock
+        case .yourTurn: .yourTurn
+        case .plan: .checklist
+        case .blueprint: .document
+        case .production, .environments: .infra
+        case .runSetup: .play
+        case .skills: .sparkle
+        }
+    }
+
+    var tone: Tone {
+        switch self {
+        case .asks, .blocked, .outOfUsage: .warn
+        case .stopped: .err
+        case .production: .prod
+        default: .accent
+        }
+    }
+}
+
+extension AppModel {
+    /// Why each product waits on the person, most urgent first: its agents' states, then its reviews.
+    func waitReasons(board: [AgentBoardRow], reviews: [ReviewItem]) -> [UUID: [WaitReason]] {
+        var found: [UUID: [WaitReason]] = [:]
+        for row in board {
+            guard let id = row.productID, let reason = WaitReason.from(row.state, hasSuggestion: row.suggestion != nil) else { continue }
+            found[id, default: []].append(reason)
+        }
+        for item in reviews {
+            guard let id = item.product?.id, let reason = item.waitReason else { continue }
+            found[id, default: []].append(reason)
+        }
+        return found.mapValues { WaitReason.ordered($0) }
+    }
+}

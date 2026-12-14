@@ -237,6 +237,9 @@ public enum DesktopProject {
         public var isSwiftExecutable = false
         /// A build script that takes --open, like the one in Mac app templates.
         public var hasBuildOpen = false
+        /// A Godot project (project.godot) and a Unity project (ProjectSettings/ProjectVersion.txt).
+        public var isGodot = false
+        public var isUnity = false
     }
 
     public static func inspect(_ path: String) -> Project? {
@@ -254,7 +257,9 @@ public enum DesktopProject {
         }
         if let manifest = read("Package.swift") { project.isSwiftExecutable = manifest.contains("executableTarget") }
         if let build = read("build.sh") { project.hasBuildOpen = build.contains("--open") }
-        let any = project.isElectron || project.isTauri || project.isSwiftExecutable || project.hasBuildOpen
+        project.isGodot = fm.fileExists(atPath: (path as NSString).appendingPathComponent("project.godot"))
+        project.isUnity = fm.fileExists(atPath: (path as NSString).appendingPathComponent("ProjectSettings/ProjectVersion.txt"))
+        let any = project.isElectron || project.isTauri || project.isSwiftExecutable || project.hasBuildOpen || project.isGodot || project.isUnity
         return any ? project : nil
     }
 
@@ -273,6 +278,9 @@ public enum DesktopProject {
             return recipe
         }
         if project.hasBuildOpen { return [recipe("Build and Open App", [["zsh", "./build.sh", "--open"]])] }
+        // Run the game itself, and open the editor to work in it. Unity's CLI opens the project with the right editor version.
+        if project.isGodot { return [recipe("Run Game", [["godot", "--path", "."]]), recipe("Open in Godot Editor", [["godot", "--editor", "--path", "."]])] }
+        if project.isUnity { return [recipe("Open in Unity", [["unity", "open", "."]])] }
         if project.isTauri { return [recipe("Run Desktop App", [["npx", "tauri", "dev"]])] }
         if project.isSwiftExecutable { return [recipe("Run App", [["swift", "run"]])] }
         if project.isElectron, project.scripts.contains("start"), !project.scripts.contains("dev") {

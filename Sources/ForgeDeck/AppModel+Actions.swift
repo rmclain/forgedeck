@@ -141,9 +141,11 @@ extension AppModel {
     }
 
     /// Starts an AI coding agent in the checkout. Nothing is sent anywhere: the agent starts in the folder.
-    func openAgent(_ product: Product, checkout wanted: LocalCheckout? = nil) {
+    /// - program, model: an agent and model picked for this one session (Open With); else the product's.
+    func openAgent(_ product: Product, checkout wanted: LocalCheckout? = nil, program chosen: String? = nil, model chosenModel: String? = nil) {
         guard let checkout = checkout(for: product, wanted) else { return }
-        let program = portfolio.agentProgram(for: product)
+        let program = chosen ?? portfolio.agentProgram(for: product)
+        let agentModel = AgentModelOption.clean(chosenModel) ?? portfolio.agentModel(for: product, program: program)
         guard let url = ExecutableLocator.find(program) else {
             show("\(AgentCatalog.name(program)) is not installed. Choose another agent in Settings, or for \(product.name) on its Development tab.", isError: true)
             return
@@ -155,21 +157,31 @@ extension AppModel {
             return show("Could not write the context file: \(error.localizedDescription)", isError: true)
         }
         if terminalsInApp {
-            if runInTerminal(bundle.command(program: url, model: portfolio.agentModel(for: product, program: program)), kind: .agent, title: "\(AgentCatalog.name(program)) · \(product.name)", product: product, checkout: checkout, directory: checkout.path,
+            if runInTerminal(bundle.command(program: url, model: agentModel), kind: .agent, title: "\(AgentCatalog.name(program)) · \(product.name)", product: product, checkout: checkout, directory: checkout.path,
                             banner: bundle.banner(product: product.name, program: program)) {
                 session(program, product: product, checkout: checkout, command: "ai-agent")
-                record("agent.start", product: product, detail: "agent=\(program) related=\(bundle.relatedNames.joined(separator: ",")) app=ForgeDeck")
+                record("agent.start", product: product, detail: "agent=\(program) model=\(agentModel ?? "default") related=\(bundle.relatedNames.joined(separator: ",")) app=ForgeDeck")
             }
             return
         }
         Task {
-            let outcome = await launcher.run(command: bundle.command(program: url, model: portfolio.agentModel(for: product, program: program)), in: checkout.path, terminalBundleID: terminalForCommands)
+            let outcome = await launcher.run(command: bundle.command(program: url, model: agentModel), in: checkout.path, terminalBundleID: terminalForCommands)
             if outcome.didOpen {
                 session(program, product: product, checkout: checkout, command: "ai-agent")
                 record("agent.start", product: product, detail: "agent=\(program) related=\(bundle.relatedNames.joined(separator: ","))")
             }
             report(outcome, success: bundle.relatedNames.isEmpty ? "Started \(program) in \(checkout.name)"
                                                                  : "Started \(program) with context for \(bundle.relatedNames.joined(separator: ", "))")
+        }
+    }
+
+    /// Reads the model list of each installed agent that can print one, once per launch, for the agent and model menus.
+    func loadAgentModels() async {
+        guard !Runtime.isAutomated else { return }
+        for spec in AgentCatalog.installed() where spec.listModels != nil && agentModelLists[spec.program] == nil {
+            agentModelLists[spec.program] = []
+            let listed = await AgentCatalog.models(spec)
+            agentModelLists[spec.program] = listed.map { AgentModelOption(id: $0.id, name: $0.name) }
         }
     }
 

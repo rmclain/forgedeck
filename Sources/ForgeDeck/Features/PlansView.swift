@@ -22,7 +22,10 @@ extension AppModel {
     /// Starts the first unfinished task: in a fresh agent session, or typed into the agent terminal already open.
     /// - program: the agent to start the task with, when the overseer picked one; else the agent the task last ran
     ///   with, else the product's.
-    func startNextPlanTask(_ plan: FeaturePlan, in product: Product, note: String? = nil, inOpenTerminal: Bool = false, program chosen: String? = nil) {
+    /// - model: the model to start it with, when the person picked one; else the model the task last ran with on the
+    ///   same agent, else the agent's model for the product.
+    func startNextPlanTask(_ plan: FeaturePlan, in product: Product, note: String? = nil, inOpenTerminal: Bool = false, program chosen: String? = nil,
+                           model chosenModel: String? = nil) {
         guard !product.isDemo, let current = self.plan(plan.id, in: product.id),
               let step = current.chosenSteps.first(where: { !$0.isDone }),
               let checkout = checkout(for: product) else { return }
@@ -45,6 +48,8 @@ extension AppModel {
         }
         guard savePlanWorkspace(current, checkout: checkout) else { return }
         let program = chosen ?? step.agent.flatMap { ExecutableLocator.find($0) == nil ? nil : $0 } ?? portfolio.agentProgram(for: product)
+        // A model picked now wins; a model picked for an earlier run of this task stays while the agent does.
+        let taskModel = AgentModelOption.clean(chosenModel) ?? (program == (step.agent ?? portfolio.agentProgram(for: product)) ? step.model : nil)
         let run: UUID
         do { run = try PlanWorkspace.prepareTask(current, step: step, folder: checkout.path, note: note, base: GitHead.read(checkout.path), agent: program) }
         catch { return show("Could not start task: \(error.localizedDescription)", isError: true) }
@@ -53,6 +58,7 @@ extension AppModel {
         updatePlan(current.id, in: product.id) { plan in
             guard let index = plan.steps.firstIndex(where: { $0.id == step.id }) else { return }
             plan.steps[index].agent = program == productAgent && plan.steps[index].agent == nil ? nil : program
+            plan.steps[index].model = taskModel
             plan.steps[index].waitUntil = nil
         }
         if inOpenTerminal, let open {
@@ -71,7 +77,7 @@ extension AppModel {
         }
         let session = startSetupAgent(product, checkout: checkout,
                                       prompt: PlanWorkspace.taskPrompt(current, step: step, run: run, note: note),
-                                      title: "Task: " + shortTitle(step.title), audit: "plan.task.start", program: program)
+                                      title: "Task: " + shortTitle(step.title), audit: "plan.task.start", program: program, model: taskModel)
         if let session {
             taskRuns[session.id] = TaskRun(productID: product.id, planID: current.id, stepID: step.id, program: program, run: run, sessionID: session.id)
         }
@@ -718,6 +724,10 @@ struct PlanRows: View {
                 if plan.phase == .executing {
                     Button("Send Next Task to Open Terminal") { model.startNextPlanTask(plan, in: product, inOpenTerminal: true) }
                         .disabled(!model.hasOpenAgentTerminal(product))
+                    AgentModelMenu(product: product, action: { program, chosen in model.startNextPlanTask(plan, in: product, program: program, model: chosen) }) {
+                        Text("Start Next Task With")
+                    }
+                    .disabled(model.runningTask(plan) != nil)
                 }
                 if OverseerQueue.isQueueable(plan) {
                     if model.isQueued(plan.id) {
@@ -963,6 +973,8 @@ struct PlanSheet: View {
     @State private var reviewFocuses: Set<PlanReviewFocus>?
     /// The agent picked to review; empty means another agent than the plan's own.
     @State private var reviewer = ""
+    /// The auditor's model for this audit; "" for its usual one. Cleared when the auditor changes.
+    @State private var reviewerModel = ""
     /// Installed agents, by program name; nil until looked up.
     @State private var agents: [String]? = nil
 
@@ -1194,10 +1206,18 @@ struct PlanSheet: View {
                 }
                 .labelsHidden().fixedSize()
                 .accessibilityLabel("Auditor")
+                .onChange(of: reviewer) { reviewerModel = "" }
                 .help("The agent that audits the plan. Automatic picks another agent than the one that wrote it, with usage left.")
+                if !reviewer.isEmpty {
+                    AgentModelPicker(agent: reviewer, current: reviewerModel, set: { reviewerModel = $0 },
+                                     defaultLabel: model.portfolio.agentModel(for: product, program: reviewer).map { "Usual (\($0))" } ?? "Agent default",
+                                     labeled: false)
+                        .help("The model the auditor starts with, for this audit only")
+                }
                 Button(again ? "Audit Again" : "Audit Plan") {
                     let order = PlanReviewFocus.allCases.filter { picked.contains($0) }
-                    model.startCritique(plan, in: product, focuses: order, critic: reviewer.isEmpty ? nil : reviewer)
+                    model.startCritique(plan, in: product, focuses: order, critic: reviewer.isEmpty ? nil : reviewer,
+                                        criticModel: reviewerModel.isEmpty ? nil : reviewerModel)
                 }
                 .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo || picked.isEmpty)
                 .help(picked.isEmpty ? "Pick at least one audit" : "Audit the plan for \(PlanReviewFocus.names(PlanReviewFocus.allCases.filter { picked.contains($0) }))")
