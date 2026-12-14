@@ -101,3 +101,33 @@ import Testing
         #expect(shared.plans.map(\.id) == [ready.id] && shared.plans.first?.steps.first?.title == "one")
     }
 }
+
+@Suite struct RemoteMacSetupTests {
+    @Test func theBestExistingKeyPairIsUsed() {
+        let files: Set<String> = ["/h/.ssh/id_rsa", "/h/.ssh/id_rsa.pub", "/h/.ssh/id_ed25519.pub"]
+        #expect(RemoteMacSetup.publicKey(home: "/h") { files.contains($0) } == "/h/.ssh/id_rsa.pub", "a .pub without its private key doesn't count")
+        #expect(RemoteMacSetup.publicKey(home: "/h") { _ in false } == nil)
+    }
+
+    @Test func fingerprintsAreReadFromSSHKeygen() {
+        #expect(RemoteMacSetup.fingerprint(in: "256 SHA256:Zx9+abc/DEF root@mini.local (ED25519)\n") == "SHA256:Zx9+abc/DEF")
+        #expect(RemoteMacSetup.fingerprint(in: "garbage") == nil)
+    }
+
+    @Test func interactiveStepsAreArgumentArraysThatNeverSkipTheHostKeyCheck() {
+        let install = RemoteMacSetup.installKeyCommand(publicKey: "/h/.ssh/id_ed25519.pub", alias: "mini.local")
+        #expect(install == ["/usr/bin/ssh-copy-id", "-i", "/h/.ssh/id_ed25519.pub", "-o", "StrictHostKeyChecking=ask", "mini.local"])
+        #expect(RemoteMacSetup.installKeyCommand(publicKey: "/h/.ssh/id_ed25519.pub", alias: "-oProxyCommand=x") == nil)
+        #expect(RemoteMacSetup.installKeyCommand(publicKey: "/h/.ssh/id_ed25519", alias: "mini.local") == nil, "only a public key is sent")
+        #expect(RemoteMacSetup.createKeyCommand(home: "/h", comment: "MacBook").contains("ed25519"))
+    }
+
+    @Test func remoteLoginIsReadFromPort22() async {
+        struct Answer: ProcessRunning {
+            let code: Int32
+            func run(_ request: ProcessRequest) async throws -> ProcessResult { ProcessResult(exitCode: code) }
+        }
+        #expect(await RemoteMacSetup.remoteLoginIsOn(runner: Answer(code: 0)))
+        #expect(!(await RemoteMacSetup.remoteLoginIsOn(runner: Answer(code: 1))))
+    }
+}

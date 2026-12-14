@@ -295,6 +295,7 @@ final class AppModel {
     var remoteCheckedAt: Date?
     var remoteBusy = false
     var remoteNotes: [RemoteNoteEntry] = []
+    var remoteSetup = RemoteSetupStatus()
     /// Replaceable in the self-test, which must not open SSH connections.
     @ObservationIgnored var remoteClient = RemoteMacClient()
     var notesAdded: [NoteEntry] = []

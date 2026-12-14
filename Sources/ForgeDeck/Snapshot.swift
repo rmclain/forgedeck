@@ -725,6 +725,8 @@ enum Snapshot {
                 model.sheet = nil
                 model.portfolio.settings.remoteHost = nil
                 model.pairingCode = RemotePairing.makeCode()
+                model.remoteSetup = RemoteSetupStatus(remoteLoginOn: true, hostFingerprint: "SHA256:q3Vt9xR2mWb7LkP0dFh4sNc8yZu1aEoJ6gTi5vXwBnM",
+                                                      publicKey: NSHomeDirectory() + "/.ssh/id_ed25519.pub", keyChecked: true, hostKeyKnown: false)
                 model.portfolio.settings.pairedMacs = [PairedMac(id: UUID(), name: "MacBook Pro", tokenHash: RemotePairing.hash(RemotePairing.makeToken()),
                                                                  pairedAt: .now.addingTimeInterval(-86_400))]
                 let main = NSApp.windows.first { $0.canBecomeMain && !$0.isSheet }

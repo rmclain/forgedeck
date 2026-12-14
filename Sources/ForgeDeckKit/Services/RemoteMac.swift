@@ -260,3 +260,54 @@ public enum RemoteServe {
         return send(request) ?? .failure("ForgeDeck isn't running on this Mac. Open it, then try again.")
     }
 }
+
+/// The SSH setup Remote Mac needs, checked and started from Settings instead of a terminal: on the host, Remote Login
+/// and its host key fingerprint; on the sending Mac, an SSH key and a connection that works without a password.
+/// Interactive steps (a key passphrase, the other Mac's password, accepting its host key) run in ForgeDeck's own
+/// terminal, where the person answers them. ForgeDeck never types a password or accepts a host key itself.
+public enum RemoteMacSetup {
+    /// The host keys a Mac's SSH server offers, best first.
+    public static let hostKeyFiles = ["/etc/ssh/ssh_host_ed25519_key.pub", "/etc/ssh/ssh_host_ecdsa_key.pub", "/etc/ssh/ssh_host_rsa_key.pub"]
+    /// The person's own public keys, best first.
+    public static let keyNames = ["id_ed25519", "id_ecdsa", "id_rsa"]
+
+    /// The first of the person's SSH key pairs that exists, as the public key's path.
+    public static func publicKey(home: String = NSHomeDirectory(), fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> String? {
+        keyNames.map { "\(home)/.ssh/\($0)" }.first { fileExists($0) && fileExists($0 + ".pub") }.map { $0 + ".pub" }
+    }
+
+    /// Whether this Mac answers SSH: something listens on port 22 here (`nc -z`, one second).
+    public static func remoteLoginIsOn(runner: any ProcessRunning = SystemProcessRunner()) async -> Bool {
+        let request = ProcessRequest(executable: URL(fileURLWithPath: "/usr/bin/nc"), arguments: ["-z", "-G", "1", "127.0.0.1", "22"], timeout: 3)
+        return (try? await runner.run(request))?.ok == true
+    }
+
+    /// This Mac's SSH host key fingerprint ("SHA256:…"), to compare with what the other Mac shows when it connects.
+    public static func hostFingerprint(runner: any ProcessRunning = SystemProcessRunner(),
+                                       fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) async -> String? {
+        guard let file = hostKeyFiles.first(where: fileExists) else { return nil }
+        let request = ProcessRequest(executable: URL(fileURLWithPath: "/usr/bin/ssh-keygen"), arguments: ["-lf", file], timeout: 5)
+        guard let result = try? await runner.run(request), result.ok else { return nil }
+        return fingerprint(in: result.stdout)
+    }
+
+    /// The fingerprint in `ssh-keygen -l` output: "256 SHA256:abc… root@mini (ED25519)".
+    public static func fingerprint(in output: String) -> String? {
+        output.split(whereSeparator: \.isWhitespace).map(String.init).first { $0.hasPrefix("SHA256:") }
+    }
+
+    /// Makes a key in the terminal; ssh-keygen asks for a passphrase there.
+    public static func createKeyCommand(home: String = NSHomeDirectory(), comment: String) -> [String] {
+        ["/usr/bin/ssh-keygen", "-t", "ed25519", "-f", "\(home)/.ssh/id_ed25519", "-C", comment]
+    }
+
+    /// Installs the key on the other Mac in the terminal. ssh-copy-id shows the host key fingerprint for the person to
+    /// compare and accept, then asks for the other Mac's password once. Nil for an alias that could pass as an option.
+    public static func installKeyCommand(publicKey: String, alias: String) -> [String]? {
+        guard SSHConfig.isValidAlias(alias), publicKey.hasPrefix("/"), publicKey.hasSuffix(".pub") else { return nil }
+        return ["/usr/bin/ssh-copy-id", "-i", publicKey, "-o", "StrictHostKeyChecking=ask", alias]
+    }
+
+    /// Where the Mac's Remote Login switch is, in System Settings › General › Sharing.
+    public static let sharingSettingsURL = "x-apple.systempreferences:com.apple.Sharing-Settings.extension"
+}

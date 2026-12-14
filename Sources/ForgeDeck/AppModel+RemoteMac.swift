@@ -14,6 +14,20 @@ struct RemoteNoteEntry: Identifiable, Hashable {
     var at: Date
 }
 
+/// What Settings › Remote Mac last found about the SSH setup. nil: not checked yet.
+struct RemoteSetupStatus: Equatable {
+    var remoteLoginOn: Bool?
+    var hostFingerprint: String?
+    var publicKey: String?
+    var keyChecked = false
+    /// The other Mac's host key is in known_hosts.
+    var hostKeyKnown: Bool?
+    /// An SSH connection to the other Mac works without a password.
+    var connects: Bool?
+    var connectProblem: String?
+    var checking = false
+}
+
 extension AppModel {
     var thisMacName: String { Host.current().localizedName ?? "This Mac" }
 
@@ -135,6 +149,69 @@ extension AppModel {
             record("remote.pair", detail: "device=\(name) left=\(left)", outcome: "refused")
             return .failure(left > 0 ? "That code is wrong. \(left) tr\(left == 1 ? "y" : "ies") left." : "That code is wrong and no longer works. Show a new one on \(thisMacName).")
         }
+    }
+
+    // MARK: Setup, from Settings
+
+    /// The host's side: Remote Login, the host key fingerprint, and the command line.
+    func checkHostSetup() async {
+        if Runtime.isAutomated { return }
+        remoteSetup.remoteLoginOn = await RemoteMacSetup.remoteLoginIsOn()
+        remoteSetup.hostFingerprint = await RemoteMacSetup.hostFingerprint()
+    }
+
+    /// The sending Mac's side: a key, the other Mac's host key, and a connection without a password.
+    func checkSendSetup(alias: String) async {
+        if Runtime.isAutomated { return }
+        remoteSetup.publicKey = RemoteMacSetup.publicKey()
+        remoteSetup.keyChecked = true
+        let alias = alias.trimmingCharacters(in: .whitespaces)
+        guard SSHConfig.isValidAlias(alias) else {
+            remoteSetup.hostKeyKnown = nil; remoteSetup.connects = nil; remoteSetup.connectProblem = nil
+            return
+        }
+        remoteSetup.checking = true
+        defer { remoteSetup.checking = false }
+        let inspector = SSHInspector(timeout: 10)
+        remoteSetup.hostKeyKnown = await inspector.hostKeyIsKnown(alias: alias)
+        guard let uptime = SSHProbeCommand.find("uptime") else { return }
+        let result = await inspector.probe(alias: alias, command: uptime)
+        remoteSetup.connects = result.ok
+        remoteSetup.connectProblem = result.ok ? nil : result.detail
+    }
+
+    func openSharingSettings() {
+        guard let url = URL(string: RemoteMacSetup.sharingSettingsURL) else { return }
+        NSWorkspace.shared.open(url)
+        record("remote.setup.sharing")
+    }
+
+    /// Makes an SSH key in ForgeDeck's terminal, where ssh-keygen asks for a passphrase.
+    func createSSHKey(alias: String) {
+        runSetupStep(RemoteMacSetup.createKeyCommand(comment: thisMacName), title: "Create SSH Key", alias: alias)
+        record("remote.setup.key")
+    }
+
+    /// Installs this Mac's key on the other Mac in ForgeDeck's terminal: compare and accept its host key there, then
+    /// type its password once.
+    func installSSHKey(alias: String) {
+        guard let key = RemoteMacSetup.publicKey() else { return show("Create an SSH key first.", isError: true) }
+        guard let command = RemoteMacSetup.installKeyCommand(publicKey: key, alias: alias.trimmingCharacters(in: .whitespaces)) else {
+            return show("Type the other Mac's SSH host, such as mini.local.", isError: true)
+        }
+        runSetupStep(command, title: "Connect to \(alias)", alias: alias)
+        record("remote.setup.connect", detail: "host=\(alias)")
+        show("In the terminal: check that the fingerprint matches the one in the other Mac's Settings › Remote Mac, type yes, then its password.")
+    }
+
+    private func runSetupStep(_ command: [String], title: String, alias: String) {
+        guard let launch = TerminalLaunch.command(command, kind: .command, title: title, in: NSHomeDirectory()) else { return }
+        let session = terminals.open(launch, productID: nil, checkoutID: nil)
+        session.onExit = { [weak self] _ in Task { await self?.checkSendSetup(alias: alias) } }
+        terminals.select(session)
+        terminals.isVisible = true
+        NSApp.activate()
+        for window in NSApp.windows where window.canBecomeMain { window.makeKeyAndOrderFront(nil) }
     }
 
     // MARK: Sending Mac: the host link
