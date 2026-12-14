@@ -99,12 +99,13 @@ extension CLI {
 
         case "start-task":
             guard let slug = rest.first else {
-                io.err("usage: \(Brand.cliName) request start-task <product> [<plan id>] [--agent <name>] [--auto-continue] [--force]")
+                io.err("usage: \(Brand.cliName) request start-task <product> [<plan id>] [--agent <name>] [--model <model>] [--auto-continue] [--force]")
                 return CLIExit.usage
             }
             var params: [String: JSONValue] = ["product": .string(slug)]
             if rest.count > 1 { params["plan"] = .string(rest[1]) }
             if let agent = args.flags["agent"] { params["agent"] = .string(agent) }
+            if let model = args.flags["model"] { params["model"] = .string(model) }
             if args.switches.contains("auto-continue") { params["autoContinue"] = .bool(true) }
             if args.switches.contains("force") { params["force"] = .bool(true) }
             guard let response = requireApp("plan.start_task", params: params, source: source) else { return CLIExit.failure }
@@ -136,11 +137,12 @@ extension CLI {
 
         case "agent":
             guard let slug = rest.first else {
-                io.err("usage: \(Brand.cliName) request agent <product> [--agent <name>]")
+                io.err("usage: \(Brand.cliName) request agent <product> [--agent <name>] [--model <model>]")
                 return CLIExit.usage
             }
             var params: [String: JSONValue] = ["product": .string(slug)]
             if let agent = args.flags["agent"] { params["agent"] = .string(agent) }
+            if let model = args.flags["model"] { params["model"] = .string(model) }
             guard let response = requireApp("agent.start", params: params, source: source) else { return CLIExit.failure }
             return printIPC(response, asJSON: asJSON)
 
@@ -509,6 +511,7 @@ extension CLI {
             }
             if args.switches.contains("force") { params["force"] = .bool(true) }
             if let agent = args.flags["agent"] { params["agent"] = .string(agent) }
+            if let model = args.flags["model"] { params["model"] = .string(model) }
             if let note = args.flags["note"] { params["note"] = .string(note) }
             guard let response = requireApp("plan.start", params: params, source: source) else { return CLIExit.failure }
             return printIPC(response, asJSON: asJSON)
@@ -517,6 +520,7 @@ extension CLI {
                 params["focuses"] = .array(focus.split(separator: ",").map { .string(String($0).trimmingCharacters(in: .whitespaces)) })
             }
             if let agent = args.flags["agent"] { params["agent"] = .string(agent) }
+            if let model = args.flags["model"] { params["model"] = .string(model) }
             if args.switches.contains("stop") { params["stop"] = .bool(true) }
             guard let response = requireApp("plan.critique", params: params, source: source) else { return CLIExit.failure }
             return printIPC(response, asJSON: asJSON)
@@ -659,6 +663,9 @@ extension CLI {
             params["step"] = .string(stepID)
             if let title = args.flags["title"] { params["title"] = .string(title) }
             if let detail = args.flags["detail"] { params["detail"] = .string(detail) }
+            // Run without a terminal (an agent's tool call or a script), not typed by the person: their own edits lock a
+            // step against agent changes, an agent's don't.
+            if isatty(STDIN_FILENO) == 0 { params["byAgent"] = .bool(true) }
             guard let response = requireApp("plan.step.edit", params: params, source: source) else { return CLIExit.failure }
             return printIPC(response, asJSON: asJSON)
         case "remove":

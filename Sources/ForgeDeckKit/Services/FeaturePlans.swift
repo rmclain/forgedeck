@@ -56,6 +56,8 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         public var questions: [Question]?
         /// The agent the task's current run started with, by program name. nil: the product's agent.
         public var agent: String?
+        /// The model the task's current run started with, when one was picked for it. nil: the agent's model for the product.
+        public var model: String?
         /// How many times the overseer moved this task to another agent.
         public var switches: Int?
         /// The overseer's notes on this task: handoffs, answers, waits. Newest last.
@@ -156,6 +158,35 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         return chosenSteps.first { !$0.isDone }
     }
     public var progress: (done: Int, total: Int) { (chosenSteps.filter(\.isDone).count, chosenSteps.count) }
+
+    /// When the plan finished, for its place in the history. Older plans without a date use when they were made.
+    public var finishedAt: Date { doneAt ?? createdAt }
+}
+
+/// Finished plans, kept until the person deletes one: nothing prunes them by age or count.
+public enum PlanHistory {
+    /// A product's finished plans, newest first.
+    public static func done(_ plans: [FeaturePlan]) -> [FeaturePlan] {
+        plans.filter { $0.phase == .done }.sorted { $0.finishedAt > $1.finishedAt }
+    }
+
+    /// Every finished plan across these products, newest first, with its product. Demo products only when asked;
+    /// their rows carry the demo badge.
+    public static func entries(_ products: [Product], includingDemo: Bool = false) -> [(product: Product, plan: FeaturePlan)] {
+        products.filter { includingDemo || !$0.isDemo }
+            .flatMap { product in done(product.plans ?? []).map { (product: product, plan: $0) } }
+            .sorted { $0.plan.finishedAt > $1.plan.finishedAt }
+    }
+
+    /// The agents that ran the plan's tasks, by name, in the order they first appear.
+    public static func agents(_ plan: FeaturePlan, default program: String) -> [String] {
+        var seen: [String] = []
+        for step in plan.chosenSteps where step.isDone {
+            let name = AgentCatalog.name(step.agent ?? program)
+            if !seen.contains(name) { seen.append(name) }
+        }
+        return seen
+    }
 }
 
 /// What `.forgedeck/plan.json` held, checked.
@@ -236,7 +267,7 @@ public enum FeaturePlans {
         for (index, step) in raw.prefix(maxSteps).enumerated() {
             let label = "Step \(index + 1)"
             let id = (step.id ?? "").trimmingCharacters(in: .whitespaces)
-            let title = (step.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = StepTitles.withoutID((step.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines), id: id)
             if id.isEmpty || id.count > 20 || !id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }) {
                 problems.append("\(label) needs a short id made of letters, numbers, dots, dashes, or underscores.")
             } else if !seen.insert(id).inserted {
@@ -435,7 +466,7 @@ public enum FeaturePlans {
     /// Adds a step: at the end, right after or before a step, or at a 1-based position (clamped to the plan).
     /// Naming a step that is not in the plan is an error, never a silent append at the end.
     public static func addStep(to plan: FeaturePlan, title: String, detail: String = "", after: String? = nil,
-                               before: String? = nil, position: Int? = nil)
+                               before: String? = nil, position: Int? = nil, id wanted: String? = nil)
         -> Result<FeaturePlan, EditProblem> {
         let title = title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
         let detail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -443,8 +474,7 @@ public enum FeaturePlans {
         guard !title.isEmpty else { return .failure(.noTitle) }
         guard plan.steps.count < maxSteps else { return .failure(.tooMany) }
         guard !Redactor.looksLikeSecret(title), !Redactor.looksLikeSecret(detail) else { return .failure(.secret) }
-        let next = (plan.steps.compactMap { Int($0.id) }.max() ?? 0) + 1
-        var id = String(next)
+        var id = wanted ?? String((plan.steps.compactMap { Int($0.id) }.max() ?? 0) + 1)
         while plan.steps.contains(where: { $0.id == id }) { id += "a" }
         var step = FeaturePlan.Step(id: id, title: String(title.prefix(maxTitle)), detail: detail.isEmpty ? nil : String(detail.prefix(maxDetail)))
         step.added = true
@@ -658,4 +688,43 @@ public enum FeaturePlans {
         }
         return text + " Write the new version to `\(relativePath)` with the same plan ID, and change no code until \(Brand.name) sends the go-ahead."
     }
+}
+
+/// Step titles and numbers as the person reads them.
+public enum StepTitles {
+    /// The title without its own id repeated at the start: "S01 · Freeze the contract" with id S01 reads
+    /// "Freeze the contract". A title that is only the id stays as it is.
+    public static func withoutID(_ title: String, id: String) -> String {
+        guard !id.isEmpty, title.count > id.count, title.lowercased().hasPrefix(id.lowercased()) else { return title }
+        let rest = title.dropFirst(id.count)
+        guard let first = rest.first, !(first.isLetter || first.isNumber) else { return title }
+        let trimmed = rest.drop { $0.isWhitespace || "·:-–—.|)".contains($0) }
+        return trimmed.isEmpty ? title : String(trimmed)
+    }
+
+    /// A task id for a step that task `task` adds: S07a, S07b, and so on, so the plan reads which task asked for it.
+    public static func childID(of task: String, in plan: FeaturePlan) -> String {
+        let base = String(task.prefix(18))
+        for letter in "abcdefghijklmnopqrstuvwxyz" where !plan.steps.contains(where: { $0.id == base + String(letter) }) {
+            return base + String(letter)
+        }
+        return base + "z"
+    }
+
+    /// The same task in other words? Case, spacing, and closing punctuation don't count.
+    public static func same(_ a: String, _ b: String) -> Bool { normalized(a) == normalized(b) }
+
+    static func normalized(_ title: String) -> String {
+        title.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: ".!;:, "))
+    }
+}
+
+public extension FeaturePlan.Step {
+    /// The title as shown: without the id repeated at its start.
+    var shownTitle: String { StepTitles.withoutID(title, id: id) }
+}
+
+public extension FeaturePlan {
+    /// The step's place in the plan, from 1, as the person counts it.
+    func number(of step: Step) -> Int { (steps.firstIndex { $0.id == step.id } ?? steps.count) + 1 }
 }

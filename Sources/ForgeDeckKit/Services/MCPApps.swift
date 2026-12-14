@@ -22,7 +22,7 @@ public enum AppCategory: String, CaseIterable, Sendable {
 
 /// What kind of product an app's MCP server helps, read from the product's folders and stack.
 public enum AppFit: String, Sendable {
-    case any, web, apple, games, godot, roblox, design
+    case any, web, apple, games, godot, unity, roblox, design
 }
 
 public struct MCPApp: Sendable, Identifiable, Hashable {
@@ -94,15 +94,36 @@ public enum MCPApps {
                                      kind: .command, target: "uvx mcp-for-blender", signsIn: false),
                setup: "Install the add-on once (Set Up MCP), then enable \"Blender MCP\" in Blender's Preferences › Add-ons. It starts with Blender.",
                setupCommand: ["uvx", "mcp-for-blender", "install-addon"], fits: [.games, .design]),
+        MCPApp(id: "hi3d", name: "Hi3D", category: .threeD,
+               summary: "Text and images to textured 3D models. Its hosted MCP server lets an agent quote, create, and download models (paid per model) for a game or a scene.",
+               homepage: "https://hi3d.ai", appNames: ["Hi3D"],
+               download: "https://hi3d.ai",
+               server: MCPSuggestion(name: "hi3d", title: "Hi3D", why: "Creates textured 3D models from text or images and downloads them as GLB",
+                                     kind: .url, target: "https://agent.hi3d.ai/mcp", signsIn: true),
+               setup: "Models cost credits. The agent asks for a quote first; approve each one in its terminal.",
+               fits: [.games, .design]),
+        MCPApp(id: "mediaforge", name: "MediaForge", category: .threeD,
+               summary: "Makes game assets, video, and audio on this Mac: generates images and 3D models within a budget, cleans models up in Blender, and exports a game pack laid out for Godot or Unity.",
+               homepage: "https://github.com/rmclain/MediaForge", appNames: ["MediaForge"],
+               download: "https://github.com/rmclain/MediaForge",
+               server: MCPSuggestion(name: "mediaforge", title: "MediaForge", why: "Generates and prepares game assets, then exports a game pack (GLB, LODs, textures) for Godot or Unity",
+                                     kind: .command, target: "mediaforge mcp", signsIn: false),
+               setup: "Needs the mediaforge command (MediaForge › Settings › Command Line). Paid providers stay inside the budget set per project.",
+               fits: [.games, .design]),
         MCPApp(id: "godot", name: "Godot", category: .games,
-               summary: "Free, open-source game engine for 2D and 3D. Its MCP server lets an agent launch the editor, run the project, and read debug output.",
+               summary: "Free, open-source game engine for 2D and 3D. Its MCP server lets an agent run the project, read debug output, take screenshots of the running game, and send it input, so it can check its own work.",
                homepage: "https://godotengine.org", appNames: ["Godot", "Godot_mono"], cask: "godot",
-               server: MCPSuggestion(name: "godot", title: "Godot", why: "Launches the Godot editor, runs the project, and reads its debug output",
-                                     kind: .command, target: "npx -y @coding-solo/godot-mcp", signsIn: false),
-               fits: [.godot, .games]),
+               server: MCPSuggestion(name: "godot", title: "Godot", why: "Runs the project, reads its debug output, screenshots the running game, and sends it input",
+                                     kind: .command, target: "npx -y godot-mcp-runtime", signsIn: false),
+               setup: "For full editor control on Godot 4.7 or later, also try the Godot AI plugin (hi-godot/godot-ai) from the Asset Library.",
+               fits: [.godot]),
         MCPApp(id: "unity-hub", name: "Unity Hub", category: .games,
-               summary: "Installs and manages Unity editors and projects. Unity's AI tools and community MCP servers attach to the editor.",
-               homepage: "https://unity.com/download", appNames: ["Unity Hub"], cask: "unity-hub", fits: [.games]),
+               summary: "Installs and manages Unity editors and projects. The Unity CLI's MCP server drives the open editor: scenes, components, play mode, captures, tests, and builds.",
+               homepage: "https://unity.com/download", appNames: ["Unity Hub"], cask: "unity-hub",
+               server: MCPSuggestion(name: "unity", title: "Unity", why: "Drives the open Unity editor: scenes, components, play mode, captures, tests, and builds",
+                                     kind: .command, target: "unity mcp --tool-groups --cli-tools", signsIn: false),
+               setup: "Needs the Unity CLI (`unity`); keep it current with `unity self-update`. Open the project in the editor (Play › Open in Unity) so the server finds it. Added to a project, it reaches the editor that has that project open.",
+               fits: [.unity]),
         MCPApp(id: "roblox-studio", name: "Roblox Studio", category: .games,
                summary: "Builds Roblox experiences. It ships its own MCP server, so an agent can read and edit the open place.",
                homepage: "https://create.roblox.com", appNames: ["RobloxStudio"], cask: "robloxstudio",
@@ -151,8 +172,9 @@ public enum MCPApps {
             case .any: signals.hasCode
             case .web: signals.web
             case .apple: signals.apple
-            case .games: signals.game || signals.godot || signals.roblox
+            case .games: signals.game || signals.godot || signals.unity || signals.roblox
             case .godot: signals.godot
+            case .unity: signals.unity
             case .roblox: signals.roblox
             case .design: signals.design
             }

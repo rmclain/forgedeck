@@ -3,7 +3,7 @@ import ForgeDeckKit
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, launching, overseer, remote, data, cli, diagnostics
+    case general, launching, overseer, remote, remoteMac, data, cli, diagnostics
     var id: String { rawValue }
 
     var title: String {
@@ -12,6 +12,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .launching: "Launching"
         case .overseer: "Overseer"
         case .remote: "Forge Remote"
+        case .remoteMac: "Remote Mac"
         case .data: "Privacy & Data"
         case .cli: "Command Line"
         case .diagnostics: "Diagnostics"
@@ -24,6 +25,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .launching: "terminal"
         case .overseer: "person.2.badge.gearshape"
         case .remote: "iphone.radiowaves.left.and.right"
+        case .remoteMac: "laptopcomputer.and.arrow.down"
         case .data: "lock.shield"
         case .cli: "chevron.left.forwardslash.chevron.right"
         case .diagnostics: "stethoscope"
@@ -137,6 +139,8 @@ struct SettingsView: View {
                 OverseerSettingsView()
             case .remote:
                 ForgeRemoteSettingsView()
+            case .remoteMac:
+                RemoteMacSettingsView()
             case .data:
                 Section {
                     Toggle("Ask for Touch ID or password before using production secrets", isOn: $model.portfolio.settings.requireAuthForProductionSecrets)
@@ -454,6 +458,37 @@ struct AgentModelPicker: View {
             guard let spec = AgentCatalog.spec(agent) else { options = []; return }
             options = Runtime.isAutomated ? spec.suggestedModels.map { (id: $0, name: $0) } : await AgentCatalog.models(spec)
         }
+    }
+}
+
+/// Picks an agent and its model in one menu, for one run: each installed agent opens a list with its usual model
+/// for the product first, then every model it offers. Used by Open With, Start Next Task With, and moving a task.
+struct AgentModelMenu<Label: View>: View {
+    @Environment(AppModel.self) private var model
+    var product: Product?
+    /// An agent to leave out, such as the one a task already runs on.
+    var excluding: String?
+    /// Extra words after an agent's name, such as its usage left.
+    var detail: (String) -> String? = { _ in nil }
+    let action: (_ program: String, _ model: String?) -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Menu {
+            let specs = AgentCatalog.installed().filter { $0.program != excluding }
+            if specs.isEmpty { Text("No other agent is installed") }
+            ForEach(specs) { spec in
+                let usual = model.portfolio.agentModel(for: product, program: spec.program)
+                Menu(spec.name + (detail(spec.program).map { " · \($0)" } ?? "")) {
+                    Button("Usual model (\(usual ?? "agent default"))") { action(spec.program, nil) }
+                    Divider()
+                    ForEach(AgentModelOption.options(spec, listed: model.agentModelLists[spec.program], current: usual)) { option in
+                        Button(option.name == option.id ? option.id : "\(option.name) (\(option.id))") { action(spec.program, option.id) }
+                    }
+                }
+            }
+        } label: { label() }
+        .task { await model.loadAgentModels() }
     }
 }
 

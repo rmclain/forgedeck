@@ -211,6 +211,32 @@ import Testing
         #expect(options.first?.suggestion?.label == "Run App")
     }
 
+    @Test func gameEnginesGetRunAndEditorSuggestions() throws {
+        let godot = try project(["project.godot": "[application]"])
+        let unity = try project(["ProjectSettings/ProjectVersion.txt": "m_EditorVersion: 6000.6.8f1"])
+        defer { [godot, unity].forEach(removeTemp) }
+        func steps(_ url: URL) -> [[String]] {
+            var checkout = LocalCheckout(); checkout.path = url.path
+            return DesktopProject.recipes(for: checkout, environmentID: nil).map(\.steps).flatMap { $0 }
+        }
+        #expect(steps(godot) == [["godot", "--path", "."], ["godot", "--editor", "--path", "."]])
+        #expect(steps(unity) == [["unity", "open", "."]])
+
+        let gut = try project(["project.godot": "[application]", "addons/gut/gut_cmdln.gd": "extends SceneTree"])
+        let csharp = try project(["ProjectSettings/ProjectVersion.txt": "m_EditorVersion: 6000.6.8f1"])
+        defer { [gut, csharp].forEach(removeTemp) }
+        let godotMeta = ProjectDiscovery.detectMetadata(in: gut)
+        #expect(godotMeta.stack.prefix(2) == ["Godot", "GDScript"])
+        #expect(godotMeta.testCommand == ["godot", "--headless", "--path", ".", "-s", "addons/gut/gut_cmdln.gd", "-gexit"])
+        #expect(godotMeta.startCommand == ["godot", "--path", "."])
+        let unityMeta = ProjectDiscovery.detectMetadata(in: csharp)
+        #expect(unityMeta.stack.prefix(2) == ["Unity", "C#"])
+        #expect(unityMeta.testCommand == ["unity", "test", ".", "--mode", "EditMode"])
+        var game = Product(name: "Game")
+        game.stack = unityMeta.stack
+        #expect(ProductKind.guess(game) == .game)
+    }
+
     @Test func onlyLocalAddressesCountAsDevelopmentURLs() {
         #expect(PlayPlanner.localURL("http://localhost:3000") != nil)
         #expect(PlayPlanner.localURL("http://shop.test/") != nil)

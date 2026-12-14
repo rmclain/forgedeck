@@ -31,8 +31,8 @@ extension AppModel {
 
     /// Opens the panel for a product (or where notes already go), with the cursor in its field.
     func openNotesPanel(for product: Product? = nil) {
-        if let product, !product.isDemo { notesProductID = product.id }
-        guard notesProduct != nil else {
+        if let product, !product.isDemo { notesProductID = product.id; notesRemoteSlug = nil }
+        guard notesProduct != nil || notesRemoteSlug != nil else {
             return show("Add a product first. Notes become items in a product's Issues list.", isError: true)
         }
         notesFocus += 1
@@ -41,6 +41,12 @@ extension AppModel {
 
     func toggleNotesPanel() {
         if NotesPanelController.shared.isVisible { NotesPanelController.shared.hide() } else { openNotesPanel() }
+    }
+
+    /// The remote Mac's product notes go to, when one is picked in the panel.
+    var notesRemoteProduct: RemoteProduct? {
+        guard remoteHost != nil, let slug = notesRemoteSlug else { return nil }
+        return remoteProducts.first { $0.slug == slug } ?? RemoteProduct(slug: slug, name: slug, openIssues: 0, plans: [])
     }
 
     /// Adds a note as an issue of the panel's product. False when there is nothing to add.
@@ -177,13 +183,18 @@ private nonisolated func hotKeyPressed(_ next: EventHandlerCallRef?, _ event: Ev
 struct NotesPanelView: View {
     @Environment(AppModel.self) private var model
     @State private var draft = ""
+    @State private var sending = false
     @FocusState private var focused: Bool
 
     var body: some View {
+        if let remote = model.notesRemoteProduct { remoteBody(remote) } else { localBody }
+    }
+
+    @ViewBuilder private var localBody: some View {
         let product = model.notesProduct
         let added = model.notesAdded.filter { $0.productID == product?.id }
         VStack(alignment: .leading, spacing: 0) {
-            header(product)
+            header(product?.name)
             VStack(alignment: .leading, spacing: Space.sm) {
                 TextField("What did you notice?", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
@@ -226,21 +237,100 @@ struct NotesPanelView: View {
         .background(Ink.window)
         // The title bar is transparent and empty; the header takes its place.
         .ignoresSafeArea()
-        .onAppear { focused = true }
+        .onAppear { focused = true; refreshRemoteIfNeeded() }
         .onChange(of: model.notesFocus) { focused = true }
     }
 
-    private func header(_ product: Product?) -> some View {
+    /// Notes for a product on the paired Mac: each is sent at once over SSH; the other Mac lists it as it arrives.
+    private func remoteBody(_ remote: RemoteProduct) -> some View {
+        let host = model.remoteHost?.hostName ?? "the other Mac"
+        let sent = model.remoteNotes.filter { $0.slug == remote.slug }
+        return VStack(alignment: .leading, spacing: 0) {
+            header("\(remote.name) · \(host)")
+            VStack(alignment: .leading, spacing: Space.sm) {
+                TextField("What did you notice?", text: $draft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(KitType.body.font)
+                    .foregroundStyle(Ink.text)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .onSubmit(add)
+                    .padding(Space.sm)
+                    .background(Ink.field, in: RoundedRectangle(cornerRadius: Metric.controlRadius, style: .continuous))
+                    .accessibilityLabel("New issue for \(remote.name) on \(host)")
+                HStack(spacing: Space.sm) {
+                    Text(sending ? "Sending to \(host)…" : "Return sends it to \(host)").kitType(.meta, Ink.text3)
+                    Spacer(minLength: Space.sm)
+                    Button("Send") { add() }
+                        .buttonStyle(.kit(.primary, compact: true))
+                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+                }
+            }
+            .padding(Space.md)
+            .hairlineBelow()
+            if sent.isEmpty {
+                Text("Each note becomes an item in \(remote.name)'s Issues list on \(host), the Mac that runs its plans. The first line is its title.")
+                    .kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
+                    .padding(Space.md)
+                Spacer(minLength: 0)
+            } else {
+                Text("Sent (\(sent.count))").kitType(.labelStrong, Ink.text2)
+                    .padding(.horizontal, Space.md).padding(.top, Space.md).padding(.bottom, Space.xs)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(sent) { entry in
+                            HStack(spacing: Space.sm) {
+                                Icon(.check, size: 11).foregroundStyle(Ink.ok)
+                                Text(entry.title).kitType(.label).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                                Text(RelativeTime.compact(entry.at, now: max(model.now, entry.at))).kitType(.meta, Ink.text3)
+                            }
+                            .padding(.horizontal, Space.xs)
+                            .frame(minHeight: Metric.rowHeight)
+                        }
+                    }
+                    .padding(.horizontal, Space.sm)
+                }
+            }
+            HStack(spacing: Space.sm) {
+                Text("\(remote.openIssues) open on \(host)").kitType(.meta, Ink.text3).lineLimit(1)
+                Spacer(minLength: Space.sm)
+                Button("Remote Plans") { model.showRemotePlans() }.buttonStyle(.kit(.link))
+            }
+            .padding(.horizontal, Space.md)
+            .frame(height: 36)
+            .hairlineAbove()
+        }
+        .frame(minWidth: 300, maxWidth: .infinity, minHeight: 240, maxHeight: .infinity, alignment: .top)
+        .background(Ink.window)
+        .ignoresSafeArea()
+        .onAppear { focused = true; refreshRemoteIfNeeded() }
+        .onChange(of: model.notesFocus) { focused = true }
+    }
+
+    private func refreshRemoteIfNeeded() {
+        guard model.remoteHost != nil, model.remoteProducts.isEmpty, !model.remoteBusy else { return }
+        Task { await model.refreshRemote() }
+    }
+
+    private func header(_ title: String?) -> some View {
         HStack(spacing: Space.sm) {
             Icon(.notePad, size: 13).foregroundStyle(Ink.accent)
             Text("Notes for").kitType(.labelMedium, Ink.text2)
             Menu {
                 ForEach(model.notesProducts) { item in
-                    Button(item.name) { model.notesProductID = item.id; model.notesFocus += 1 }
+                    Button(item.name) { model.notesProductID = item.id; model.notesRemoteSlug = nil; model.notesFocus += 1 }
+                }
+                if let host = model.remoteHost {
+                    Section("On \(host.hostName)") {
+                        ForEach(model.remoteProducts) { item in
+                            Button(item.name) { model.notesRemoteSlug = item.slug; model.notesFocus += 1 }
+                        }
+                        if model.remoteProducts.isEmpty { Button("Check \(host.hostName)") { Task { await model.refreshRemote() } } }
+                    }
                 }
             } label: {
                 HStack(spacing: Space.xs) {
-                    Text(product?.name ?? "No product").kitType(.section).lineLimit(1)
+                    Text(title ?? "No product").kitType(.section).lineLimit(1)
                     Icon(.chevronUpDown, size: 10).foregroundStyle(Ink.text3)
                 }
             }
@@ -248,7 +338,7 @@ struct NotesPanelView: View {
             .buttonStyle(.plain)
             .fixedSize()
             .help("The product these notes go to")
-            .accessibilityLabel("Product: \(product?.name ?? "none"). Choose another")
+            .accessibilityLabel("Product: \(title ?? "none"). Choose another")
             Spacer(minLength: 0)
             IconButton(.xmark, label: "Close (⌃⌥⌘I)", kind: .toolbar) { NotesPanelController.shared.hide() }
         }
@@ -283,6 +373,17 @@ struct NotesPanelView: View {
     }
 
     private func add() {
+        if let remote = model.notesRemoteProduct {
+            let text = draft
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !sending else { return }
+            sending = true
+            Task {
+                if await model.addRemoteIssue(text, slug: remote.slug) { draft = "" }
+                sending = false
+                focused = true
+            }
+            return
+        }
         guard model.addNote(draft) else { return }
         draft = ""
         focused = true

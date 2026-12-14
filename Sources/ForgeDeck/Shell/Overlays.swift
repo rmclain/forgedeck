@@ -265,6 +265,23 @@ extension AppModel {
             })
         }
         commands.append(PaletteCommand(id: "settings", label: "Settings", group: Brand.name, icon: .settings, kbd: "⌘,") { openSettings() })
+        if let host = remoteHost {
+            commands.append(PaletteCommand(id: "remote-plans", label: "Plans on \(host.hostName)", group: "Remote Mac", icon: .laptop, kbd: "⌃⌥⌘R") {
+                self.paletteOpen = false
+                self.sheet = .remotePlans
+            })
+            for product in remoteProducts {
+                commands.append(PaletteCommand(id: "remote-notes-\(product.slug)", label: "Issue Notes · \(product.name) on \(host.hostName)", group: "Remote Mac", icon: .notePad) {
+                    self.paletteOpen = false
+                    self.notesRemoteSlug = product.slug
+                    self.openNotesPanel()
+                })
+            }
+        }
+        commands.append(PaletteCommand(id: "remote-mac-settings", label: "Remote Mac Settings", group: Brand.name, icon: .laptop) {
+            SettingsState.shared.tab = .remoteMac
+            openSettings()
+        })
         return commands
     }
 }
@@ -461,6 +478,7 @@ struct SheetHost: View {
                     case .groupProposals: GroupProposalsSheet()
                     case .keys(let mode): KeysSheet(mode: mode)
                     case .gitSync: GitSyncSheet()
+                    case .remotePlans: RemotePlansSheet()
                     }
                 }
                 .id(sheet.id)

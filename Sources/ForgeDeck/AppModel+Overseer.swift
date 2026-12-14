@@ -337,7 +337,7 @@ extension AppModel {
     }
 
     /// Commits the work tree as a WIP commit, ends the old session, and starts the task with `program`.
-    func handOff(_ run: TaskRun, to program: String, reason: String) async {
+    func handOff(_ run: TaskRun, to program: String, model: String? = nil, reason: String) async {
         guard let product = product(run.productID), let plan = plan(run.planID, in: product.id),
               let step = plan.steps.first(where: { $0.id == run.stepID }), !step.isDone, let checkout = checkout(for: product) else { return }
         guard ExecutableLocator.find(program) != nil else { return show("\(AgentCatalog.name(program)) is not installed.", isError: true) }
@@ -348,7 +348,7 @@ extension AppModel {
         agentStates[run.sessionID] = nil
         let outcome = await HandoffGit().wipCommit(checkout.path, plan: plan, message: Handoff.commitMessage(step: step, from: run.program, reason: reason))
         let note = Handoff.note(from: run.program, to: program, reason: reason, outcome: outcome, checkpointAge: age)
-        var line = "Moved task \(step.id) from \(AgentCatalog.name(run.program)) to \(AgentCatalog.name(program)) (\(reason))."
+        var line = "Moved task \(step.id) from \(AgentCatalog.name(run.program)) to \(AgentCatalog.name(program))\(AgentModelOption.clean(model).map { " (\($0))" } ?? "") (\(reason))."
         var commit = "none"
         switch outcome {
         case .committed(let sha, let branch, _): line += " WIP commit \(sha.prefix(8)) on \(branch)."; commit = String(sha.prefix(12))
@@ -361,8 +361,8 @@ extension AppModel {
             plan.steps[index].overseerNotes = (plan.steps[index].overseerNotes ?? []) + [line]
         }
         guard let current = self.plan(plan.id, in: product.id), let latest = self.product(product.id) else { return }
-        startNextPlanTask(current, in: latest, note: note, program: program)
-        record("overseer.handoff", product: product, detail: "task=\(step.id) from=\(run.program) to=\(program) commit=\(commit)")
+        startNextPlanTask(current, in: latest, note: note, program: program, model: model)
+        record("overseer.handoff", product: product, detail: "task=\(step.id) from=\(run.program) to=\(program) model=\(AgentModelOption.clean(model) ?? "default") commit=\(commit)")
         overseerNote(line + " (\(product.name))", product: product)
         show(line)
     }
@@ -374,9 +374,9 @@ extension AppModel {
     }
 
     /// Continue a running task with another agent now, whatever its state.
-    func continueTask(_ row: AgentBoardRow, with program: String) {
+    func continueTask(_ row: AgentBoardRow, with program: String, model: String? = nil) {
         guard let id = row.sessionID, let run = taskRuns[id] else { return }
-        Task { await handOff(run, to: program, reason: "moved by you") }
+        Task { await handOff(run, to: program, model: model, reason: "moved by you") }
     }
 
     func showSession(_ row: AgentBoardRow) {
@@ -697,7 +697,7 @@ extension AppModel {
             gate.reviewStarted = .now
             gate.reviewSummary = "Review by \(AgentCatalog.name(choice.program))"
         }
-        let title = step.title.count > 24 ? String(step.title.prefix(23)) + "…" : step.title
+        let title = step.shownTitle.count > 24 ? String(step.shownTitle.prefix(23)) + "…" : step.shownTitle
         let session = startSetupAgent(product, checkout: checkout,
                                       prompt: TaskReview.prompt(plan, step: step, run: run, author: author, base: base),
                                       title: "Review: " + title, audit: "plan.task.review", program: choice.program)
@@ -983,7 +983,9 @@ extension AppModel {
     /// out for them. The critic writes one file; findings become steps or notes only when the person adds them.
     /// - focuses: the reviews to run; the product type's defaults when nil.
     /// - critic: the agent that reviews; another agent than the plan's own when nil.
-    func startCritique(_ plan: FeaturePlan, in product: Product, focuses chosenFocuses: [PlanReviewFocus]? = nil, critic chosen: String? = nil) {
+    /// - criticModel: the model the critic starts with; its model for the product when nil.
+    func startCritique(_ plan: FeaturePlan, in product: Product, focuses chosenFocuses: [PlanReviewFocus]? = nil, critic chosen: String? = nil,
+                       criticModel: String? = nil) {
         guard !product.isDemo, let current = self.plan(plan.id, in: product.id), current.phase == .ready else { return }
         guard let checkout = product.primaryCheckout else { return show("\(product.name) has no folder for a reviewer to read.", isError: true) }
         let kind = product.kind
@@ -1013,7 +1015,8 @@ extension AppModel {
         let title = latest.name.count > 24 ? String(latest.name.prefix(23)) + "…" : latest.name
         let selected = terminals.selected
         let session = startSetupAgent(product, checkout: checkout, prompt: PlanCritiques.prompt(latest, product: product, kind: kind, focuses: focuses),
-                                      title: "Plan audit: " + title, audit: "plan.critique", program: critic)
+                                      title: "Plan audit: " + title, audit: "plan.critique", program: critic,
+                                      model: chosen == critic ? criticModel : nil)
         if let session {
             critiqueSessions[session.id] = plan.id
             // The critic works in the background; the person stays on the terminal they were reading.
@@ -1129,14 +1132,14 @@ extension AppModel {
                   let step = plan.steps.first(where: { $0.id == run.stepID }) else { continue }
             let status = agentStates[id] ?? AgentStatus(state: .working, since: run.started)
             rows.append(AgentBoardRow(id: id.uuidString, productID: product.id, productName: product.name, planID: plan.id, planName: plan.name, stepID: step.id,
-                                      stepTitle: step.title, program: run.program, state: status.state, since: status.since,
+                                      stepTitle: step.shownTitle, program: run.program, state: status.state, since: status.since,
                                       left: AgentHeadroom.left(run.program, usage: usage, now: now), sessionID: id, suggestion: overseerSuggestions[id]))
         }
         for (id, review) in reviewSessions {
             guard let session = terminals.sessions.first(where: { $0.id == id }), let product = product(review.productID),
                   let plan = plan(review.planID, in: product.id), let step = plan.steps.first(where: { $0.id == review.stepID }) else { continue }
             rows.append(AgentBoardRow(id: id.uuidString, productID: product.id, productName: product.name, planID: plan.id, planName: plan.name, stepID: step.id,
-                                      stepTitle: "Review of " + step.title, program: review.reviewer,
+                                      stepTitle: "Review of " + step.shownTitle, program: review.reviewer,
                                       state: session.isRunning ? .working : .stopped("The review session ended"), since: session.startedAt,
                                       left: AgentHeadroom.left(review.reviewer, usage: usage, now: now), sessionID: id, isReview: true))
         }
@@ -1156,7 +1159,7 @@ extension AppModel {
                 guard let step = plan.chosenSteps.first(where: { !$0.isDone }), let until = step.waitUntil else { continue }
                 let program = step.agent ?? portfolio.agentProgram(for: product)
                 rows.append(AgentBoardRow(id: "wait-\(plan.id)", productID: product.id, productName: product.name, planID: plan.id, planName: plan.name, stepID: step.id,
-                                          stepTitle: step.title, program: program, state: .outOfUsage(resetsAt: until), since: now,
+                                          stepTitle: step.shownTitle, program: program, state: .outOfUsage(resetsAt: until), since: now,
                                           left: AgentHeadroom.left(program, usage: usage, now: now)))
             }
         }

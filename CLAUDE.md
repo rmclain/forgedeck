@@ -50,7 +50,7 @@ The app binary is also the `forgedeck` command line tool.
 - Every subprocess goes through `ProcessRunning` with an executable URL and an argument array. No shell strings. The two exceptions are the `.command` launch script and the copy-command fallback, both built with `ShellQuote`.
 - Secrets only through `SecretStore` and `CredentialResolver`. A secret value is never written to `portfolio.json`, `cache.json`, the audit log, an export, a launch script, or an argument list. Variables hold a `CredentialReference`.
 - Every remote fact carries a `Provenance`. Production is never inferred from `main`, a green CI run, or a release tag. With no evidence, show Unknown and the reason.
-- Validate every URL with `URLPolicy.validate`. SSH runs only commands from `SSHProbeCommand.catalog`, always with `SSHInspector.options`.
+- Validate every URL with `URLPolicy.validate`. SSH runs only commands from `SSHProbeCommand.catalog` and `SSHProbeCommand.forgeDeckRemote` (Remote Mac, request on stdin), always with `SSHInspector.options`.
 - Demo data stays labeled: `isDemo` on products and `Provenance.isDemo` on observations. Demo products are never refreshed.
 - The app is the only writer of `portfolio.json` and `cache.json`. The CLI reads them, appends to `audit.jsonl`, and queues new issues as files in `inbox/issues` (`IssueInbox`), which the app imports.
 - A schema change raises `Portfolio.currentSchemaVersion` and adds a step to `PortfolioMigrator` with a test.

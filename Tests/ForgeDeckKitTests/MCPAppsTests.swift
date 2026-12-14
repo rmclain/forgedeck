@@ -45,6 +45,19 @@ import Testing
         #expect(suggestions.contains { $0.name == "firefox-devtools" } && suggestions.contains { $0.name == "MCP_DOCKER" })
     }
 
+    @Test func aUnityProjectGetsTheUnityCLIServerAndAssetApps() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "mcpapps-unity-\(UUID())")
+        try FileManager.default.createDirectory(at: folder.appending(path: "ProjectSettings"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data("m_EditorVersion: 6000.6.8f1".utf8).write(to: folder.appending(path: "ProjectSettings/ProjectVersion.txt"))
+        let unityGame = MCPSuggestions.signals(folders: [folder.path], stack: [])
+        #expect(unityGame.unity && unityGame.game && !unityGame.godot)
+        let servers = MCPApps.servers(installed: ["unity-hub", "godot", "hi3d", "mediaforge"], signals: unityGame)
+        #expect(servers.map(\.name) == ["hi3d", "mediaforge", "unity"], "Unity gets its own server and the asset apps, not Godot's")
+        #expect(servers.first { $0.name == "unity" }?.target == "unity mcp --tool-groups --cli-tools")
+        #expect(servers.first { $0.name == "hi3d" }?.signsIn == true)
+    }
+
     @Test func stackWordsMarkGamesAndDesignWork() {
         #expect(MCPSuggestions.signals(folders: [], stack: ["Phaser", "TypeScript"]).game)
         #expect(MCPSuggestions.signals(folders: [], stack: ["Video"]).design)

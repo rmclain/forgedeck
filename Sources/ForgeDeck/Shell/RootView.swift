@@ -253,7 +253,8 @@ struct Sidebar: View {
                 let live = waiting.union(working)
                 let favorites = all.filter { $0.isFavorite && !live.contains($0.id) }
                 let above = live.union(favorites.map(\.id))
-                if !waitingItems.isEmpty { group("Waiting on you", waitingItems, isFavorites: true) }
+                let reasons = model.waitReasons(board: board, reviews: model.reviews)
+                if !waitingItems.isEmpty { group("Waiting on you", waitingItems, isFavorites: true, reasons: reasons) }
                 if !workingItems.isEmpty { group("Agents working", workingItems, isFavorites: true) }
                 if !favorites.isEmpty { group("Favorites", favorites, isFavorites: true) }
                 ForEach(model.portfolio.groups, id: \.self) { name in
@@ -266,7 +267,8 @@ struct Sidebar: View {
         .frame(maxHeight: .infinity)
     }
 
-    private func group(_ name: String, _ items: [Product], isFavorites: Bool = false) -> some View {
+    /// - reasons: why each product waits on the person; drawn as an icon on its row, every reason in the tooltip.
+    private func group(_ name: String, _ items: [Product], isFavorites: Bool = false, reasons: [UUID: [WaitReason]] = [:]) -> some View {
         let open = !model.collapsedGroups.contains(name)
         let targeted = dropTarget == name && !isFavorites
         return VStack(spacing: 1) {
@@ -296,6 +298,10 @@ struct Sidebar: View {
                             ProjectIcon(product, size: 16)
                             Text(product.name).kitType(model.route == .product(product.id) ? .bodyMedium : .body).lineLimit(1)
                             Spacer(minLength: 0)
+                            if let why = reasons[product.id], let first = why.first {
+                                Icon(first.icon, size: 10, weight: .semibold).foregroundStyle(Ink.tone(first.tone))
+                                    .help(WaitReason.summary(why))
+                            }
                             TerminalIndicator(product: product, compact: true)
                             MCPBadge(product: product, compact: true)
                             Dot(color: Ink.tone(model.badge(product).tone))
@@ -312,7 +318,7 @@ struct Sidebar: View {
                         .background(Ink.panel, in: RoundedRectangle(cornerRadius: Metric.rowRadius))
                     }
                     .contextMenu { ProductMenu(product: product) }
-                    .accessibilityLabel("\(product.name), \(model.badge(product).label)")
+                    .accessibilityLabel("\(product.name), \(model.badge(product).label)" + (reasons[product.id].map { ", waiting: " + WaitReason.summary($0) } ?? ""))
                 }
             }
         }
@@ -371,6 +377,8 @@ struct ProductMenu: View {
         Button("Open in Terminal") { model.openTerminal(product) }.disabled(product.isDemo || !product.hasLocal)
         Button("Open in External Terminal") { model.openExternalTerminal(product) }.disabled(product.isDemo || !product.hasLocal)
         Button("Open with \(AgentCatalog.name(model.portfolio.agentProgram(for: product)))") { model.openAgent(product) }.disabled(product.isDemo || !product.hasLocal)
+        AgentModelMenu(product: product, action: { program, chosen in model.openAgent(product, program: program, model: chosen) }) { Text("Open With") }
+            .disabled(product.isDemo || !product.hasLocal)
         Button("Open in Editor") { model.openEditor(product) }.disabled(product.isDemo || !product.hasLocal)
         Button("Reveal in Finder") { model.reveal(product) }.disabled(product.isDemo || !product.hasLocal)
         if let repo = product.repositories.first, !product.isDemo {

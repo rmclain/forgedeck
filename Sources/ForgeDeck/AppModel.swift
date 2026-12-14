@@ -140,6 +140,7 @@ enum SheetKind: Identifiable {
     case keys(KeysMode)
     /// Review and confirm a batch agent-driven Git sync across dirty/ahead/behind repositories.
     case gitSync
+    case remotePlans
 
     var id: String {
         switch self {
@@ -171,6 +172,7 @@ enum SheetKind: Identifiable {
         case .groupProposals: "group-proposals"
         case .keys(let mode): "keys-\(mode.id)"
         case .gitSync: "git-sync"
+        case .remotePlans: "remote-plans"
         }
     }
 }
@@ -284,6 +286,18 @@ final class AppModel {
     /// The Issue Notes panel: the product its notes go to (the one last played, or picked in the panel), what it
     /// added since launch, newest first, and a counter that moves the cursor to its field.
     var notesProductID: UUID?
+    /// Issue Notes sends to this product on the remote Mac instead of a product here.
+    var notesRemoteSlug: String?
+    // Remote Mac. The pairing code lives only in memory, so it never reaches a file.
+    var pairingCode: PairingCode?
+    var remoteProducts: [RemoteProduct] = []
+    var remoteProblem: String?
+    var remoteCheckedAt: Date?
+    var remoteBusy = false
+    var remoteNotes: [RemoteNoteEntry] = []
+    var remoteSetup = RemoteSetupStatus()
+    /// Replaceable in the self-test, which must not open SSH connections.
+    @ObservationIgnored var remoteClient = RemoteMacClient()
     var notesAdded: [NoteEntry] = []
     var notesFocus = 0
     var focusMemoryField = false
@@ -425,6 +439,8 @@ final class AppModel {
     var now = Date.now
     // Overseer: the plan tasks running in terminals here, what each is doing, and what the overseer did about it.
     var taskRuns: [UUID: TaskRun] = [:]
+    /// Models each agent offers, read once from the agent when it can list them; menus fall back to its suggestions.
+    var agentModelLists: [String: [AgentModelOption]] = [:]
     /// Task terminals the person paused, by session. The overseer leaves them alone until Resume.
     var pausedTasks: Set<UUID> = []
     /// Every other agent running in a terminal here (Start Agent, setup agents, Forge Remote, an agent typed into a
@@ -588,8 +604,10 @@ final class AppModel {
         paletteOpen = false
     }
 
-    func open(_ product: Product, tab: ProductTab = .overview) {
-        productTab = tab
+    /// Opens a product on `tab`, or with none given, on Work while a plan runs (that's what you came to check) and on
+    /// Overview otherwise.
+    func open(_ product: Product, tab: ProductTab? = nil) {
+        productTab = tab ?? (activePlan(self.product(product.id) ?? product) != nil ? .plans : .overview)
         go(.product(product.id))
         update(product.id) { $0.lastOpenedAt = .now }
     }

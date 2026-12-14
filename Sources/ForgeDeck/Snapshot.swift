@@ -64,6 +64,18 @@ enum Snapshot {
                 }
                 model.sheet = .groupProposals
             },
+            Shot(name: "sheet-remote-plans") { model in
+                model.groupProposals = []
+                model.portfolio.settings.remoteHost = RemoteHostLink(alias: "mini.local", deviceID: UUID(), hostName: "Mac mini")
+                model.remoteCheckedAt = .now
+                model.remoteProblem = nil
+                model.remoteProducts = model.products.prefix(2).map { product in
+                    var shared = RemoteProduct.from(product)
+                    if shared.plans.isEmpty, let plan = product.plans?.first { shared.plans = [RemotePlan.from(plan)] }
+                    return shared
+                }
+                model.sheet = .remotePlans
+            },
         ]
         if let product = lumen {
             for tab in ProductTab.allCases {
@@ -74,6 +86,17 @@ enum Snapshot {
                 model.productTab = .issues
                 model.selectedIssues = Set((product.issues ?? []).filter { !$0.isDone }.prefix(2).map(\.id))
                 model.selectedGitHubIssues = Set(ProductIssues.githubIssues(product, cache: model.cache).prefix(1).map(\.id))
+            })
+            shots.append(Shot(name: "product-running-strip") { model in
+                // A plan running while another tab is open: Work comes first, and the strip says what the agent is doing.
+                guard var plan = (model.product(product.id)?.plans ?? []).first(where: { $0.phase == .ready || $0.phase == .executing }),
+                      plan.steps.count >= 3 else { return }
+                plan.phase = .executing
+                plan.steps[0].doneAt = .now
+                plan.steps[1].doneAt = .now
+                model.updatePlan(plan.id, in: product.id) { $0 = plan }
+                model.route = .product(product.id)
+                model.productTab = .development
             })
             shots.append(Shot(name: "product-plans-executing") { model in
                 // The ready demo plan, running: step 1 done, step 2 working, step 3's checkpoint unreadable.
@@ -709,6 +732,14 @@ enum Snapshot {
                 NotesPanelController.shared.hide()
             }
             if only == nil || only?.contains("settings") == true {
+                // Remote Mac: the host side with a code showing and one paired Mac; this Mac not paired yet.
+                model.sheet = nil
+                model.portfolio.settings.remoteHost = nil
+                model.pairingCode = RemotePairing.makeCode()
+                model.remoteSetup = RemoteSetupStatus(remoteLoginOn: true, hostFingerprint: "SHA256:q3Vt9xR2mWb7LkP0dFh4sNc8yZu1aEoJ6gTi5vXwBnM",
+                                                      publicKey: NSHomeDirectory() + "/.ssh/id_ed25519.pub", keyChecked: true, hostKeyKnown: false)
+                model.portfolio.settings.pairedMacs = [PairedMac(id: UUID(), name: "MacBook Pro", tokenHash: RemotePairing.hash(RemotePairing.makeToken()),
+                                                                 pairedAt: .now.addingTimeInterval(-86_400))]
                 let main = NSApp.windows.first { $0.canBecomeMain && !$0.isSheet }
                 openSettings()
                 try? await Task.sleep(for: .seconds(1))

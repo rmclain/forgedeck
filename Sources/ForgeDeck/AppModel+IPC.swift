@@ -36,6 +36,9 @@ extension AppModel {
         let from = source == "remote" ? "a remote session" : source == "mcp" ? "MCP" : "the command line"
 
         switch request.method {
+        case RemoteServe.ipcMethod:
+            return handleRemoteEnvelope(p)
+
         case "ping":
             return .success(data: .object([
                 "running": .bool(true),
@@ -263,7 +266,7 @@ extension AppModel {
             if let refused = missingInputsRefusal(plan, in: product, force: p["force"]?.boolValue == true) { return refused }
             if let autoContinue = p["autoContinue"]?.boolValue { setAutoContinue(plan, autoContinue, in: product) }
             let inOpen = p["inOpenTerminal"]?.boolValue ?? false
-            startNextPlanTask(plan, in: product, inOpenTerminal: inOpen, program: agent)
+            startNextPlanTask(plan, in: product, inOpenTerminal: inOpen, program: agent, model: p["model"]?.stringValue)
             record("plan.task.start", product: product, detail: "plan=\(plan.id.uuidString.prefix(8)) source=\(source)")
             return startOutcome(plan, in: product, verb: "Started the next task of")
 
@@ -290,7 +293,7 @@ extension AppModel {
                                     + "Auto-continue is \(self.plan(plan.id, in: product.id)?.autoContinue == true ? "on" : "off").")
                 }
                 if let refused = missingInputsRefusal(plan, in: product, force: force) { return refused }
-                startNextPlanTask(plan, in: product, program: p["agent"]?.stringValue)
+                startNextPlanTask(plan, in: product, program: p["agent"]?.stringValue, model: p["model"]?.stringValue)
                 record("plan.task.start", product: product, detail: "plan=\(plan.id.uuidString.prefix(8)) via=start source=\(source)")
                 return startOutcome(plan, in: product, verb: "Started the next task of")
             case .planning:
@@ -376,7 +379,7 @@ extension AppModel {
             }
             let focuses = p["focuses"]?.stringArrayValue?.compactMap(PlanReviewFocus.init(rawValue:))
             let agent = p["agent"]?.stringValue
-            startCritique(plan, in: product, focuses: focuses, critic: agent)
+            startCritique(plan, in: product, focuses: focuses, critic: agent, criticModel: p["model"]?.stringValue)
             return .success("Started plan audit for \"\(plan.name)\" in \(product.name).")
 
         case "plan.review":
@@ -441,8 +444,10 @@ extension AppModel {
             }
             let title = p["title"]?.stringValue ?? existing.title
             let detail = p["detail"]?.stringValue ?? existing.detail ?? ""
-            guard editPlanStep(plan, step: stepID, title: title, detail: detail, in: product) else {
-                return .failure("Could not edit step \(stepID) in \"\(plan.name)\".")
+            let byAgent = source == "mcp" || p["byAgent"]?.boolValue == true
+            guard editPlanStep(plan, step: stepID, title: title, detail: detail, in: product, byPerson: !byAgent) else {
+                return .failure(existing.isDone ? "Step \(stepID) is done; only steps that haven't finished can change."
+                                                : "Could not edit step \(stepID) in \"\(plan.name)\".")
             }
             return .success("Updated step \(stepID) in \"\(plan.name)\".")
 
@@ -637,10 +642,10 @@ extension AppModel {
                 return .failure("Unknown agent. Known: \(AgentCatalog.all.map(\.program).joined(separator: ", ")).")
             }
             if let run = taskRuns.values.first(where: { $0.productID == product.id }) {
-                Task { await self.handOff(run, to: agent, reason: "asked from \(from)") }
+                Task { await self.handOff(run, to: agent, model: p["model"]?.stringValue, reason: "asked from \(from)") }
                 return .success("Handing off task \(run.stepID) of \(product.name) to \(AgentCatalog.name(agent)).")
             } else if let plan = product.plans?.first(where: { $0.phase == .executing && $0.chosenSteps.contains { !$0.isDone } }) {
-                startNextPlanTask(plan, in: product, program: agent)
+                startNextPlanTask(plan, in: product, program: agent, model: p["model"]?.stringValue)
                 return .success("Started next task of \(product.name) with \(AgentCatalog.name(agent)).")
             }
             return .failure("\(product.name) has no running or executing plan task to switch.")
@@ -658,12 +663,12 @@ extension AppModel {
             }
             if let prompt = p["prompt"]?.stringValue, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let title = p["title"]?.stringValue ?? "Remote Task"
-                let session = startSetupAgent(product, checkout: checkout, prompt: prompt, title: title, audit: "agent.remote", program: program)
+                let session = startSetupAgent(product, checkout: checkout, prompt: prompt, title: title, audit: "agent.remote", program: program, model: p["model"]?.stringValue)
                 guard let session else { return .failure("Could not start \(AgentCatalog.name(program)).") }
                 return .success("Started \(AgentCatalog.name(program)) in \(product.name).",
                                 data: .object(["sessionID": .string(session.id.uuidString)]))
             }
-            openAgent(product, checkout: checkout)
+            openAgent(product, checkout: checkout, program: p["agent"]?.stringValue, model: p["model"]?.stringValue)
             return .success("Opened \(AgentCatalog.name(program)) in \(product.name).")
 
         // MARK: Issues

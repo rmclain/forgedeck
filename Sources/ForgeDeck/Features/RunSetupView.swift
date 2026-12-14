@@ -31,8 +31,9 @@ extension AppModel {
     /// Returns the in-app session, when the agent runs inside ForgeDeck.
     @discardableResult
     func startSetupAgent(_ product: Product, checkout: LocalCheckout, prompt: String, title: String, audit: String,
-                         program chosen: String? = nil) -> TerminalSession? {
+                         program chosen: String? = nil, model chosenModel: String? = nil) -> TerminalSession? {
         let program = chosen ?? portfolio.agentProgram(for: product)
+        let agentModel = AgentModelOption.clean(chosenModel) ?? portfolio.agentModel(for: product, program: program)
         guard let url = ExecutableLocator.find(program) else {
             show("\(AgentCatalog.name(program)) is not installed. Choose another agent in Settings › Agents.", isError: true)
             return nil
@@ -46,7 +47,7 @@ extension AppModel {
         }
         // Hands-off work: the agent gets the access chosen in Settings › Overseer, as flags for this session only.
         let access = overseerSettings.access(for: program)
-        let argv = bundle.command(program: url, model: portfolio.agentModel(for: product, program: program), message: prompt, access: access)
+        let argv = bundle.command(program: url, model: agentModel, message: prompt, access: access)
         if terminalsInApp {
             guard var launch = TerminalLaunch.command(argv, kind: .agent, title: "\(title) · \(product.name)", in: checkout.path) else {
                 show("\(AgentCatalog.name(program)) could not be started.", isError: true)
@@ -64,7 +65,7 @@ extension AppModel {
             }
             watchAgentFiles(product) { [weak session] in session?.isRunning == true }
             self.session(program, product: product, checkout: checkout, command: audit)
-            record(audit, product: product, detail: "agent=\(program) checkout=\(checkout.name) access=\(access.rawValue)")
+            record(audit, product: product, detail: "agent=\(program) model=\(agentModel ?? "default") checkout=\(checkout.name) access=\(access.rawValue)")
             return session
         }
         Task {

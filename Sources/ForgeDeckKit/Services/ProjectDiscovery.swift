@@ -232,6 +232,19 @@ public struct ProjectDiscovery: Sendable {
         if exists("Cargo.toml") { stack.append("Rust"); if meta.testCommand.isEmpty { meta.testCommand = ["cargo", "test"] } }
         if exists("go.mod") { stack.append("Go"); if meta.testCommand.isEmpty { meta.testCommand = ["go", "test", "./..."] } }
         if exists("Gemfile") { stack.append("Ruby") }
+        // Game engines: the project file, a headless test runner when one is installed, and a way to run it.
+        if exists("project.godot") {
+            stack.append("Godot")
+            if ((try? fm.contentsOfDirectory(atPath: directory.path)) ?? []).contains(where: { $0.hasSuffix(".csproj") }) { stack.append("C#") } else { stack.append("GDScript") }
+            if meta.testCommand.isEmpty, exists("addons/gut/gut_cmdln.gd") {
+                meta.testCommand = ["godot", "--headless", "--path", ".", "-s", "addons/gut/gut_cmdln.gd", "-gexit"]
+            }
+            if meta.startCommand.isEmpty { meta.startCommand = ["godot", "--path", "."] }
+        }
+        if exists("ProjectSettings/ProjectVersion.txt") {
+            stack += ["Unity", "C#"]
+            if meta.testCommand.isEmpty { meta.testCommand = ["unity", "test", ".", "--mode", "EditMode"] }
+        }
         if exists("Package.swift") {
             stack.append("Swift")
             if meta.testCommand.isEmpty { meta.testCommand = ["swift", "test"] }

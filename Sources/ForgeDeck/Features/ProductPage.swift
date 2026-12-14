@@ -152,6 +152,7 @@ struct ProductPage: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: model.productTab == .overview ? Space.lg : Space.md) {
             if model.productTab == .overview { fullHeader } else { slimHeader }
+            if let plan = model.activePlan(product), model.productTab != .plans, model.productTab != .issues { runningStrip(plan) }
             tabBar
         }
         .padding(.horizontal, Metric.pagePadding).padding(.top, model.productTab == .overview ? Space.xl : Space.lg)
@@ -172,6 +173,38 @@ struct ProductPage: View {
             Spacer(minLength: Space.sm)
             headerActions(compact: true)
         }
+    }
+
+    /// On every tab but Work while a plan runs: what its agent is doing now and how far the plan is, one click from Work.
+    private func runningStrip(_ plan: FeaturePlan) -> some View {
+        let line = model.planNowLine(plan)
+        let progress = plan.progress
+        return Button { model.productTab = .plans } label: {
+            HStack(spacing: Space.md) {
+                Icon(.checklist, size: 12).foregroundStyle(Ink.tone(line.tone))
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    HStack(spacing: Space.sm) {
+                        Text(plan.name).kitType(.labelMedium).lineLimit(1)
+                        Text(line.text).kitType(.meta, Ink.tone(line.tone)).lineLimit(1).truncationMode(.tail)
+                    }
+                    // The plan's progress in the accent color, also when the window isn't key.
+                    let fraction = CGFloat(progress.done) / CGFloat(max(progress.total, 1))
+                    Capsule().fill(Ink.chip).frame(height: Space.xs)
+                        .overlay(alignment: .leading) {
+                            GeometryReader { box in Capsule().fill(Ink.accent).frame(width: box.size.width * fraction) }
+                        }
+                }
+                Text("\(progress.done) of \(progress.total)").kitType(.meta, Ink.text3)
+                Text("View Work").kitType(.label, Ink.accentText)
+            }
+            .padding(.horizontal, Space.md).padding(.vertical, Space.sm)
+            .background(Ink.accent.soft(0.06), in: RoundedRectangle(cornerRadius: Metric.controlRadius))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Show this plan on the Work tab")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Running plan \(plan.name): \(line.text). \(progress.done) of \(progress.total) tasks done. Show Work.")
     }
 
     private var fullHeader: some View {
@@ -206,12 +239,16 @@ struct ProductPage: View {
 
     /// `.plans` is shown as Work, and `.issues` opens it too: plans and the backlog are one tab.
     private static let primaryTabs: [ProductTab] = [.overview, .plans, .development, .memory, .actions, .mcp, .secrets]
+    /// While a plan runs, Work comes first: checking on it is why the product was opened.
+    private var tabs: [ProductTab] {
+        model.activePlan(product) == nil ? Self.primaryTabs : [.plans] + Self.primaryTabs.filter { $0 != .plans }
+    }
     private static let secondaryTabs: [ProductTab] = [.environments, .metrics, .connections, .activity, .settings]
 
     private var tabBar: some View {
         let activeSecondary = Self.secondaryTabs.contains(model.productTab) ? model.productTab : nil
         return HStack(spacing: Space.xl) {
-            ForEach(Self.primaryTabs) { tab in tabButton(tab) }
+            ForEach(tabs) { tab in tabButton(tab) }
             if let activeSecondary { tabButton(activeSecondary) }
             Menu {
                 ForEach(Self.secondaryTabs) { tab in
@@ -248,7 +285,13 @@ struct ProductPage: View {
                 Text(work ? "Work" : tab.rawValue).kitType(.bodyMedium, on ? Ink.text : Ink.text2)
                 // Work with a plan to review: say so, in the accent color, instead of a plain count.
                 let reviews = model.reviewCount(product, tab: tab)
-                if reviews > 0 {
+                let progress = work ? model.activePlan(product)?.progress : nil
+                if work, reviews == 0, let progress {
+                    Text("\(progress.done) of \(progress.total)").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Ink.accentText)
+                        .padding(.horizontal, 6).padding(.vertical, 1) // grid: ok count inset from the design
+                        .background(Ink.accent.soft(0.14), in: Capsule())
+                        .help("A plan is running: \(progress.done) of \(progress.total) tasks done")
+                } else if reviews > 0 {
                     Text("\(reviews) to review").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Ink.accentText)
                         .padding(.horizontal, 6).padding(.vertical, 1) // grid: ok count inset from the design
                         .background(Ink.accent.soft(0.14), in: Capsule())
