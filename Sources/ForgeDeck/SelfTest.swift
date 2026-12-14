@@ -129,6 +129,7 @@ enum SelfTest {
             await issueReportChecks(model: model)
             await memoryChecks(model: model)
             await agentChoiceChecks(model: model)
+            await remoteMacChecks(model: model)
             // Reviews start another agent; the self-test starts none (a test run skips them anyway).
             model.overseerSettings.reviewTasks = false
             await planChecks(model: model)
@@ -1145,6 +1146,56 @@ enum SelfTest {
         NotesPanelController.shared.hide()
     }
 
+    /// Remote Mac, both ends in one app: SSH is replaced by a runner that hands stdin to the host side, as
+    /// `forgedeck remote serve` does. Pairing needs the code on screen; calls need the token; revoking ends access.
+    private static func remoteMacChecks(model: AppModel) async {
+        let root = FileManager.default.temporaryDirectory.appending(path: "forgedeck-remotemac-\(UUID().uuidString.prefix(8))")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let request = GenesisRequest(name: "Selftest Remote", idea: "", parent: root.path, folder: "selftest-remote", starter: GenesisStarter.find("empty"))
+        guard await model.createProject(request) == nil,
+              let product = model.products.first(where: { $0.checkouts.first?.path == root.appending(path: "selftest-remote").path }) else {
+            return check("a product for the Remote Mac checks", false)
+        }
+        let saved = model.remoteClient
+        model.remoteClient = RemoteMacClient(runner: RemoteLoopback(model: model))
+        defer { model.remoteClient = saved }
+
+        await model.pairRemote(alias: "selftest.local", code: "ABCDE-23456")
+        check("pairing without a code on the host is refused", model.remoteHost == nil && model.pairedMacs.isEmpty, model.toast?.text ?? "")
+        model.startPairing()
+        guard let code = model.livePairingCode else { return check("Pair a Mac shows a code", false) }
+        check("Pair a Mac shows a ten-character one-time code", code.code.count == 10 && code.attemptsLeft == 5)
+        let wrong = String(code.code.reversed()) == code.code ? "ZZZZZZZZZZ" : String(code.code.reversed())
+        await model.pairRemote(alias: "selftest.local", code: wrong)
+        check("a wrong code is refused and counts down", model.remoteHost == nil && model.livePairingCode?.attemptsLeft == 4, model.toast?.text ?? "")
+        await model.pairRemote(alias: "selftest.local", code: code.display.lowercased())
+        guard let link = model.remoteHost, let mac = model.pairedMacs.first(where: { $0.id == link.deviceID }) else {
+            return check("the right code pairs the Macs", false, model.toast?.text ?? "")
+        }
+        let token = try? model.keychain.read(link.tokenLocator)
+        check("the right code pairs the Macs, once", model.livePairingCode == nil && token != nil)
+        check("the host keeps only the token's hash", token.map { RemotePairing.hash($0) == mac.tokenHash && !mac.tokenHash.contains($0) } == true)
+        let portfolioText = (try? String(contentsOf: model.store.location.portfolioURL, encoding: .utf8)) ?? ""
+        check("the token is not in portfolio.json", token.map { !portfolioText.contains($0) } == true)
+        check("the paired Mac reads the host's products", model.remoteProducts.contains { $0.slug == product.slug }, model.remoteProblem ?? "")
+
+        _ = await model.addRemoteIssue("Selftest remote note\nfrom the other Mac", slug: product.slug)
+        check("an issue sent from the paired Mac lands in the host's list",
+              model.product(product.id)?.issues?.first?.title == "Selftest remote note", model.toast?.text ?? "")
+        let refused = await model.remoteCall("terminal.send", ["product": .string(product.slug), "text": .string("rm -rf /")])
+        check("a paired Mac can't call anything outside the allowlist", !refused.ok)
+        if let bad = try? JSONCoding.encoder(pretty: false).encode(RemoteEnvelope(device: link.deviceID, token: RemotePairing.makeToken(), method: "remote.products")) {
+            let response = RemoteServe.handle(bad) { model.handleRemoteEnvelope($0.params ?? [:]) }
+            check("a wrong token is refused", !response.ok)
+        }
+        model.revokePairedMac(mac)
+        let afterRevoke = await model.remoteCall("remote.products")
+        check("a revoked Mac is refused", !afterRevoke.ok && afterRevoke.error?.contains("isn't paired") == true, afterRevoke.error ?? "")
+        await model.unpairRemote()
+        check("unpairing forgets the host and deletes the token", model.remoteHost == nil && (try? model.keychain.read(link.tokenLocator)) == nil)
+    }
+
     /// A product's own agent and model, the restart after new skills, and the usage panel's use-it-before-it-resets note.
     private static func agentChoiceChecks(model: AppModel) async {
         let root = FileManager.default.temporaryDirectory.appending(path: "forgedeck-agent-\(UUID().uuidString.prefix(8))")
@@ -1440,5 +1491,18 @@ enum SelfTest {
     static func finish(code: Int32) {
         exitCode = code
         NSApp.terminate(nil)
+    }
+}
+
+/// The self-test's stand-in for SSH: hands stdin to the host side in the same app, as `forgedeck remote serve` would.
+private struct RemoteLoopback: ProcessRunning {
+    let model: AppModel
+    func run(_ request: ProcessRequest) async throws -> ProcessResult {
+        let input = request.stdin ?? Data()
+        let body = await MainActor.run { () -> String in
+            let response = RemoteServe.handle(input) { ipc in model.handleRemoteEnvelope(ipc.params ?? [:]) }
+            return (try? JSONCoding.encoder(pretty: false).encode(response)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        }
+        return ProcessResult(exitCode: 0, stdout: body)
     }
 }

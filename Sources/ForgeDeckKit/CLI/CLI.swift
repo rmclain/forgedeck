@@ -48,7 +48,7 @@ public enum CLIExit {
 
 public struct CLI: Sendable {
     public static let version = "0.27.2"
-    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "terminal", "alerts", "attention", "reply", "git", "mcp", "releases", "audit", "refresh", "notes", "mcp-server", "help", "version"]
+    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "terminal", "alerts", "attention", "reply", "git", "mcp", "releases", "audit", "refresh", "notes", "mcp-server", "remote", "help", "version"]
 
     public var store: PortfolioStore
     public var io: CLIOutput
@@ -149,6 +149,7 @@ public struct CLI: Sendable {
       \(Brand.cliName) ci <product> [--run <id>] [--brief | --fix [--agent <name>] [--print]]
       \(Brand.cliName) links <product> [--json]
       \(Brand.cliName) link <product> --site <local site> [--checkout <name>] [--remove]
+      \(Brand.cliName) remote serve  (Remote Mac: run by a paired Mac over SSH with one request on stdin; this app checks the pairing)
       \(Brand.cliName) help | version
 
     <product> is a slug from `\(Brand.cliName) list`.
@@ -339,6 +340,7 @@ public struct CLI: Sendable {
         case "notes": return notesCommand(args)
         case "mcp-server": return await runMCPServer()
         case "link": return link(args)
+        case "remote": return remoteMac(args)
         default:
             io.err("error: unknown command \"\(command)\". Run `\(Brand.cliName) help`.")
             return CLIExit.usage
@@ -1674,4 +1676,21 @@ final class LineBuffer: @unchecked Sendable {
 
 private extension String {
     func leftPad(_ width: Int) -> String { count >= width ? self : String(repeating: " ", count: width - count) + self }
+}
+
+extension CLI {
+    /// `forgedeck remote serve`: the end of a Remote Mac call on the host. Another Mac runs it over SSH with one
+    /// request on stdin; the running app checks the pairing. Prints one JSON response.
+    func remoteMac(_ args: Arguments) -> Int32 {
+        guard args.positional.first == "serve" else {
+            io.err("usage: \(Brand.cliName) remote serve  (run by a paired Mac over SSH, with the request on stdin)")
+            return CLIExit.usage
+        }
+        let input = FileHandle.standardInput.readData(ofLength: RemoteEnvelope.maxBytes + 1)
+        let response = RemoteServe.handle(input) { request in
+            RemoteIPC.call(request, location: store.location, timeoutSeconds: 15)
+        }
+        io.out(json(response))
+        return response.ok ? CLIExit.ok : CLIExit.failure
+    }
 }

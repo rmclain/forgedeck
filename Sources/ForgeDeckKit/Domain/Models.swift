@@ -581,6 +581,10 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var remote: ForgeRemoteSettings?
     /// The overseer: agent failover, task checks and reviews, ForgeMaster, and the queue. nil means defaults.
     public var overseer: OverseerSettings?
+    /// Remote Mac, on the host: Macs paired to send it work, each with its token's hash. nil means none.
+    public var pairedMacs: [PairedMac]?
+    /// Remote Mac, on the sending Mac: the host it sends work to. Its token is in the Keychain. nil means none.
+    public var remoteHost: RemoteHostLink?
     public init() {}
 }
 

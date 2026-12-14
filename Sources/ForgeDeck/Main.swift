@@ -158,6 +158,9 @@ struct AppCommands: Commands {
                 if NotesPanelController.shared.isVisible { NotesPanelController.shared.hide() } else { model.openNotesPanel(for: model.currentProduct) }
             }
             .keyboardShortcut("i", modifiers: [.command, .option, .control])
+            Button("Remote Plans…") { model.sheet = .remotePlans }
+                .keyboardShortcut("r", modifiers: [.command, .option, .control])
+                .disabled(model.remoteHost == nil)
             Button("Add to Memory") { if let product = model.currentProduct { model.newMemory(product) } }
                 .keyboardShortcut("m", modifiers: [.command, .shift]).disabled(model.currentProduct.map(\.isDemo) ?? true)
             Button("Optimize Memory…") { if let product = model.currentProduct { model.optimizeMemory(product) } }

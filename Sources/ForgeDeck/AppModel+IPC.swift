@@ -36,6 +36,9 @@ extension AppModel {
         let from = source == "remote" ? "a remote session" : source == "mcp" ? "MCP" : "the command line"
 
         switch request.method {
+        case RemoteServe.ipcMethod:
+            return handleRemoteEnvelope(p)
+
         case "ping":
             return .success(data: .object([
                 "running": .bool(true),

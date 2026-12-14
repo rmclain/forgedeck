@@ -3,7 +3,7 @@ import ForgeDeckKit
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, launching, overseer, remote, data, cli, diagnostics
+    case general, launching, overseer, remote, remoteMac, data, cli, diagnostics
     var id: String { rawValue }
 
     var title: String {
@@ -12,6 +12,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .launching: "Launching"
         case .overseer: "Overseer"
         case .remote: "Forge Remote"
+        case .remoteMac: "Remote Mac"
         case .data: "Privacy & Data"
         case .cli: "Command Line"
         case .diagnostics: "Diagnostics"
@@ -24,6 +25,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .launching: "terminal"
         case .overseer: "person.2.badge.gearshape"
         case .remote: "iphone.radiowaves.left.and.right"
+        case .remoteMac: "laptopcomputer.and.arrow.down"
         case .data: "lock.shield"
         case .cli: "chevron.left.forwardslash.chevron.right"
         case .diagnostics: "stethoscope"
@@ -137,6 +139,8 @@ struct SettingsView: View {
                 OverseerSettingsView()
             case .remote:
                 ForgeRemoteSettingsView()
+            case .remoteMac:
+                RemoteMacSettingsView()
             case .data:
                 Section {
                     Toggle("Ask for Touch ID or password before using production secrets", isOn: $model.portfolio.settings.requireAuthForProductionSecrets)

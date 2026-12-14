@@ -140,6 +140,7 @@ enum SheetKind: Identifiable {
     case keys(KeysMode)
     /// Review and confirm a batch agent-driven Git sync across dirty/ahead/behind repositories.
     case gitSync
+    case remotePlans
 
     var id: String {
         switch self {
@@ -171,6 +172,7 @@ enum SheetKind: Identifiable {
         case .groupProposals: "group-proposals"
         case .keys(let mode): "keys-\(mode.id)"
         case .gitSync: "git-sync"
+        case .remotePlans: "remote-plans"
         }
     }
 }
@@ -284,6 +286,17 @@ final class AppModel {
     /// The Issue Notes panel: the product its notes go to (the one last played, or picked in the panel), what it
     /// added since launch, newest first, and a counter that moves the cursor to its field.
     var notesProductID: UUID?
+    /// Issue Notes sends to this product on the remote Mac instead of a product here.
+    var notesRemoteSlug: String?
+    // Remote Mac. The pairing code lives only in memory, so it never reaches a file.
+    var pairingCode: PairingCode?
+    var remoteProducts: [RemoteProduct] = []
+    var remoteProblem: String?
+    var remoteCheckedAt: Date?
+    var remoteBusy = false
+    var remoteNotes: [RemoteNoteEntry] = []
+    /// Replaceable in the self-test, which must not open SSH connections.
+    @ObservationIgnored var remoteClient = RemoteMacClient()
     var notesAdded: [NoteEntry] = []
     var notesFocus = 0
     var focusMemoryField = false

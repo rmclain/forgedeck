@@ -64,6 +64,18 @@ enum Snapshot {
                 }
                 model.sheet = .groupProposals
             },
+            Shot(name: "sheet-remote-plans") { model in
+                model.groupProposals = []
+                model.portfolio.settings.remoteHost = RemoteHostLink(alias: "mini.local", deviceID: UUID(), hostName: "Mac mini")
+                model.remoteCheckedAt = .now
+                model.remoteProblem = nil
+                model.remoteProducts = model.products.prefix(2).map { product in
+                    var shared = RemoteProduct.from(product)
+                    if shared.plans.isEmpty, let plan = product.plans?.first { shared.plans = [RemotePlan.from(plan)] }
+                    return shared
+                }
+                model.sheet = .remotePlans
+            },
         ]
         if let product = lumen {
             for tab in ProductTab.allCases {
@@ -709,6 +721,12 @@ enum Snapshot {
                 NotesPanelController.shared.hide()
             }
             if only == nil || only?.contains("settings") == true {
+                // Remote Mac: the host side with a code showing and one paired Mac; this Mac not paired yet.
+                model.sheet = nil
+                model.portfolio.settings.remoteHost = nil
+                model.pairingCode = RemotePairing.makeCode()
+                model.portfolio.settings.pairedMacs = [PairedMac(id: UUID(), name: "MacBook Pro", tokenHash: RemotePairing.hash(RemotePairing.makeToken()),
+                                                                 pairedAt: .now.addingTimeInterval(-86_400))]
                 let main = NSApp.windows.first { $0.canBecomeMain && !$0.isSheet }
                 openSettings()
                 try? await Task.sleep(for: .seconds(1))
