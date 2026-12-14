@@ -189,7 +189,25 @@ final class TerminalHost {
 
     func sessions(for productID: UUID) -> [TerminalSession] { sessions.filter { $0.productID == productID && $0.isRunning } }
 
+    /// Work ForgeDeck starts on its own (a plan continuing, the overseer, a request from an agent or the paired Mac)
+    /// opens its terminals quietly: the dock keeps following the page the person is on, and a terminal of another
+    /// product waits under All instead of taking the dock over.
+    @ObservationIgnored private var quietDepth = 0
+    var isQuiet: Bool { quietDepth > 0 }
+
+    @discardableResult
+    func quietly<T>(_ body: () throws -> T) rethrows -> T {
+        quietDepth += 1
+        defer { quietDepth -= 1 }
+        return try body()
+    }
+
+    /// Whether the dock shows this session right now, without switching to All.
+    func isShown(_ session: TerminalSession) -> Bool { !isScoped || session.productID == nil || session.productID == scope }
+
     func select(_ session: TerminalSession) {
+        // Quiet work never pulls the dock to another product's terminal.
+        if isQuiet, !isShown(session) { return }
         selectedID = session.id
         if let product = session.productID { lastSelected[product] = session.id }
         // Picking another product's session from "All" is fine; the dock stays on All until the page changes.
@@ -199,6 +217,14 @@ final class TerminalHost {
     func open(_ launch: TerminalLaunch, productID: UUID?, checkoutID: UUID?) -> TerminalSession {
         let session = TerminalSession(launch: launch, productID: productID, checkoutID: checkoutID)
         sessions.append(session)
+        if isQuiet {
+            // Shown only when it belongs on this page; it never takes the keyboard from what the person is doing.
+            if isShown(session) {
+                select(session)
+                isVisible = true
+            }
+            return session
+        }
         // A session for another product than the page shows would be hidden: show everything instead.
         if let scope, let productID, productID != scope { showAll = true }
         select(session)

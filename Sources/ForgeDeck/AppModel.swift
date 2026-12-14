@@ -725,8 +725,11 @@ final class AppModel {
         planCheckpoints[product.id] = checkpoints
         // Tasks the agent added or changed go in before progress is applied, so the next task dispatched is the right one.
         applyAgentPlanChanges(checkpoints, to: product.id)
-        applyPlanProgress(PlanWorkspace.completionReports(gatedReports(checkpoints, productID: product.id)), to: product.id)
-        resumePausedTasks(checkpoints, in: product.id)
+        // Checks, reviews, next tasks and resumed tasks started from here open their terminals quietly.
+        terminals.quietly {
+            applyPlanProgress(PlanWorkspace.completionReports(gatedReports(checkpoints, productID: product.id)), to: product.id)
+            resumePausedTasks(checkpoints, in: product.id)
+        }
         applyIssueReports(issueReports, to: product.id)
         if blueprintFiles[product.id] != blueprint { blueprintFiles[product.id] = blueprint }
         if environmentFiles[product.id] != proposals { environmentFiles[product.id] = proposals }

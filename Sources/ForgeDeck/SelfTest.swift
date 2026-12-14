@@ -436,6 +436,16 @@ enum SelfTest {
         check("changing page goes back to following the product", host.isScoped && host.selected?.id == otherShell.id)
         host.scope = productA
         check("coming back to a product shows its own terminal", host.selected?.id == ownShell.id)
+        // A plan continuing in another product opens its terminal quietly: this page's dock stays on this product.
+        let background = host.quietly { host.open(echo, productID: productB, checkoutID: nil) }
+        host.quietly { host.select(background) }
+        check("a plan continuing in another product does not take over this product's dock",
+              host.isScoped && host.selected?.id == ownShell.id && !host.visible.contains { $0.id == background.id } && host.hiddenCount == 2,
+              "scoped=\(host.isScoped) hidden=\(host.hiddenCount)")
+        let backgroundHere = host.quietly { host.open(echo, productID: productA, checkoutID: nil) }
+        check("a plan continuing in this product shows its new terminal", host.isScoped && host.selected?.id == backgroundHere.id)
+        host.close(background)
+        host.close(backgroundHere)
         host.close(otherShell)
         host.close(ownShell)
         host.scope = nil

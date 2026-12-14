@@ -11,7 +11,8 @@ extension AppModel {
         let server = IPCServer(location: store.location) { [weak self] request in
             await MainActor.run {
                 guard let self else { return IPCResponse.failure("ForgeDeck is shutting down.") }
-                return self.dispatchIPC(request)
+                // A request from an agent, the command line or the paired Mac: its terminals open quietly.
+                return self.terminals.quietly { self.dispatchIPC(request) }
             }
         }
         do {

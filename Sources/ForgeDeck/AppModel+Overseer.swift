@@ -111,11 +111,14 @@ extension AppModel {
         observeTaskSessions(now)
         observeAgentSessions(now)
         await reactToStates(now)
-        checkAutoHelpers(now)
-        checkReviews(now)
-        checkCritiques(now)
-        resumeWaitingTasks(now)
-        runQueue(now)
+        // What the supervisor starts on its own opens quietly, without taking the dock from the page you are on.
+        terminals.quietly {
+            checkAutoHelpers(now)
+            checkReviews(now)
+            checkCritiques(now)
+            resumeWaitingTasks(now)
+            runQueue(now)
+        }
         saveTerminalLogs(now)
         guardTerminalMemory(now)
         writeOverseerStatus(now)
@@ -361,7 +364,7 @@ extension AppModel {
             plan.steps[index].overseerNotes = (plan.steps[index].overseerNotes ?? []) + [line]
         }
         guard let current = self.plan(plan.id, in: product.id), let latest = self.product(product.id) else { return }
-        startNextPlanTask(current, in: latest, note: note, program: program, model: model)
+        terminals.quietly { startNextPlanTask(current, in: latest, note: note, program: program, model: model) }
         record("overseer.handoff", product: product, detail: "task=\(step.id) from=\(run.program) to=\(program) model=\(AgentModelOption.clean(model) ?? "default") commit=\(commit)")
         overseerNote(line + " (\(product.name))", product: product)
         show(line)
@@ -452,7 +455,7 @@ extension AppModel {
                 session.send("\r")
             }
         } else {
-            startNextPlanTask(plan, in: product, note: line, program: run.program)
+            terminals.quietly { startNextPlanTask(plan, in: product, note: line, program: run.program) }
         }
     }
 
@@ -903,7 +906,7 @@ extension AppModel {
             if let run = taskRuns.values.first(where: { $0.productID == product.id }) {
                 await handOff(run, to: agent, reason: "asked from \(from)")
             } else if let plan = product.plans?.first(where: { $0.phase == .executing && $0.chosenSteps.contains { !$0.isDone } }) {
-                startNextPlanTask(plan, in: product, program: agent)
+                terminals.quietly { startNextPlanTask(plan, in: product, program: agent) }
                 overseerNote("Started task in \(product.name) with \(AgentCatalog.name(agent)), asked from \(from).", product: product)
             } else {
                 overseerNote("\(product.name) has no running plan task to move (asked from \(from)).", product: product)
