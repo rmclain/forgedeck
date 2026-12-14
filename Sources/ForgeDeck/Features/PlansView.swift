@@ -249,11 +249,12 @@ extension AppModel {
                   old.progress.done < plan.progress.done, let product = product(productID) else { continue }
             let open = terminals.sessions(for: productID)
             let finished = open.filter { $0.title.hasPrefix("Task:") && $0.isRunning }
-            startNextPlanTask(plan, in: product)
+            // Continuing on its own: the new terminal shows only if you are on this product (or every product's terminals).
+            terminals.quietly { startNextPlanTask(plan, in: product) }
             guard let started = terminals.sessions(for: productID).last(where: { session in !open.contains { $0 === session } }) else { continue }
             // The finished agent is idle at its prompt; its report is in the plan, so its terminal can go.
             for session in finished { terminals.close(session) }
-            terminals.select(started)
+            terminals.quietly { terminals.select(started) }
             record("plan.task.continue", product: product, detail: "task=\(next.id)")
             show("Task finished. Started task \(plan.number(of: next)) of \(plan.steps.count) automatically: \(next.shownTitle)")
         }
@@ -269,7 +270,7 @@ extension AppModel {
             updatePlan(plan.id, in: productID) { plan in
                 if let index = plan.steps.firstIndex(where: { $0.id == step.id }) { plan.steps[index].resumes = count }
             }
-            restartPlanTask(plan, in: self.product(productID) ?? product, announce: false)
+            terminals.quietly { restartPlanTask(plan, in: self.product(productID) ?? product, announce: false) }
             record("plan.task.resume", product: product, detail: "task=\(step.id) count=\(count)")
             show("Task \(step.id) paused with its context nearly full. Picked it up again in a fresh session (\(count) of \(PlanWorkspace.maxResumes)).")
         }
