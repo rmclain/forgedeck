@@ -189,7 +189,7 @@
     <div class="forge-heat" aria-hidden="true"></div>
     <div class="wrap"><div class="hero-text">
       <div class="hero__c">
-        <a class="pill" href="#top-features"><span>New in 0.20</span><span class="muted">forgedeck status and Issue Notes</span></a>
+        <a class="pill" href="#remote"><span>New in 0.28</span><span class="muted">Run plans on your Mac mini from your MacBook</span></a>
         <h1 id="hero-h">The Mac app for running many <span class="molten">products</span></h1>
         <p class="hero__lead">ForgeDeck puts each product's repo, environments, CI and AI agents side by side in one native window, and runs feature plans one agent session at a time. Free, for macOS 26.</p>
         <div class="btn-row"><a class="btn btn--primary" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a><a class="btn btn--secondary" href="https://github.com/rmclain/forgedeck">See the source</a></div>
@@ -227,7 +227,7 @@
       </div>
       <div class="frame frame--hero fill reveal__frame">
         <div class="stage stage--fade-b"><div class="at-rise to-edge" style="--ax:max(24px, 50% - 600px);--ay:48px;--ay-sm:24px">
-          <img src="img/overview.webp" alt="ForgeDeck's overview with demo products: stat tiles, the agents at work, what needs attention and every product card" width="1728" height="1006" style="display:block;width:min(1200px, 100%);height:auto;border-radius:var(--r-md);border:1px solid color-mix(in oklab, var(--accent) 40%, transparent);box-shadow:0 30px 80px -24px rgb(255 110 20 / .4)">
+          <img src="img/overview.webp" alt="ForgeDeck's overview with demo products: stat tiles, the agents at work, what needs attention, and a paired Mac mini's products in the sidebar" width="1728" height="1002" style="display:block;width:min(1200px, 100%);height:auto;border-radius:var(--r-md);border:1px solid color-mix(in oklab, var(--accent) 40%, transparent);box-shadow:0 30px 80px -24px rgb(255 110 20 / .4)">
         </div></div>
       </div>
     </div>
@@ -363,7 +363,7 @@
           </div>
           <div class="guide__panel" role="tabpanel" id="guide-1" aria-labelledby="guide-tab-1"><p>Add Product takes a folder, a GitHub repository, an SSH host or just a name. Nothing is saved until you press Add, and repositories propose their environments for you to approve.</p></div>
           <div class="guide__panel" role="tabpanel" id="guide-2" aria-labelledby="guide-tab-2" hidden><p>Set Up Run has your agent work out how the project runs. Approve its recipes once, and Play starts the dev server, simulator or Docker from then on.</p></div>
-          <div class="guide__panel" role="tabpanel" id="guide-3" aria-labelledby="guide-tab-3" hidden><p>Jot a note per bug or idea. Select several and press Implement: the agent asks about all of them, then works through them with tests after each.</p></div>
+          <div class="guide__panel" role="tabpanel" id="guide-3" aria-labelledby="guide-tab-3" hidden><p>Jot a note per bug or idea in the Work tab's backlog. Select several and press Implement: the agent asks about all of them, then works through them with tests after each.</p></div>
           <div class="guide__panel" role="tabpanel" id="guide-4" aria-labelledby="guide-tab-4" hidden><p>Memory holds the rules and facts every agent session reads first. Agents add what they learn, and you edit or remove anything.</p></div>
           <div class="guide__panel" role="tabpanel" id="guide-5" aria-labelledby="guide-tab-5" hidden><p>Describe the idea or pick one of ten kits. Your agent proposes a stack in a blueprint, and builds it only after you approve.</p></div>
           <div class="guide__panel" role="tabpanel" id="guide-6" aria-labelledby="guide-tab-6" hidden><p>The AI Usage panel shows each agent's 5-hour and weekly limits, read from local logs. When one runs out, another agent can continue the task.</p></div>
@@ -373,12 +373,37 @@
           <div class="stage stage--fade-br">
             <div class="at-corner to-edge" id="guide-screen-1" style="--ax:48px;--ay:48px;--w:900px"><img src="img/g-add.webp" alt="The Add Product sheet with Local Folder, GitHub Repository, Server and Manual" width="780" height="550" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
             <div class="at-corner to-edge" id="guide-screen-2" style="--ax:48px;--ay:48px;--w:900px" hidden><img src="img/g-play.webp" alt="A product's action recipes: run tests, start the dev server, build for the iPhone simulator, migrate the database" width="900" height="575" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
-            <div class="at-corner to-edge" id="guide-screen-3" style="--ax:48px;--ay:48px;--w:900px" hidden><img src="img/g-issues.webp" alt="A product's Issues tab with a running plan and three selected issues" width="900" height="575" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
+            <div class="at-corner to-edge" id="guide-screen-3" style="--ax:48px;--ay:48px;--w:900px" hidden><img src="img/g-issues.webp" alt="A product's Work tab: the running plan task by task, then the backlog with three selected issues" width="900" height="575" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
             <div class="at-corner to-edge" id="guide-screen-4" style="--ax:48px;--ay:48px;--w:900px" hidden><img src="img/g-memory.webp" alt="A product's Memory tab with rules and notes from you and from agents" width="900" height="450" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
             <div class="at-corner to-edge" id="guide-screen-5" style="--ax:48px;--ay:48px;--w:900px" hidden><img src="img/g-new.webp" alt="The New Project sheet with an idea, attached files and the folder it will live in" width="780" height="800" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
             <div class="at-corner to-edge" id="guide-screen-6" style="--ax:48px;--ay:48px;--w:300px" hidden><img src="img/g-usage.webp" alt="The AI Usage panel with Claude Code, Codex and Antigravity limits" width="320" height="950" loading="lazy" style="display:block;width:300px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
           </div>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="remote" aria-labelledby="remote-h">
+    <div class="wrap">
+      <div class="grid">
+        <div class="span-5 stack-6">
+          <h2 id="remote-h">Run plans on your Mac mini from your MacBook</h2>
+          <p class="t-lead">Pair two Macs with a one-time code. The Mac that runs your agents shows up above Products, with each product's plan progress and what is waiting on you.</p>
+          <ul class="stack-3">
+            <li>See what the agent is doing and printing, and answer it</li>
+            <li>Approve, start, pause and restart plans, and edit their steps</li>
+            <li>The host picks each Mac's access: See only, Add work or Run plans</li>
+          </ul>
+          <a class="link" href="https://github.com/rmclain/forgedeck/blob/main/docs/USER_MANUAL.md#remote-mac-run-plans-on-another-mac">Read how to pair two Macs</a>
+        </div>
+        <div class="frame frame--split span-6 start-7">
+          <div class="stage stage--fade-br"><div class="at-corner to-edge" style="--ax:56px;--ay:56px;--w:900px">
+            <img src="img/remote.webp" alt="A Mac mini's product opened from a MacBook: the task the agent is on, its last lines with an answer field, Pause, Restart and Mark Task Done, the plan's steps and the backlog" width="1728" height="1002" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)">
+          </div></div>
+        </div>
+      </div>
+      <div class="frame fill" style="margin-top:48px" role="img" aria-label="A product page while a plan runs: Work is the first tab with 2 of 5 done, and a strip under the header shows the current task and its progress with View Work">
+        <img src="img/work-strip.webp" alt="" width="1464" height="140" loading="lazy" style="display:block;width:100%;height:auto;border-radius:var(--r-md);border:1px solid var(--line)">
       </div>
     </div>
   </section>
@@ -471,7 +496,7 @@
     <div class="closing__cta close--type">
       <div class="section-head">
         <h2 id="close-h">Strike while the build is hot</h2>
-        <p>ForgeDeck 0.25.0 is free for macOS 26 or later, signed and notarized as a universal zip from GitHub releases. <a href="guide.html" style="color: var(--p-accent); text-decoration: underline;">Read the Startup &amp; Onboarding Guide →</a></p>
+        <p>ForgeDeck 0.28.1 is free for macOS 26 or later, signed and notarized as a universal zip from GitHub releases. <a href="guide.html" style="color: var(--p-accent); text-decoration: underline;">Read the Startup &amp; Onboarding Guide →</a></p>
       </div>
       <a class="btn btn--primary btn--xl btn--wide" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
     </div>
