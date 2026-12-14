@@ -663,6 +663,9 @@ extension CLI {
             params["step"] = .string(stepID)
             if let title = args.flags["title"] { params["title"] = .string(title) }
             if let detail = args.flags["detail"] { params["detail"] = .string(detail) }
+            // Run without a terminal (an agent's tool call or a script), not typed by the person: their own edits lock a
+            // step against agent changes, an agent's don't.
+            if isatty(STDIN_FILENO) == 0 { params["byAgent"] = .bool(true) }
             guard let response = requireApp("plan.step.edit", params: params, source: source) else { return CLIExit.failure }
             return printIPC(response, asJSON: asJSON)
         case "remove":

@@ -62,7 +62,7 @@ import Testing
         var running = FeaturePlan(request: "x")
         running.steps = [.init(id: "1", title: "One")]
         let prompt = PlanWorkspace.taskPrompt(running, step: running.steps[0], run: run)
-        #expect(prompt.contains("\"planChanges\"") && prompt.contains("Only tasks after this one"))
+        #expect(prompt.contains("\"planChanges\"") && prompt.contains("Only this task and later tasks"))
     }
 
     @Test func auditPlansFitTheProduct() {

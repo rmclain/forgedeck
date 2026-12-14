@@ -188,9 +188,9 @@ struct PlanHistoryCard: View {
                                 else { Icon(.xmark, size: 9).foregroundStyle(Ink.text3) }
                             }
                             .frame(width: 12)
-                            Text(step.id).kitType(.monoSmall, Ink.text3)
+                            Text("\(plan.number(of: step))").kitType(.monoSmall, Ink.text3).help("Task \(step.id)")
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(step.title).kitType(.label, step.isDone ? Ink.text : Ink.text3)
+                                Text(step.shownTitle).kitType(.label, step.isDone ? Ink.text : Ink.text3)
                                     .strikethrough(!step.isDone, color: Ink.text3).fixedSize(horizontal: false, vertical: true)
                                 if let summary = step.summary, !summary.isEmpty {
                                     Text(summary).kitType(.meta, Ink.text3).lineLimit(3).fixedSize(horizontal: false, vertical: true)

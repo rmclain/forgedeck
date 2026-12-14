@@ -58,21 +58,25 @@ public struct PlanChanges: Codable, Hashable, Sendable {
         public var changed: Bool { !added.isEmpty || !edited.isEmpty }
     }
 
-    /// Applies the changes task `task` asked for in run `run`. Only a running plan changes; only tasks after the asking
-    /// one that haven't finished; never a step the person added. A change already applied is skipped, so reading the
-    /// same checkpoint again changes nothing, and a later edit by the person is not overwritten.
+    /// Applies the changes task `task` asked for in run `run`. Only a running plan changes; only the asking task and tasks
+    /// after it that haven't finished; never a step the person wrote or edited. A change already applied is skipped, so
+    /// reading the same checkpoint again changes nothing, even from a fresh session that carried the changes over, and a
+    /// later edit by the person is not overwritten. A new task gets an id from the task that asked: S07a, S07b.
     public static func apply(_ changes: PlanChanges, task: String, run: UUID, to plan: FeaturePlan) -> Outcome {
         var outcome = Outcome(plan: plan)
         guard plan.phase == .executing, plan.steps.contains(where: { $0.id == task }) else { return outcome }
         var applied = Set(plan.appliedAgentChanges ?? [])
-        func key(_ parts: String...) -> String { ([run.uuidString] + parts).joined(separator: "|") }
+        // Keyed by task, not run: a resumed task's fresh session keeps the earlier session's planChanges in its checkpoint.
+        func key(_ parts: String...) -> String { ([task] + parts).joined(separator: "|") }
         func position(of id: String) -> Int? { outcome.plan.steps.firstIndex { $0.id == id } }
 
         for add in changes.add ?? [] {
             let title = add.title.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-            let k = key("add", title.lowercased())
-            guard !applied.contains(k) else { continue }
+            let k = key("add", StepTitles.normalized(title))
+            guard !applied.contains(k), !applied.contains([run.uuidString, "add", title.lowercased()].joined(separator: "|")) else { continue }
             guard !title.isEmpty else { outcome.refused.append("A new task had no title."); continue }
+            // The plan already has it: an earlier session added it, or another task planned the same work.
+            if outcome.plan.steps.contains(where: { !$0.isDone && StepTitles.same($0.shownTitle, title) }) { applied.insert(k); continue }
             guard outcome.plan.steps.filter({ $0.addedByTask == task }).count < maxAddsPerTask else {
                 outcome.refused.append("Task \(task) already added \(maxAddsPerTask) tasks."); continue
             }
@@ -87,7 +91,8 @@ public struct PlanChanges: Codable, Hashable, Sendable {
             let anchor = index > 0 ? outcome.plan.steps[index - 1].id : nil
             var edited = outcome.plan
             edited.phase = .ready   // addStep places a step at the end or after an anchor; the plan's phase is restored below.
-            switch FeaturePlans.addStep(to: edited, title: title, detail: add.detail ?? "", after: anchor) {
+            switch FeaturePlans.addStep(to: edited, title: title, detail: add.detail ?? "", after: anchor,
+                                        id: StepTitles.childID(of: task, in: outcome.plan)) {
             case .failure(let problem): outcome.refused.append("\u{201C}\(title)\u{201D}: \(problem.message)")
             case .success(var next):
                 next.phase = plan.phase
@@ -109,7 +114,7 @@ public struct PlanChanges: Codable, Hashable, Sendable {
                 outcome.refused.append("There is no task \(edit.task) to change."); continue
             }
             let step = outcome.plan.steps[target]
-            guard target > current else { outcome.refused.append("Task \(edit.task) comes before task \(task); only later tasks can change."); continue }
+            guard target >= current else { outcome.refused.append("Task \(edit.task) comes before task \(task); only this task and later ones can change."); continue }
             guard step.added != true, step.editedByPerson != true else {
                 outcome.refused.append("Task \(edit.task) was written or edited by the person, so it stays as they wrote it."); continue
             }

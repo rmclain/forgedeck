@@ -395,9 +395,11 @@ public enum PlanWorkspace {
         Update the checkpoint (status working) after each milestone, so a fresh session can pick up from it. If the task won't fit in this session (your context was compacted, or most of it is used), stop at a clean point: write status paused with what is done and an exact nextAction, and stop. ForgeDeck resumes the task in a fresh session.
         If only the person can finish something (a manual play test, a decision, an account or a purchase), use status blocked and say exactly what they must do in nextAction; they can mark the task done in ForgeDeck.
         ForgeDeck owns brief.md, plan.json, decisions.md and tasks/*.md. Do not edit them. To change the plan, put "planChanges" in your checkpoint: \
-        {"add": [{"title": "What the new task does", "detail": "Scope and acceptance criteria", "after": "<task id>"}], "edit": [{"task": "<later task id>", "title": "...", "detail": "..."}]}. \
-        Add a task for necessary work you found outside this task's scope instead of doing it now, and edit a later task when this one changed what it must do. \
-        Only tasks after this one that haven't finished can change; at most \(PlanChanges.maxAddsPerTask) new tasks per task. ForgeDeck applies each change once and shows it to the person.
+        {"add": [{"title": "What the new task does", "detail": "Scope and acceptance criteria", "after": "<task id>"}], "edit": [{"task": "<this or a later task id>", "title": "...", "detail": "..."}]}. \
+        Add a task for necessary work you found outside this task's scope instead of doing it now, and edit this task or a later one when what it must do changed. \
+        Only this task and later tasks that haven't finished can change, never one the person wrote or edited; at most \(PlanChanges.maxAddsPerTask) new tasks per task. \
+        ForgeDeck names new tasks after this one (\(step.id)a, \(step.id)b) and applies each change once, so keep planChanges as they are when you update the checkpoint. \
+        Don't put a task's id in its title.
         Write `\(base)/checkpoints/task-\(step.id).json` atomically when starting, when blocked, and before stopping:
         {"plan":"\(plan.id.uuidString)","revision":"\(revision(plan))","task":"\(step.id)","run":"\(run.uuidString)","status":"working","summary":"What changed and decisions made","changedFiles":["relative/path"],"checks":["command: result"],"unverified":[],"blockers":[],"nextAction":"Next concrete action"}
         changedFiles, checks, unverified and blockers are lists of plain strings.

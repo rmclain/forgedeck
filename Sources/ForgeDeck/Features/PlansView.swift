@@ -77,7 +77,7 @@ extension AppModel {
         }
         let session = startSetupAgent(product, checkout: checkout,
                                       prompt: PlanWorkspace.taskPrompt(current, step: step, run: run, note: note),
-                                      title: "Task: " + shortTitle(step.title), audit: "plan.task.start", program: program, model: taskModel)
+                                      title: "Task: " + shortTitle(step.shownTitle), audit: "plan.task.start", program: program, model: taskModel)
         if let session {
             taskRuns[session.id] = TaskRun(productID: product.id, planID: current.id, stepID: step.id, program: program, run: run, sessionID: session.id)
         }
@@ -255,7 +255,7 @@ extension AppModel {
             for session in finished { terminals.close(session) }
             terminals.select(started)
             record("plan.task.continue", product: product, detail: "task=\(next.id)")
-            show("Task finished. Started task \(next.id) of \(plan.progress.total) automatically: \(next.title)")
+            show("Task finished. Started task \(plan.number(of: next)) of \(plan.steps.count) automatically: \(next.shownTitle)")
         }
     }
 
@@ -347,14 +347,15 @@ extension AppModel {
         return true
     }
 
-    /// The person rewrites a step that hasn't finished. A running task's agent won't change it after this.
-    func editPlanStep(_ plan: FeaturePlan, step: String, title: String, detail: String, in product: Product) -> Bool {
+    /// Rewrites a step that hasn't finished. When the person does it, a running task's agent won't change it after this;
+    /// an agent's edit (MCP, or the command line run by an agent) leaves it open to later agent edits.
+    func editPlanStep(_ plan: FeaturePlan, step: String, title: String, detail: String, in product: Product, byPerson: Bool = true) -> Bool {
         guard !product.isDemo, let current = self.plan(plan.id, in: product.id) else { return false }
         switch FeaturePlans.editStep(step, title: title, detail: detail, in: current) {
         case .failure(let problem): show(problem.message, isError: true); return false
         case .success(var edited):
-            if let index = edited.steps.firstIndex(where: { $0.id == step }) { edited.steps[index].editedByPerson = true }
-            savePlanEdit(edited, in: product, audit: "plan.step.edit")
+            if byPerson, let index = edited.steps.firstIndex(where: { $0.id == step }) { edited.steps[index].editedByPerson = true }
+            savePlanEdit(edited, in: product, audit: byPerson ? "plan.step.edit" : "plan.step.edit.agent")
             return true
         }
     }
@@ -369,7 +370,8 @@ extension AppModel {
                   let plan = plan(checkpoint.plan, in: productID), plan.phase == .executing else { continue }
             let outcome = PlanChanges.apply(changes, task: checkpoint.task, run: checkpoint.run, to: plan)
             guard outcome.plan != plan else { continue }
-            savePlanEdit(outcome.plan, in: product, audit: "plan.agent.change")
+            // One audit entry per change, with what changed, recorded below.
+            savePlanEdit(outcome.plan, in: product, audit: nil)
             guard outcome.changed else { continue }
             record("plan.agent.change", product: product,
                    detail: "plan=\(plan.id.uuidString) task=\(checkpoint.task) added=\(outcome.added.joined(separator: ",")) edited=\(outcome.edited.joined(separator: ",")) refused=\(outcome.refused.count)")
@@ -420,10 +422,10 @@ extension AppModel {
     }
 
     /// Stores an edited plan and rewrites its task files, so the next task dispatched sees the change.
-    func savePlanEdit(_ edited: FeaturePlan, in product: Product, audit: String) {
+    func savePlanEdit(_ edited: FeaturePlan, in product: Product, audit: String?) {
         updatePlan(edited.id, in: product.id) { $0 = edited }
         if let checkout = checkout(for: product) { _ = savePlanWorkspace(edited, checkout: checkout) }
-        record(audit, product: product, detail: "steps=\(edited.steps.count)")
+        if let audit { record(audit, product: product, detail: "plan=\(edited.id.uuidString) steps=\(edited.steps.count)") }
     }
 
     /// Saves the person's choices, turns the left-out steps into issues, and marks the plan executing.
@@ -633,7 +635,7 @@ struct PlanRows: View {
         let chosen = plan.chosenSteps
         guard let index = chosen.firstIndex(where: { !$0.isDone }) else { return ("Every task is done", .ok) }
         let step = chosen[index]
-        var parts = ["Task \(index + 1) of \(chosen.count): \(step.title)"]
+        var parts = ["Task \(index + 1) of \(chosen.count): \(step.shownTitle)"]
         guard let running = model.runningTask(plan) else {
             parts.append(plan.autoContinue == true ? "starting next" : "no agent running")
             return (parts.joined(separator: " · "), plan.autoContinue == true ? .accent : .warn)
@@ -818,8 +820,8 @@ struct PlanRows: View {
                             else { Circle().strokeBorder(Ink.tone(status.tone), lineWidth: 1).frame(width: 8, height: 8) } // grid: ok pending dot
                         }
                         .frame(width: 12)
-                        Text(step.id).kitType(.monoSmall, Ink.text3)
-                        Text(step.title).kitType(.label, step.isSkipped || step.isDone ? Ink.text3 : Ink.text)
+                        Text("\(plan.number(of: step))").kitType(.monoSmall, Ink.text3).help("Task \(step.id)")
+                        Text(step.shownTitle).kitType(.label, step.isSkipped || step.isDone ? Ink.text3 : Ink.text)
                             .strikethrough(step.isSkipped, color: Ink.text3).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: Space.sm)
                         if step.id == next, !step.isDone, let agent = step.agent {
@@ -872,7 +874,7 @@ struct PlanRows: View {
                         }
                     }
                     .accessibilityElement(children: .combine)
-                    .help(status.help ?? step.title)
+                    .help(status.help ?? step.shownTitle)
                     if let line = overseerLine(step) {
                         Text(line).kitType(.meta, Ink.text3).lineLimit(2).padding(.leading, Space.xl)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1417,7 +1419,7 @@ struct PlanSheet: View {
                 Toggle(isOn: Binding(get: { !skipped.contains(step.id) },
                                      set: { on in if on { skipped.remove(step.id) } else { skipped.insert(step.id) } })) { EmptyView() }
                     .toggleStyle(.checkbox).labelsHidden().disabled(disabled)
-                    .accessibilityLabel("Do step \(step.id): \(step.title)")
+                    .accessibilityLabel("Do step \(plan.number(of: step)): \(step.shownTitle)")
                     .help(isSkipped ? "Deferred from this execution." : "Included")
             } else {
                 Group {
@@ -1430,8 +1432,8 @@ struct PlanSheet: View {
             }
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-                    Text(step.id).kitType(.monoSmall, Ink.text3)
-                    Text(step.title).kitType(.labelMedium, isSkipped ? Ink.text3 : Ink.text).strikethrough(isSkipped, color: Ink.text3)
+                    Text("\(plan.number(of: step))").kitType(.monoSmall, Ink.text3).help("Task \(step.id)")
+                    Text(step.shownTitle).kitType(.labelMedium, isSkipped ? Ink.text3 : Ink.text).strikethrough(isSkipped, color: Ink.text3)
                         .fixedSize(horizontal: false, vertical: true)
                     if step.optional == true { TagBadge("Optional") }
                     if step.added == true { TagBadge("Added by you") }
@@ -1508,7 +1510,7 @@ struct PlanSheet: View {
                 } label: { Icon(.more, size: 12) }
                     .menuStyle(.button).buttonStyle(.kit(.icon)).menuIndicator(.hidden).fixedSize()
                     .disabled(disabled)
-                    .help("Edit, move, or remove this step").accessibilityLabel("More for step \(step.id): \(step.title)")
+                    .help("Edit, move, or remove this step").accessibilityLabel("More for step \(plan.number(of: step)): \(step.shownTitle)")
             }
         }
         .padding(Space.md)

@@ -444,8 +444,10 @@ extension AppModel {
             }
             let title = p["title"]?.stringValue ?? existing.title
             let detail = p["detail"]?.stringValue ?? existing.detail ?? ""
-            guard editPlanStep(plan, step: stepID, title: title, detail: detail, in: product) else {
-                return .failure("Could not edit step \(stepID) in \"\(plan.name)\".")
+            let byAgent = source == "mcp" || p["byAgent"]?.boolValue == true
+            guard editPlanStep(plan, step: stepID, title: title, detail: detail, in: product, byPerson: !byAgent) else {
+                return .failure(existing.isDone ? "Step \(stepID) is done; only steps that haven't finished can change."
+                                                : "Could not edit step \(stepID) in \"\(plan.name)\".")
             }
             return .success("Updated step \(stepID) in \"\(plan.name)\".")
 

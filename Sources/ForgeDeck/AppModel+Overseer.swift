@@ -697,7 +697,7 @@ extension AppModel {
             gate.reviewStarted = .now
             gate.reviewSummary = "Review by \(AgentCatalog.name(choice.program))"
         }
-        let title = step.title.count > 24 ? String(step.title.prefix(23)) + "…" : step.title
+        let title = step.shownTitle.count > 24 ? String(step.shownTitle.prefix(23)) + "…" : step.shownTitle
         let session = startSetupAgent(product, checkout: checkout,
                                       prompt: TaskReview.prompt(plan, step: step, run: run, author: author, base: base),
                                       title: "Review: " + title, audit: "plan.task.review", program: choice.program)
@@ -1132,14 +1132,14 @@ extension AppModel {
                   let step = plan.steps.first(where: { $0.id == run.stepID }) else { continue }
             let status = agentStates[id] ?? AgentStatus(state: .working, since: run.started)
             rows.append(AgentBoardRow(id: id.uuidString, productID: product.id, productName: product.name, planID: plan.id, planName: plan.name, stepID: step.id,
-                                      stepTitle: step.title, program: run.program, state: status.state, since: status.since,
+                                      stepTitle: step.shownTitle, program: run.program, state: status.state, since: status.since,
                                       left: AgentHeadroom.left(run.program, usage: usage, now: now), sessionID: id, suggestion: overseerSuggestions[id]))
         }
         for (id, review) in reviewSessions {
             guard let session = terminals.sessions.first(where: { $0.id == id }), let product = product(review.productID),
                   let plan = plan(review.planID, in: product.id), let step = plan.steps.first(where: { $0.id == review.stepID }) else { continue }
             rows.append(AgentBoardRow(id: id.uuidString, productID: product.id, productName: product.name, planID: plan.id, planName: plan.name, stepID: step.id,
-                                      stepTitle: "Review of " + step.title, program: review.reviewer,
+                                      stepTitle: "Review of " + step.shownTitle, program: review.reviewer,
                                       state: session.isRunning ? .working : .stopped("The review session ended"), since: session.startedAt,
                                       left: AgentHeadroom.left(review.reviewer, usage: usage, now: now), sessionID: id, isReview: true))
         }
@@ -1159,7 +1159,7 @@ extension AppModel {
                 guard let step = plan.chosenSteps.first(where: { !$0.isDone }), let until = step.waitUntil else { continue }
                 let program = step.agent ?? portfolio.agentProgram(for: product)
                 rows.append(AgentBoardRow(id: "wait-\(plan.id)", productID: product.id, productName: product.name, planID: plan.id, planName: plan.name, stepID: step.id,
-                                          stepTitle: step.title, program: program, state: .outOfUsage(resetsAt: until), since: now,
+                                          stepTitle: step.shownTitle, program: program, state: .outOfUsage(resetsAt: until), since: now,
                                           left: AgentHeadroom.left(program, usage: usage, now: now)))
             }
         }

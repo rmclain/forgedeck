@@ -85,7 +85,7 @@ struct RemotePlansSheet: View {
                         if step.done { Icon(.check, size: 10, weight: .bold).foregroundStyle(Ink.ok) } else { Icon(.chevronRight, size: 8).foregroundStyle(Ink.text3) }
                     }
                     .frame(width: 12)
-                    Text(step.id).kitType(.monoSmall, Ink.text3)
+                    Text("\((plan.steps.firstIndex { $0.id == step.id } ?? 0) + 1)").kitType(.monoSmall, Ink.text3).help("Task \(step.id)")
                     Text(step.title).kitType(.meta, step.done ? Ink.text3 : Ink.text2).lineLimit(1)
                 }
                 .padding(.leading, Space.lg)

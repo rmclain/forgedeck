@@ -203,7 +203,7 @@ public struct RemotePlan: Codable, Hashable, Sendable, Identifiable {
 
     public static func from(_ plan: FeaturePlan) -> RemotePlan {
         RemotePlan(id: plan.id, name: plan.name, phase: plan.phase.rawValue,
-                   steps: plan.steps.filter { !$0.isSkipped }.map { Step(id: $0.id, title: $0.title, done: $0.isDone) })
+                   steps: plan.steps.filter { !$0.isSkipped }.map { Step(id: $0.id, title: $0.shownTitle, done: $0.isDone) })
     }
 }
 
