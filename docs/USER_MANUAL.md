@@ -437,6 +437,29 @@ When an agent in one of ForgeDeck's terminals stops to ask something (a permissi
 
 Production actions and remote writes still wait for you at the Mac.
 
+## Remote Mac: run plans on another Mac
+
+Keep one Mac (a Mac mini, say) running your agents, and see and drive it from another (your MacBook). The two talk over SSH; nothing goes through a server.
+
+**Set up.** Settings › Remote Mac lists the steps on each Mac with a live check:
+
+- On the Mac that runs the plans (the host): turn on Remote Login (the button opens Sharing settings), link the command line, and note the host key fingerprint.
+- On the Mac you send from: create an SSH key and connect it to the host. Create Key and Connect run `ssh-keygen` and `ssh-copy-id` in ForgeDeck's terminal, where you answer the passphrase, the fingerprint and the host password yourself. Compare the fingerprint with the one the host shows.
+
+**Pair.** On the host, pick what a new Mac may do, then show a pairing code. Type the code on the other Mac. A code works once, for 10 minutes, with 5 tries. The paired Mac gets a token kept in its Keychain; the host stores only its hash. Revoke a Mac on the host at any time.
+
+**What a paired Mac may do.** The host chooses, per Mac:
+
+| Level | Allows |
+| --- | --- |
+| See only | Products, plans, tasks, issues, and what agents print, with anything that looks like a secret masked |
+| Add work | Also add issues and add, edit, move and remove plan steps |
+| Run plans | Also approve, start, pause and restart plans and tasks, answer a waiting agent, plan or close issues, and run approved local actions |
+
+No level reads secrets, deletes plans or products, types freely into a terminal, or runs production or remote-write actions. A Mac paired before 0.28.1 has Add work until you change it.
+
+**Use it.** The host appears above Products in the sidebar, collapsible, with each product's plan progress (2/5), a waiting-on-you icon and its status. Click a product for its page, which refreshes every 8 seconds: Now (the task, the agent's last lines, an answer field, Pause, Restart, Mark Task Done or Start Next Task, Continue automatically), Plans (each step with ⋯ to edit, move, mark done or remove, Add Step, Approve and Run), Backlog (add, Plan, Done), and Actions.
+
 ## Let a repository propose its environments
 
 An agent (or you) can describe where a product runs in `.forgedeck/environments.json` in its folder:

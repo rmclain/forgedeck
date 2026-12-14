@@ -121,6 +121,11 @@ struct RemoteMacSettingsView: View {
                     .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                     .help("When the other Mac connects the first time, it shows this fingerprint. Accept only if they match.")
             }
+            @Bindable var bindable = model
+            Picker("A new Mac may", selection: $bindable.pairingAccess) {
+                ForEach(RemoteAccess.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .help(RemoteAccess.allCases.map { "\($0.title): \($0.summary)" }.joined(separator: "\n"))
             if let live = model.livePairingCode {
                 LabeledContent("Pairing code") {
                     VStack(alignment: .trailing, spacing: 2) {
@@ -145,13 +150,18 @@ struct RemoteMacSettingsView: View {
                     HStack {
                         Text(mac.lastSeen.map { "last call \(RelativeTime.short($0, now: model.now))" } ?? "paired \(RelativeTime.short(mac.pairedAt, now: model.now))")
                             .foregroundStyle(.secondary)
+                        Picker("Access for \(mac.name)", selection: Binding(get: { mac.level }, set: { model.setAccess($0, for: mac) })) {
+                            ForEach(RemoteAccess.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .labelsHidden().fixedSize()
+                        .help(mac.level.summary)
                         Button("Revoke", role: .destructive) { model.revokePairedMac(mac) }
                             .help("\(mac.name) can no longer send work here. Pairing again needs a new code.")
                     }
                 }
             }
         } header: { Text("Let other Macs send work here") } footer: {
-            Text("A paired Mac may list this Mac's products and open plans, add issues, and add plan steps. It can't start agents, run commands, read secrets, or delete anything. Each request arrives over SSH as you, so it also needs your Mac's Remote Login and keys. Every request is in the audit log.")
+            Text("You choose what each paired Mac may do. See only: products, plans, tasks, issues, and what agents print. Add work: also add and edit issues and plan steps. Run plans: also start, pause, and restart plans and tasks, answer a waiting agent, and run approved local actions. No level reads secrets, deletes plans or products, runs production or remote-write actions, or types into a terminal beyond answering an agent. Each request arrives over SSH as you and is in the audit log.")
         }
     }
 }

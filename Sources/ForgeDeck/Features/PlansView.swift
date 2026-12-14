@@ -881,31 +881,7 @@ struct PlanRows: View {
     }
 
     private func taskStatus(_ step: FeaturePlan.Step, in plan: FeaturePlan, next: String?) -> (words: String, tone: Tone, help: String?) {
-        if step.isDone { return ("Done", .ok, step.summary) }
-        if step.isSkipped { return ("Left out", .muted, nil) }
-        let report = model.planCheckpoints[product.id]?.last { $0.checkpoint.plan == plan.id && $0.checkpoint.task == step.id }
-        if let problem = model.planCheckpointProblems[product.id]?.last(where: { $0.plan == plan.id && $0.task == step.id }),
-           report.map({ $0.written < problem.written }) ?? true {
-            return ("Checkpoint unreadable", .warn, problem.problem)
-        }
-        if let checkpoint = report?.checkpoint {
-            switch checkpoint.status {
-            case .working: return ("Working", .accent, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
-            case .blocked:
-                let next = checkpoint.nextAction.isEmpty ? "" : "\nNext: " + checkpoint.nextAction
-                return ("Blocked", .warn, checkpoint.blockers.joined(separator: "; ") + next)
-            case .paused: return ("Paused", .muted, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
-            case .completed:
-                if let why = PlanWorkspace.notCounted(checkpoint) { return ("Reported done, not counted", .warn, "Not counted because \(why).") }
-                if let gate = step.gate, gate.run == checkpoint.run {
-                    if gate.verify == .running { return ("Checking", .accent, gate.verifySummary) }
-                    if gate.verify == .failed { return ("Check failed", .err, gate.verifySummary) }
-                    if gate.review == .running { return ("In review", .accent, gate.reviewSummary) }
-                }
-                return ("Done", .ok, nil)
-            }
-        }
-        return step.id == next ? ("Next", .accent, nil) : ("Not started", .muted, nil)
+        model.taskStatus(step, in: plan, product: product, next: next)
     }
 
     private func meta(_ plan: FeaturePlan) -> String {
@@ -1706,4 +1682,36 @@ extension AppModel {
         let tone: Tone = state?.needsPerson == true ? .warn : .accent
         return (parts.joined(separator: " · "), tone)
     }
+}
+
+extension AppModel {
+    /// A task's status in words, its tone, and the reason, from its checkpoint and checks.
+    func taskStatus(_ step: FeaturePlan.Step, in plan: FeaturePlan, product: Product, next: String?) -> (words: String, tone: Tone, help: String?) {
+        if step.isDone { return ("Done", .ok, step.summary) }
+        if step.isSkipped { return ("Left out", .muted, nil) }
+        let report = planCheckpoints[product.id]?.last { $0.checkpoint.plan == plan.id && $0.checkpoint.task == step.id }
+        if let problem = planCheckpointProblems[product.id]?.last(where: { $0.plan == plan.id && $0.task == step.id }),
+           report.map({ $0.written < problem.written }) ?? true {
+            return ("Checkpoint unreadable", .warn, problem.problem)
+        }
+        if let checkpoint = report?.checkpoint {
+            switch checkpoint.status {
+            case .working: return ("Working", .accent, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
+            case .blocked:
+                let next = checkpoint.nextAction.isEmpty ? "" : "\nNext: " + checkpoint.nextAction
+                return ("Blocked", .warn, checkpoint.blockers.joined(separator: "; ") + next)
+            case .paused: return ("Paused", .muted, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
+            case .completed:
+                if let why = PlanWorkspace.notCounted(checkpoint) { return ("Reported done, not counted", .warn, "Not counted because \(why).") }
+                if let gate = step.gate, gate.run == checkpoint.run {
+                    if gate.verify == .running { return ("Checking", .accent, gate.verifySummary) }
+                    if gate.verify == .failed { return ("Check failed", .err, gate.verifySummary) }
+                    if gate.review == .running { return ("In review", .accent, gate.reviewSummary) }
+                }
+                return ("Done", .ok, nil)
+            }
+        }
+        return step.id == next ? ("Next", .accent, nil) : ("Not started", .muted, nil)
+    }
+
 }

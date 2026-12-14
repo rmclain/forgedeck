@@ -21,13 +21,64 @@ public struct PairedMac: Codable, Hashable, Sendable, Identifiable {
     public var tokenHash: String
     public var pairedAt: Date
     public var lastSeen: Date?
+    /// What the host lets this Mac do. nil: Add work, what pairing allowed before access levels.
+    public var access: RemoteAccess?
 
-    public init(id: UUID, name: String, tokenHash: String, pairedAt: Date = .now) {
+    public init(id: UUID, name: String, tokenHash: String, pairedAt: Date = .now, access: RemoteAccess? = nil) {
         self.id = id
         self.name = name
         self.tokenHash = tokenHash
         self.pairedAt = pairedAt
+        self.access = access
     }
+
+    public var level: RemoteAccess { access ?? .addWork }
+}
+
+/// How much a paired Mac may do on the host, chosen on the host. Each level includes the ones before it. None of them
+/// reads a secret, deletes a plan or product, runs a production or remote-write action, or types into a terminal
+/// beyond answering an agent's question.
+public enum RemoteAccess: String, Codable, CaseIterable, Sendable, Comparable {
+    /// See products, plans, tasks, issues, and what running agents print.
+    case view
+    /// Also add and change issues and plan steps.
+    case addWork
+    /// Also start, pause, resume, and restart plans and tasks, answer a waiting agent, and run approved local actions.
+    case run
+
+    public var title: String {
+        switch self {
+        case .view: "See only"
+        case .addWork: "Add work"
+        case .run: "Run plans"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .view: "Sees products, plans, tasks, issues, and what agents print."
+        case .addWork: "Also adds and edits issues and plan steps."
+        case .run: "Also starts, pauses, and restarts plans and tasks, answers waiting agents, and runs approved local actions."
+        }
+    }
+
+    /// The methods this level may call, on top of the levels below it.
+    public var methods: Set<String> {
+        switch self {
+        case .view: ["remote.hello", "remote.products", "remote.snapshot", "remote.unpair"]
+        case .addWork: ["remote.issue.add", "plan.step.add", "plan.step.edit", "plan.step.move", "plan.step.remove"]
+        case .run: ["plan.approve", "plan.start", "plan.start_task", "plan.pause", "plan.resume", "plan.restart", "plan.mark_done",
+                    "plan.set_auto_continue", "plan.send_back", "issue.plan", "issue.done", "terminal.reply", "action.run"]
+        }
+    }
+
+    /// Everything this level may call.
+    public var allowed: Set<String> { Self.allCases.filter { $0 <= self }.reduce(into: Set()) { $0.formUnion($1.methods) } }
+
+    /// The level that first allows a method, for the refusal.
+    public static func needed(for method: String) -> RemoteAccess? { allCases.first { $0.methods.contains(method) } }
+
+    public static func < (a: Self, b: Self) -> Bool { allCases.firstIndex(of: a)! < allCases.firstIndex(of: b)! }
 }
 
 /// The host this Mac sends work to. Stored on the paired Mac; its token lives in the Keychain under `tokenLocator`.
@@ -161,9 +212,8 @@ public struct RemoteEnvelope: Codable, Hashable, Sendable {
 
     /// Pairing asks for this method; every other call must be one of `allowed`.
     public static let pairMethod = "remote.pair"
-    /// What a paired Mac may ask the host: read its products and plans, add issues, add plan steps, and unpair itself. Nothing that
-    /// starts an agent, runs a command, reads a secret, or deletes.
-    public static let allowed: Set<String> = ["remote.hello", "remote.products", "remote.issue.add", "plan.step.add", "remote.unpair"]
+    /// Every method any access level allows. The host then checks the calling Mac's own level.
+    public static let allowed: Set<String> = RemoteAccess.run.allowed
     /// The most stdin `remote serve` reads.
     public static let maxBytes = 256 * 1024
 }
@@ -175,6 +225,14 @@ public struct RemoteProduct: Codable, Hashable, Sendable, Identifiable {
     public var name: String
     public var openIssues: Int
     public var plans: [RemotePlan]
+    /// Filled by remote.snapshot; nil from remote.products and from an older host.
+    public var status: String?
+    public var tone: Tone?
+    public var waiting: [String]?
+    public var issues: [RemoteIssue]?
+    public var actions: [String]?
+    /// The host's own name for this product's group in its sidebar.
+    public var group: String?
 
     public init(slug: String, name: String, openIssues: Int, plans: [RemotePlan]) {
         self.slug = slug
@@ -187,6 +245,33 @@ public struct RemoteProduct: Codable, Hashable, Sendable, Identifiable {
         RemoteProduct(slug: product.slug, name: product.name, openIssues: ProductIssues.openCount(product),
                       plans: (product.plans ?? []).filter { $0.phase == .ready || $0.phase == .executing }.map(RemotePlan.from))
     }
+
+    /// The plan an agent works on now, or the first one approved.
+    public var activePlan: RemotePlan? {
+        let running = plans.filter { $0.phase == "executing" }
+        return running.first { $0.running == true } ?? running.first
+    }
+}
+
+public struct RemoteIssue: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    public var detail: String?
+    public var addedAt: Date?
+    public init(id: String, title: String, detail: String? = nil, addedAt: Date? = nil) {
+        self.id = id; self.title = title; self.detail = detail; self.addedAt = addedAt
+    }
+}
+
+/// Everything a paired Mac shows of its host in one answer.
+public struct RemoteMacSnapshot: Codable, Hashable, Sendable {
+    public var hostName: String
+    public var access: RemoteAccess
+    public var products: [RemoteProduct]
+    public var at: Date
+    public init(hostName: String, access: RemoteAccess, products: [RemoteProduct], at: Date = .now) {
+        self.hostName = hostName; self.access = access; self.products = products; self.at = at
+    }
 }
 
 public struct RemotePlan: Codable, Hashable, Sendable, Identifiable {
@@ -194,16 +279,58 @@ public struct RemotePlan: Codable, Hashable, Sendable, Identifiable {
     public var name: String
     public var phase: String
     public var steps: [Step]
+    /// Filled by remote.snapshot.
+    public var summary: String?
+    public var now: String?
+    public var nowTone: Tone?
+    /// An agent works on it now.
+    public var running: Bool?
+    public var waitingOnYou: Bool?
+    public var autoContinue: Bool?
+    /// The last lines the running task's terminal printed, with secrets masked.
+    public var tail: [String]?
+    public var finishedAt: Date?
 
     public struct Step: Codable, Hashable, Sendable {
         public var id: String
         public var title: String
         public var done: Bool
+        public var status: String?
+        public var tone: Tone?
+        public var detail: String?
+        public init(id: String, title: String, done: Bool, status: String? = nil, tone: Tone? = nil, detail: String? = nil) {
+            self.id = id; self.title = title; self.done = done; self.status = status; self.tone = tone; self.detail = detail
+        }
     }
+
+    public var progress: (done: Int, total: Int) { (steps.filter(\.done).count, steps.count) }
+
+    public static let maxTail = 8
 
     public static func from(_ plan: FeaturePlan) -> RemotePlan {
         RemotePlan(id: plan.id, name: plan.name, phase: plan.phase.rawValue,
                    steps: plan.steps.filter { !$0.isSkipped }.map { Step(id: $0.id, title: $0.shownTitle, done: $0.isDone) })
+    }
+
+    /// The plan for remote.snapshot: steps with their status words, the agent's line, and the terminal's last lines,
+    /// each masked for anything shaped like a secret.
+    public static func detailed(_ plan: FeaturePlan, status: (FeaturePlan.Step) -> (String, Tone), now: (String, Tone)?,
+                                running: Bool, waitingOnYou: Bool, tail: [String]) -> RemotePlan {
+        let redactor = Redactor()
+        var made = RemotePlan(id: plan.id, name: plan.name, phase: plan.phase.rawValue, steps: plan.steps.filter { !$0.isSkipped }.map { step in
+            let (words, tone) = status(step)
+            return Step(id: step.id, title: redactor.redact(step.shownTitle), done: step.isDone, status: words, tone: tone,
+                        detail: step.detail.map { redactor.redact(String($0.prefix(600))) })
+        })
+        made.summary = plan.summary.map { redactor.redact(String($0.prefix(600))) }
+        made.now = now.map { redactor.redact($0.0) }
+        made.nowTone = now?.1
+        made.running = running
+        made.waitingOnYou = waitingOnYou
+        made.autoContinue = plan.autoContinue
+        made.tail = tail.isEmpty ? nil : tail.suffix(maxTail).map { redactor.redact(String($0.prefix(240))) }
+        made.finishedAt = plan.phase == .done ? plan.finishedAt : nil
+        return made
     }
 }
 

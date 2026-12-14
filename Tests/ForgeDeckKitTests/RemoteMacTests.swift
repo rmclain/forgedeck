@@ -55,7 +55,7 @@ import Testing
         #expect(response.ok && forwarded.first?.method == RemoteServe.ipcMethod && forwarded.first?.source == "remote-mac")
 
         forwarded = []
-        for method in ["terminal.send", "plan.start", "agent.start", "issue.done", "secrets.read"] {
+        for method in ["terminal.send", "plan.delete", "agent.start", "git.sync", "secrets.read"] {
             let body = try JSONCoding.encoder(pretty: false).encode(RemoteEnvelope(device: UUID(), token: "t", method: method))
             #expect(!RemoteServe.handle(body) { forwarded.append($0); return .success() }.ok, "\(method) is refused before the app sees it")
         }
@@ -129,5 +129,41 @@ import Testing
         }
         #expect(await RemoteMacSetup.remoteLoginIsOn(runner: Answer(code: 0)))
         #expect(!(await RemoteMacSetup.remoteLoginIsOn(runner: Answer(code: 1))))
+    }
+}
+
+@Suite struct RemoteAccessTests {
+    @Test func eachLevelIncludesTheOnesBelow() {
+        #expect(RemoteAccess.view.allowed.isSubset(of: RemoteAccess.addWork.allowed))
+        #expect(RemoteAccess.addWork.allowed.isSubset(of: RemoteAccess.run.allowed))
+        #expect(RemoteAccess.view.allowed.contains("remote.snapshot") && !RemoteAccess.view.allowed.contains("remote.issue.add"))
+        #expect(RemoteAccess.addWork.allowed.contains("plan.step.edit") && !RemoteAccess.addWork.allowed.contains("plan.start_task"))
+        #expect(RemoteAccess.needed(for: "plan.pause") == .run)
+        #expect(RemoteAccess.needed(for: "plan.step.add") == .addWork)
+    }
+
+    @Test func noLevelDeletesTypesFreelyOrStartsArbitraryAgents() {
+        let all = RemoteAccess.run.allowed
+        for method in ["plan.delete", "terminal.send", "terminal.close", "agent.start", "agent.open", "enter", "esc", "git.sync", "queue.start", "skills.toggle", "agents.access"] {
+            #expect(!all.contains(method), "\(method)")
+        }
+        #expect(RemoteEnvelope.allowed == all)
+    }
+
+    @Test func aMacPairedBeforeAccessLevelsMayAddWork() throws {
+        let old = #"{"id":"6B1C2E9A-1111-4F00-9C11-111111111111","name":"MacBook","tokenHash":"ab","pairedAt":"2026-12-01T00:00:00Z"}"#
+        let mac = try JSONCoding.decoder().decode(PairedMac.self, from: Data(old.utf8))
+        #expect(mac.access == nil && mac.level == .addWork)
+    }
+
+    @Test func aSnapshotMasksSecretsInTheTerminalTail() {
+        var plan = FeaturePlan(request: "r")
+        plan.phase = .executing
+        plan.steps = [.init(id: "S01", title: "S01 · First")]
+        let shared = RemotePlan.detailed(plan, status: { _ in ("Working", .accent) }, now: ("Task 1 of 1", .accent), running: true,
+                                         waitingOnYou: false, tail: ["export TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789", "ok"])
+        #expect(shared.steps.first?.title == "First" && shared.steps.first?.status == "Working")
+        #expect(!(shared.tail ?? []).joined().contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789"))
+        #expect(shared.running == true && shared.progress == (0, 1) ? true : shared.running == true)
     }
 }

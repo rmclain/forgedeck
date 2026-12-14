@@ -1198,6 +1198,38 @@ enum SelfTest {
         _ = await model.addRemoteIssue("Selftest remote note\nfrom the other Mac", slug: product.slug)
         check("an issue sent from the paired Mac lands in the host's list",
               model.product(product.id)?.issues?.first?.title == "Selftest remote note", model.toast?.text ?? "")
+        // The full view: the host's products with plans, each task's status, and the access it gave this Mac.
+        var shared = FeaturePlan(request: "Selftest remote plan")
+        shared.phase = .executing
+        shared.steps = [.init(id: "S01", title: "S01 · Remote first"), .init(id: "S02", title: "Remote second")]
+        model.update(product.id) { $0.plans = [shared] }
+        await model.refreshRemote()
+        let seen = model.remoteProduct(product.slug)
+        check("the paired Mac sees the host's plans with each task's status and title",
+              seen?.plans.first?.steps.first?.title == "Remote first" && seen?.plans.first?.steps.first?.status != nil
+                && model.remoteAccess == .run, model.remoteProblem ?? "")
+        check("the remote product shows above this Mac's products in the sidebar", model.remoteSnapshot?.products.isEmpty == false)
+        model.openRemote(product.slug)
+        check("a remote product opens its own page", model.route == .remote(product.slug))
+        _ = await model.remoteAct("plan.step.edit", ["product": .string(product.slug), "plan": .string(shared.id.uuidString),
+                                                     "step": .string("S02"), "title": .string("Remote second, sharper")], key: "selftest-edit")
+        check("the paired Mac edits a step on the host", model.product(product.id)?.plans?.first?.steps.last?.title == "Remote second, sharper",
+              model.toast?.text ?? "")
+        _ = await model.remoteAct("plan.set_auto_continue", ["product": .string(product.slug), "plan": .string(shared.id.uuidString),
+                                                             "autoContinue": .bool(true)], key: "selftest-auto")
+        check("with Run plans the paired Mac changes how the plan runs", model.product(product.id)?.plans?.first?.autoContinue == true,
+              model.toast?.text ?? "")
+        model.setAccess(.view, for: mac)
+        let viewOnly = await model.remoteCall("remote.issue.add", ["product": .string(product.slug), "text": .string("Not allowed")])
+        check("See only refuses adding work, and says which access allows it",
+              !viewOnly.ok && viewOnly.error?.contains(RemoteAccess.addWork.title) == true, viewOnly.error ?? "")
+        model.setAccess(.addWork, for: mac)
+        let addOnly = await model.remoteCall("plan.pause", ["product": .string(product.slug), "plan": .string(shared.id.uuidString)])
+        check("Add work refuses pausing a plan", !addOnly.ok && addOnly.error?.contains(RemoteAccess.run.title) == true, addOnly.error ?? "")
+        model.setAccess(.run, for: mac)
+        model.update(product.id) { $0.plans = [] }
+        model.route = .overview
+
         let refused = await model.remoteCall("terminal.send", ["product": .string(product.slug), "text": .string("rm -rf /")])
         check("a paired Mac can't call anything outside the allowlist", !refused.ok)
         if let bad = try? JSONCoding.encoder(pretty: false).encode(RemoteEnvelope(device: link.deviceID, token: RemotePairing.makeToken(), method: "remote.products")) {

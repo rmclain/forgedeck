@@ -64,6 +64,40 @@ enum Snapshot {
                 }
                 model.sheet = .groupProposals
             },
+            Shot(name: "remote-product") { model in
+                // A paired Mac mini running a plan: its section above Products, and the product's page with the agent's lines.
+                model.groupProposals = []
+                model.portfolio.settings.remoteHost = RemoteHostLink(alias: "mini.local", deviceID: UUID(), hostName: "Mac mini")
+                var products = model.products.prefix(3).map { product -> RemoteProduct in
+                    var shared = RemoteProduct.from(product)
+                    shared.status = model.badge(product).label
+                    shared.tone = model.badge(product).tone
+                    shared.plans = []
+                    shared.issues = (product.issues ?? []).filter { !$0.isDone }.prefix(3).map { RemoteIssue(id: $0.id.uuidString, title: $0.title, addedAt: $0.createdAt) }
+                    shared.actions = product.recipes.prefix(3).map(\.label)
+                    return shared
+                }
+                if let first = model.products.first, let plan = (first.plans ?? []).first(where: { $0.steps.count >= 4 }) {
+                    var running = plan
+                    running.phase = .executing
+                    running.steps[0].doneAt = .now
+                    running.steps[1].doneAt = .now
+                    let statuses: [String: (String, Tone)] = [running.steps[2].id: ("Working", .accent), running.steps[3].id: ("Next", .accent)]
+                    var shared = RemotePlan.detailed(running, status: { $0.isDone ? ("Done", .ok) : statuses[$0.id] ?? ("Not started", .muted) },
+                                                     now: ("Task 3 of \(running.chosenSteps.count): \(running.steps[2].shownTitle) · Claude Code · Waiting on you", .warn),
+                                                     running: true, waitingOnYou: true,
+                                                     tail: ["Edited src/embed/theme.ts (+42 −7)", "Ran npm test: 118 passed", "",
+                                                            "Use the system color scheme when data-theme is missing?", "❯ 1. Yes, follow prefers-color-scheme", "  2. No, default to light"])
+                    shared.autoContinue = true
+                    products[0].plans = [shared]
+                    products[0].waiting = ["Asks you"]
+                }
+                model.remoteSnapshot = RemoteMacSnapshot(hostName: "Mac mini", access: .run, products: products)
+                model.remoteProducts = products
+                model.remoteCheckedAt = .now
+                model.remoteProblem = nil
+                if let slug = products.first?.slug { model.route = .remote(slug) }
+            },
             Shot(name: "sheet-remote-plans") { model in
                 model.groupProposals = []
                 model.portfolio.settings.remoteHost = RemoteHostLink(alias: "mini.local", deviceID: UUID(), hostName: "Mac mini")

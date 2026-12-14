@@ -23,6 +23,7 @@ Everything stays on your Mac. There is no account, no server, and no telemetry. 
 - **AI usage at a glance.** A side panel reads Claude Code, Codex, and OpenCode's local logs and shows tokens used and limits left. Nothing is uploaded.
 - **Scoped secrets.** Variables per product and environment, stored in the Keychain, injected only into the commands you allow. Production secrets ask for Touch ID.
 - **Recipes and a toolbox.** Detected commands (tests, dev servers, Docker, simulators) start as suggestions and run only after you approve them. A toolbox finds repomix, ast-grep, ripgrep, gitleaks, and other tools that save tokens or check repositories.
+- **Two Macs.** Pair your MacBook with the Mac that runs your agents using a one-time code, then see and run its plans from the sidebar. The host decides what each Mac may do.
 - **A command line tool.** The app binary is also `forgedeck`: `forgedeck list`, `forgedeck status <product>`, `forgedeck exec`, `forgedeck context`.
 
 ## Install
