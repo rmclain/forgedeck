@@ -217,11 +217,13 @@ struct VariableRowView: View {
         draft.existingID = variable.id
         draft.key = variable.key
         draft.scope = variable.scope
-        draft.isSecret = variable.isSecret
+        // Saving moves a value from before into the Keychain: it starts filled in, so nothing is lost.
+        draft.isSecret = true
         draft.value = variable.isSecret ? "" : (variable.plainValue ?? "")
         draft.origin = variable.credential?.origin ?? .keychain
         draft.locator = variable.credential?.origin == .keychain ? "" : (variable.credential?.locator ?? "")
         draft.allowedTiers = Set(variable.allowedTiers)
+        draft.sharedWith = variable.sharedWith.map(Set.init)
         draft.rotationDays = variable.credential?.rotationIntervalDays ?? 0
         draft.note = variable.note
         return draft
@@ -237,6 +239,7 @@ struct VariableRowView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: Space.sm) {
                     Text(variable.key).kitType(.mono).lineLimit(1).fixedSize()
+                    if let group = variable.group { TagBadge(group, tone: .accent).help("A field of the secret \(group)") }
                     ForEach(variable.allowedTiers, id: \.self) { tier in TagBadge(tier.title, tone: tier.isProduction ? .prod : .muted) }
                     if overdue { TagBadge("Rotate", tone: .warn) }
                     if variable.sharedWithProduction == true, variable.allowedTiers.contains(.production), variable.allowedTiers.count > 1 {
@@ -246,7 +249,7 @@ struct VariableRowView: View {
                     }
                     if credential?.isExpired(now: model.now) == true { TagBadge("Expired", tone: .err) }
                 }
-                Text([variable.scope.title + scopeName, variable.isSecret ? (credential?.origin.title ?? "No credential") : "Plain value",
+                Text([(variable.sharedWith == nil ? variable.scope.title : "Shared") + scopeName, variable.isSecret ? (credential?.origin.title ?? "No credential") : "Moves to the Keychain",
                       due.map { "rotate \(RelativeTime.short($0, now: model.now))" }, variable.note.isEmpty ? nil : variable.note]
                     .compactMap { $0 }.joined(separator: " · "))
                     .kitType(.meta, Ink.text3).lineLimit(1)
@@ -278,7 +281,9 @@ struct VariableRowView: View {
 
     private var scopeName: String {
         switch variable.scope {
-        case .global, .organization: ""
+        case .global:
+            variable.sharedWith.map { ids in " · " + ids.compactMap { model.product($0)?.name }.sorted().joined(separator: ", ") } ?? ""
+        case .organization: ""
         case .product(let id): " · \(model.product(id)?.name ?? "?")"
         case .component(let id, let component): " · \(model.product(id)?.component(id: component)?.name ?? "?")"
         case .environment(let id, let environment): " · \(model.product(id)?.environment(id: environment)?.name ?? "?")"
@@ -314,21 +319,15 @@ struct ResolutionPreview: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
-                if let environment = product.environment(tier: tier) {
-                    let keys = resolved.filter { $0.state.delivers }.map(\.key)
-                    if !keys.isEmpty, !AgentProfileDraft.isCovered(product: product, environment: environment, keys: keys) {
-                        VStack(alignment: .leading, spacing: Space.sm) {
-                            Text("Agents and `\(Brand.cliName) exec` cannot use these yet: no terminal profile grants them in \(environment.name).")
-                                .kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
-                            Button("Create Agent Profile…") {
-                                model.sheet = .profileDraft(productID: product.id, AgentProfileDraft.make(product: product, environment: environment, portfolio: model.portfolio))
-                            }
-                            .buttonStyle(.kit(.secondary, compact: true)).disabled(product.isDemo)
-                            .help("Opens a profile filled in with these variables and the programs this project uses. Nothing is granted until you save it.")
-                        }
-                        .padding(Space.md).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Ink.panel2.opacity(0.5), in: RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous))
+                if !product.isDemo, resolved.contains(where: \.state.delivers) {
+                    // Agents use the product's secrets without a profile; the values are masked in what they read back.
+                    VStack(alignment: .leading, spacing: Space.sm) {
+                        Text("Agents run a command with these, and never see them, with:")
+                            .kitType(.label, Ink.text2).fixedSize(horizontal: false, vertical: true)
+                        CopyableValue(value: "\(Brand.cliName) secret run \(product.slug) --env \(tier.rawValue) -- <program>")
                     }
+                    .padding(Space.md).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Ink.panel2.opacity(0.5), in: RoundedRectangle(cornerRadius: Metric.tileRadius, style: .continuous))
                 }
                 Text("Global < Organization < Product < Component < Environment < Profile. A secret is delivered only in the environments it lists.")
                     .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
@@ -355,12 +354,13 @@ struct VariablesPanel: View {
     @State private var tier: EnvironmentTier = .development
 
     var body: some View {
-        let variables = model.portfolio.variables.filter { $0.scope.productID == product.id }.sorted { $0.key < $1.key }
-        let inherited = model.portfolio.variables.filter { $0.scope.productID == nil }
+        // Fields of one secret sit together, under the secret's name.
+        let variables = model.portfolio.variables.filter { $0.scope.productID == product.id }.sorted { ($0.group ?? $0.key, $0.key) < ($1.group ?? $1.key, $1.key) }
+        let inherited = model.portfolio.variables.filter { $0.scope.productID == nil && $0.isShared(with: product.id) }
         AdaptiveColumns {
             VStack(alignment: .leading, spacing: 0) {
-                CardHeader(title: "Variables for \(product.name)", subtitle: "\(variables.count)") {
-                    Button("Add Variable") {
+                CardHeader(title: "Secrets for \(product.name)", subtitle: "\(variables.count)") {
+                    Button("Add Secret") {
                         var draft = VariableDraft()
                         draft.scope = product.environment(tier: model.context).map { .environment(product: product.id, environment: $0.id) } ?? .product(product.id)
                         draft.allowedTiers = [model.context]
@@ -370,12 +370,12 @@ struct VariablesPanel: View {
                 }
                 .padding(Space.lg)
                 if variables.isEmpty {
-                    EmptyState(icon: .key, title: "No variables yet", message: "Add API keys and settings this product's commands need. Secret values go to the macOS Keychain and are never written to disk by \(Brand.name).", compact: true)
+                    EmptyState(icon: .key, title: "No secrets yet", message: "Add API keys, tokens, and settings this product's commands need. Values go to the macOS Keychain and are never written to disk by \(Brand.name). Agents can add one with `\(Brand.cliName) secret put` and use them with `\(Brand.cliName) secret run` without seeing them.", compact: true)
                         .hairlineAbove()
                 }
                 ForEach(variables) { VariableRowView(variable: $0).hairlineAbove() }
                 if !inherited.isEmpty {
-                    Text("\(inherited.count) more inherited from Global or Organization scope. See them in the Secrets Vault.").kitType(.meta, Ink.text3)
+                    Text("\(inherited.count) more shared with \(product.name) or inherited from Global or Organization scope. See them in the Secrets Vault.").kitType(.meta, Ink.text3)
                         .padding(Space.lg).hairlineAbove()
                 }
             }

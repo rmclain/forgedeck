@@ -161,11 +161,17 @@ import Testing
         var portfolio = Portfolio()
         portfolio.variables = [secret, plain]
         let text = try? #require(AgentContextBundle.variablesSection(product, portfolio: portfolio))
-        #expect(text?.contains("`DB_PASSWORD` (secret)") == true)
+        #expect(text?.contains("`DB_PASSWORD`") == true)
         #expect(text?.contains("forgedeck exec --product acme-shop --environment Production --profile migrate -- php") == true)
         #expect(text?.contains("Touch ID") == true)
         #expect(text?.contains("do-not-print") == false)
-        #expect(AgentContextBundle.variablesSection(Product(name: "Empty"), portfolio: Portfolio()) == nil)
+        #expect(text?.contains("forgedeck secret run acme-shop") == true)
+        // A product with nothing stored still tells the agent how to store and use a secret.
+        let empty = AgentContextBundle.variablesSection(Product(name: "Empty"), portfolio: Portfolio()) ?? ""
+        #expect(empty.contains("No secrets are stored") && empty.contains("secret put"))
+        var demo = Product(name: "Demo")
+        demo.isDemo = true
+        #expect(AgentContextBundle.variablesSection(demo, portfolio: Portfolio()) == nil)
     }
 }
 

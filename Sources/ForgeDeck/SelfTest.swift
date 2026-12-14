@@ -86,6 +86,56 @@ enum SelfTest {
                 check("no secret value is in the saved files", !files.contains("selftest-value"))
                 let resolved = model.resolved(for: model.product(product.id)!, tier: .development)
                 check("development resolves its own token", resolved.first { $0.key == "API_TOKEN" }?.state == .direct)
+                // Secrets for agents: several fields in one secret, a value moved from the settings file, a secret
+                // an agent stored through `secret put`, and a token shared with chosen products.
+                var aws = VariableDraft()
+                aws.key = "AWS"
+                aws.multi = true
+                aws.scope = .product(current.id)
+                aws.fields = [SecretFieldDraft(key: "AWS_ACCESS_KEY_ID", value: "aws-id-selftest-value"),
+                              SecretFieldDraft(key: "AWS_SECRET_ACCESS_KEY", value: "aws-key-selftest-value")]
+                check("a secret with several fields saves one Keychain item per field",
+                      model.saveSecretFields(aws) == nil
+                      && model.portfolio.variables.filter { $0.group == "AWS" }.map(\.key).sorted() == ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
+                      && model.portfolio.variables.filter { $0.group == "AWS" }.allSatisfy { $0.credential.map { model.keychain.exists($0.locator) } == true })
+                var plain = VariableDefinition()
+                plain.key = "LOG_LEVEL_SELFTEST"
+                plain.plainValue = "debug-selftest-value"
+                plain.scope = .product(current.id)
+                model.portfolio.variables.append(plain)
+                let moved = model.moveValuesToKeychain()
+                let movedVariable = model.portfolio.variables.first { $0.key == "LOG_LEVEL_SELFTEST" }
+                check("a plain value moves to the Keychain", moved == 1 && movedVariable?.isSecret == true && movedVariable?.plainValue == nil
+                      && movedVariable?.credential.flatMap { try? model.keychain.read($0.locator) } == "debug-selftest-value")
+                let put = CredentialReference.keychain()
+                try? model.keychain.write("agent-put-selftest-value", locator: put.locator)
+                @MainActor func define(replace: Bool) -> IPCResponse {
+                    model.dispatchIPC(IPCRequest(method: "secret.define", params: [
+                        "product": .string(current.slug), "name": .string("STRIPE_SELFTEST"), "env": .string("development"), "replace": .bool(replace),
+                        "fields": .array([.object(["key": .string("STRIPE_SELFTEST"), "locator": .string(put.locator)])]),
+                    ]))
+                }
+                let stored = define(replace: false)
+                check("an agent's secret put adds the secret from its Keychain item", stored.ok
+                      && model.portfolio.variables.contains { $0.key == "STRIPE_SELFTEST" && $0.credential?.locator == put.locator }, stored.error ?? "")
+                check("storing the same name again needs --replace", define(replace: false).ok == false && define(replace: true).ok)
+                let unknown = model.dispatchIPC(IPCRequest(method: "secret.define", params: [
+                    "product": .string(current.slug), "name": .string("GHOST"),
+                    "fields": .array([.object(["key": .string("GHOST"), "locator": .string(UUID().uuidString)])]),
+                ]))
+                check("a secret with no Keychain item is refused", !unknown.ok && !model.portfolio.variables.contains { $0.key == "GHOST" })
+                var vercel = VariableDraft()
+                vercel.key = "VERCEL_TOKEN_SELFTEST"
+                vercel.value = "vercel-selftest-value"
+                vercel.scope = .global
+                vercel.sharedWith = [current.id]
+                let others = model.products.filter { $0.id != current.id && !$0.isDemo }
+                check("a shared token reaches only the products chosen", model.saveVariable(vercel) == nil
+                      && model.resolved(for: model.product(current.id)!, tier: .development).contains { $0.key == "VERCEL_TOKEN_SELFTEST" && $0.state.delivers }
+                      && others.allSatisfy { other in !model.resolved(for: other, tier: .development).contains { $0.key == "VERCEL_TOKEN_SELFTEST" } })
+                model.saveNow()
+                let vault = [model.store.location.portfolioURL, model.store.location.auditURL].compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined()
+                check("no stored value is in the saved files or the audit log", !vault.contains("selftest-value"))
                 let export = (try? PortfolioExporter.export(model.portfolio)).map { String(decoding: $0, as: UTF8.self) } ?? ""
                 check("the export holds no secret value", !export.contains("selftest-value") && export.contains("API_TOKEN"))
                 // One secret shared by Production and development, split into its own Production copy.

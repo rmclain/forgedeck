@@ -550,7 +550,17 @@ public struct VariableDefinition: Codable, Identifiable, Hashable, Sendable {
     public var updatedAt = Date.now
     /// The person chose to keep one secret for Production and other environments. Optional so older files load.
     public var sharedWithProduction: Bool?
+    /// The secret this value is one field of, such as AWS for AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.
+    /// nil for a secret with one value. Each field is its own definition and Keychain item, so resolution
+    /// and delivery work key by key. Optional so older files load.
+    public var group: String?
+    /// A Global secret only these products use (a Vercel or Coolify token for the sites deployed there).
+    /// nil: every product. A product's own value of the same name still wins. Optional so older files load.
+    public var sharedWith: [UUID]?
     public init() {}
+
+    /// Whether this definition can reach the product at all, before scope precedence and tiers.
+    public func isShared(with productID: UUID) -> Bool { sharedWith.map { $0.contains(productID) } ?? true }
 }
 
 // MARK: Settings

@@ -48,7 +48,7 @@ public enum CLIExit {
 
 public struct CLI: Sendable {
     public static let version = "0.28.2"
-    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "terminal", "alerts", "attention", "reply", "git", "mcp", "releases", "audit", "refresh", "notes", "mcp-server", "remote", "help", "version"]
+    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "secret", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "terminal", "alerts", "attention", "reply", "git", "mcp", "releases", "audit", "refresh", "notes", "mcp-server", "remote", "help", "version"]
 
     public var store: PortfolioStore
     public var io: CLIOutput
@@ -96,6 +96,9 @@ public struct CLI: Sendable {
       \(Brand.cliName) actions list <product> [--json]
       \(Brand.cliName) actions run <product> <label>   (run an approved, non-production local action)
       \(Brand.cliName) exec --product <product> --environment <name> --profile <name> -- <program> [args...]
+      \(Brand.cliName) secret list <product> [--env <environment>] [--json]  (secret names and fields, never values)
+      \(Brand.cliName) secret put <product> <NAME> [--env development|staging|production|preview[,…]] [--fields] [--replace] [--note <text>]  (value on stdin; --fields reads NAME=value lines into one secret)
+      \(Brand.cliName) secret run <product> [--env <environment>] -- <program> [args...]  (the product's secrets in the program's environment; output masked)
       \(Brand.cliName) context <product> [--write]
       \(Brand.cliName) memory <product> [--json]     (rules and key facts agents read first, with their ids)
       \(Brand.cliName) memory add <product> <text> [--kind rule|note]
@@ -153,6 +156,17 @@ public struct CLI: Sendable {
       \(Brand.cliName) help | version
 
     <product> is a slug from `\(Brand.cliName) list`.
+
+    SECRETS
+      Every value lives in the macOS Keychain. `secret list` shows names, fields, and environments, never a value.
+      `secret put` reads the value from stdin (or asks without echo at a terminal), so it never sits on a command line
+      or in a shell history: `some-cli create-token | \(Brand.cliName) secret put <product> API_TOKEN`. With --fields,
+      stdin is NAME=value lines that make one secret with several fields (AWS: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY).
+      An existing name is replaced only with --replace. A production secret is stored for production alone.
+      `secret run` starts a program with every secret the product has for the environment (default development),
+      without a profile. Its output is always masked: each value (and its base64 form) prints as \(Redactor.mask).
+      Production asks for Touch ID or your password at this Mac. The program itself can read the values: run only
+      what you would trust with them.
 
     EXEC
       Starts <program> with the variables its profile grants, and nothing else from the vault.
@@ -297,7 +311,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief", "lines", "hours", "limit", "skip", "focus", "note", "phase", "title", "detail", "on-limit", "offset", "answer", "timeout", "after", "before", "at", "to"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief", "lines", "hours", "limit", "skip", "focus", "note", "phase", "title", "detail", "on-limit", "offset", "answer", "timeout", "after", "before", "at", "to", "env"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -317,6 +331,7 @@ public struct CLI: Sendable {
         case "skills": return skills(args)
         case "actions": return actions(args)
         case "exec": return await execute(args)
+        case "secret": return await secret(args)
         case "context": return context(args)
         case "pack": return await pack(args)
         case "agent": return await agent(args)

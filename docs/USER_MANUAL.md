@@ -168,13 +168,25 @@ Revenue is shown only when a source reports a counter named `mrr_cents`. ForgeDe
 
 ### Add one
 
-Secrets Vault > "Add Variable" (or a product's Secrets tab).
+Secrets Vault > "Add Secret" (or a product's Secrets tab). Every value goes to the Keychain; nothing is kept in `portfolio.json`. Values saved as Plain by an earlier version move to the Keychain the next time ForgeDeck opens.
 
 1. Name it, for example `DATABASE_URL`.
-2. Choose Secret or Plain. A secret's value goes to the Keychain. A plain value is saved in `portfolio.json`.
-3. Choose the scope: Global, Organization, Product, or Environment.
+2. Choose what it holds: **One value**, or **Several fields** for values that belong together (a secret named `AWS` with `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`). Each field reaches a command as its own environment variable, and shows as its own row tagged with the secret's name.
+3. Choose the scope: **Shared** (tick the products that use it), Global, Organization, Product, or Environment. Shared is for an account token several sites use, such as a Vercel or Coolify token: one value, only the products you tick receive it, and a product's own value of the same name still wins.
 4. Tick the environments it may be used in. Keep one secret per environment: a production secret should list Production only.
 5. Optionally set a rotation reminder.
+
+### Secrets for agents
+
+Agents never see a value. They use the `forgedeck` command line, and the context file and the forgedeck skill tell them how:
+
+| Command | Does |
+| --- | --- |
+| `forgedeck secret list <product> [--env <environment>]` | Names, fields, scope, and environments. Never a value. Also the `list_secrets` MCP tool |
+| `forgedeck secret run <product> [--env <environment>] -- <program> …` | Starts the program with every secret the product has for that environment (default development), no profile needed. Every value, and its base64 form, prints as `••••••` in the program's output. Production asks for Touch ID or your password at this Mac |
+| `<command> \| forgedeck secret put <product> NAME [--env …] [--replace]` | Stores a value the agent already has, read from stdin, never a command line. `--fields` reads `NAME=value` lines into one secret with several fields. An existing name needs `--replace`; a production secret is stored for production alone. ForgeDeck must be open |
+
+The program itself can read the values it is given, so run only programs you would trust with them. The audit log records each store and run with names only.
 
 ### Use, reveal, rotate, delete
 

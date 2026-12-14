@@ -602,7 +602,7 @@ struct TopBar: View {
                     .help(settings.queue.isEmpty ? "Add plans to the queue first" : "Start the queued plans now (⌥⌘Q)")
             }
         } else if model.route == .secrets {
-            Button { model.sheet = .variable(VariableDraft()) } label: { Label { Text("Add Variable") } icon: { Icon(.plus, size: 12) } }
+            Button { model.sheet = .variable(VariableDraft()) } label: { Label { Text("Add Secret") } icon: { Icon(.plus, size: 12) } }
                 .buttonStyle(.kit(.primary))
         } else {
             Button { model.sheet = .addProduct } label: { Label { Text("Add Product") } icon: { Icon(.plus, size: 12) } }

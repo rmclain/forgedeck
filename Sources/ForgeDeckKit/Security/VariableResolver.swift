@@ -79,7 +79,7 @@ public enum VariableResolver {
     }
 
     public static func resolve(_ variables: [VariableDefinition], context: ResolutionContext, now: Date = .now) -> [ResolvedVariable] {
-        let inScope = variables.filter { applies($0.scope, to: context) }
+        let inScope = variables.filter { applies($0.scope, to: context) && $0.isShared(with: context.product.id) }
         let tier = context.environment.tier
         var resolved: [ResolvedVariable] = []
         for (key, definitions) in Dictionary(grouping: inScope, by: \.key) {
@@ -133,7 +133,7 @@ public enum VariableResolver {
     /// development copy of one key at one scope (a split secret) are not duplicates.
     public static func duplicates(_ variables: [VariableDefinition]) -> [String] {
         var warnings: [String] = []
-        for (_, group) in Dictionary(grouping: variables, by: { "\($0.key)|\($0.scope)" }) where group.count > 1 {
+        for (_, group) in Dictionary(grouping: variables, by: { "\($0.key)|\($0.scope)|\(($0.sharedWith ?? []).map(\.uuidString).sorted())" }) where group.count > 1 {
             let tiers = group.flatMap(\.allowedTiers)
             guard Set(tiers).count < tiers.count else { continue }
             warnings.append("\(group[0].key) is defined \(group.count) times at \(group[0].scope.title) scope.")

@@ -213,6 +213,14 @@ public struct ForgeDeckMCPServer: Sendable {
              description: "Read a product's Memory (rules and notes agents follow first) with 8-character short IDs.",
              inputSchema: schema(properties: ["product": prop("string", "Product slug")], required: ["product"]),
              readOnly: true, idempotent: true),
+        tool(name: "list_secrets",
+             description: "List a product's secrets by name, with their fields and environments. Never returns a value. To use them, run "
+                 + "`forgedeck secret run <product> [--env <environment>] -- <program>` in a shell: the program gets the values in its environment "
+                 + "and they are masked in its output. To store a value you have, pipe it: `<command> | forgedeck secret put <product> NAME`.",
+             inputSchema: schema(properties: ["product": prop("string", "Product slug"),
+                                              "env": prop("string", "Only secrets delivered in this environment: development, staging, production, preview")],
+                                 required: ["product"]),
+             readOnly: true, idempotent: true),
         tool(name: "list_terminals",
              description: "List live in-app terminals running in ForgeDeck (plan tasks, agent sessions, recipes, shells).",
              inputSchema: schema(properties: ["product": prop("string", "Optional product slug filter")]),
@@ -480,6 +488,13 @@ public struct ForgeDeckMCPServer: Sendable {
         case "list_memory":
             guard let slug = args["product"]?.stringValue else { return toolError("Missing product") }
             let r = await callCLI(["memory", "list", slug, "--json"])
+            return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
+
+        case "list_secrets":
+            guard let slug = args["product"]?.stringValue else { return toolError("Missing product") }
+            var cliArgs = ["secret", "list", slug, "--json"]
+            if let env = args["env"]?.stringValue, !env.isEmpty { cliArgs += ["--env", env] }
+            let r = await callCLI(cliArgs)
             return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
 
         // Through the CLI, which falls back to the saved logs when the app cannot answer.

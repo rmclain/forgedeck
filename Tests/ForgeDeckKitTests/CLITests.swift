@@ -819,3 +819,37 @@ private struct CLIHarness {
         #expect(MemoryInbox.pending(location).items.count == 1)
     }
 }
+
+@Suite struct CLISecretTests {
+    @Test func secretListShowsNamesAndNeverAValue() async throws {
+        let harness = try CLIHarness()
+        defer { harness.cleanUp() }
+        #expect(await harness.cli.run(["secret", "list", harness.slug]) == CLIExit.ok)
+        #expect(harness.captured.stdout.contains("API_TOKEN"))
+        #expect(harness.captured.stdout.contains("PROD_ONLY_KEY"))
+        #expect(await harness.cli.run(["secret", "list", harness.slug, "--env", "production", "--json"]) == CLIExit.ok)
+        for marker in SecretWorld.allSecretMarkers + [SecretWorld.plainMarker] { #expect(!harness.everything.contains(marker)) }
+        #expect(harness.world.secrets.reads == 0)
+    }
+
+    @Test func secretRunStartsTheProgramWithTheProductsSecretsAndNoProfile() async throws {
+        let harness = try CLIHarness()
+        defer { harness.cleanUp() }
+        #expect(await harness.cli.run(["secret", "run", harness.slug, "--", "env"]) == CLIExit.ok)
+        let plan = try #require(harness.spawned.plans.first)
+        #expect(plan.environment["API_TOKEN"] == SecretWorld.devMarker)
+        #expect(plan.grantedKeys == ["API_TOKEN", "FEATURE_FLAG"])
+        #expect(harness.captured.stderr.contains("receives API_TOKEN, FEATURE_FLAG"))
+        for marker in SecretWorld.allSecretMarkers { #expect(!harness.everything.contains(marker)) }
+        #expect(harness.auditLog.read().map(\.action) == ["secret.run.finished", "secret.run"])
+    }
+
+    @Test func secretRunWithoutACommandOrPutWithoutANameIsUsage() async throws {
+        let harness = try CLIHarness()
+        defer { harness.cleanUp() }
+        #expect(await harness.cli.run(["secret", "run", harness.slug]) == CLIExit.usage)
+        #expect(await harness.cli.run(["secret", "put", harness.slug]) == CLIExit.usage)
+        #expect(await harness.cli.run(["secret"]) == CLIExit.usage)
+        #expect(harness.spawned.plans.isEmpty)
+    }
+}

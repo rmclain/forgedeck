@@ -541,6 +541,21 @@ enum Snapshot {
                 model.productTab = .overview
             },
             Shot(name: "sheet-variable") { $0.sheet = .variable(VariableDraft()) },
+            Shot(name: "sheet-secret-fields") { model in
+                var draft = VariableDraft()
+                draft.key = "AWS"
+                draft.multi = true
+                if let lumen { draft.scope = .product(lumen.id) }
+                draft.fields = [SecretFieldDraft(key: "AWS_ACCESS_KEY_ID", value: "x"), SecretFieldDraft(key: "AWS_SECRET_ACCESS_KEY", value: "y")]
+                model.sheet = .variable(draft)
+            },
+            Shot(name: "sheet-secret-shared") { model in
+                var draft = VariableDraft()
+                draft.key = "VERCEL_TOKEN"
+                draft.scope = .global
+                draft.sharedWith = Set(model.products.prefix(3).map(\.id))
+                model.sheet = .variable(draft)
+            },
             Shot(name: "sheet-confirm") {
                 $0.sheet = .confirm(ConfirmRequest(title: "Run \"Migrate database\"", message: "Production critical action for Lumen in Production.",
                                                    checks: [.init(label: "Target", meta: "this Mac", ok: true), .init(label: "Command", meta: "npm run migrate", ok: true),
