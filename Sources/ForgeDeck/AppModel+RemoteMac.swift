@@ -59,6 +59,49 @@ extension AppModel {
         return code
     }
 
+    /// Sets what a paired Mac may do here.
+    func setAccess(_ access: RemoteAccess, for mac: PairedMac) {
+        guard let index = portfolio.settings.pairedMacs?.firstIndex(where: { $0.id == mac.id }) else { return }
+        portfolio.settings.pairedMacs?[index].access = access
+        save()
+        record("remote.access", detail: "device=\(mac.name) access=\(access.rawValue)")
+    }
+
+    /// Everything a paired Mac shows of this one: real products, their status, plans with each task's status and the
+    /// running agent's last lines, open issues, and the actions it may run. Nothing about secrets, hosts, or folders.
+    func remoteSnapshot(for mac: PairedMac) -> RemoteMacSnapshot {
+        let reasons = waitReasons(board: agentBoard, reviews: reviews)
+        let products = activeProducts.filter { !$0.isDemo }.map { product -> RemoteProduct in
+            var shared = RemoteProduct.from(product)
+            let badge = badge(product)
+            shared.status = badge.label
+            shared.tone = badge.tone
+            shared.group = product.group
+            shared.waiting = reasons[product.id].map { $0.map(\.title) }
+            shared.issues = (product.issues ?? []).filter { !$0.isDone }.prefix(40).map {
+                RemoteIssue(id: $0.id.uuidString, title: Redactor().redact($0.title), detail: $0.notes.isEmpty ? nil : Redactor().redact(String($0.notes.prefix(400))), addedAt: $0.createdAt)
+            }
+            shared.actions = product.recipes.filter { recipe in
+                let production = product.environment(id: recipe.environmentID)?.tier.isProduction == true || recipe.safety == .productionCritical
+                return recipe.isApproved && recipe.executor == .local && recipe.safety < .remoteWrite && !production
+            }.map(\.label)
+            let plans = product.plans ?? []
+            let open = plans.filter { $0.phase != .done }
+            let done = PlanHistory.done(plans).prefix(5)
+            shared.plans = (open + done).map { plan in
+                let next = plan.chosenSteps.first { !$0.isDone }?.id
+                let running = runningTask(plan)
+                let tail = running.map { TerminalLog.clean($0.session.text).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty } } ?? []
+                return RemotePlan.detailed(plan, status: { step in let s = taskStatus(step, in: plan, product: product, next: next); return (s.words, s.tone) },
+                                           now: plan.phase == .executing ? planNowLine(plan) : nil, running: running != nil,
+                                           waitingOnYou: running.flatMap { agentStates[$0.session.id]?.state.needsPerson } ?? false,
+                                           tail: Array(tail.suffix(RemotePlan.maxTail)))
+            }
+            return shared
+        }
+        return RemoteMacSnapshot(hostName: thisMacName, access: mac.level, products: products)
+    }
+
     func revokePairedMac(_ mac: PairedMac) {
         portfolio.settings.pairedMacs = remainingMacs(without: mac.id)
         save()
@@ -79,8 +122,11 @@ extension AppModel {
             record("remote.call", detail: "method=\(envelope.method)", outcome: "refused")
             return .failure("This Mac isn't paired with \(thisMacName), or it was revoked. Pair again in Settings › Remote Mac.")
         }
-        guard RemoteEnvelope.allowed.contains(envelope.method) else {
+        guard mac.level.allowed.contains(envelope.method) else {
             record("remote.call", detail: "device=\(mac.name) method=\(envelope.method)", outcome: "refused")
+            if let needed = RemoteAccess.needed(for: envelope.method) {
+                return .failure("\(thisMacName) lets this Mac \(mac.level.title.lowercased()) only. To allow this, set it to \(needed.title) there, in Settings › Remote Mac.")
+            }
             return .failure("A paired Mac can't ask for \(envelope.method).")
         }
         if let index = portfolio.settings.pairedMacs?.firstIndex(where: { $0.id == mac.id }) {
@@ -94,6 +140,8 @@ extension AppModel {
         case "remote.products":
             let products = activeProducts.filter { !$0.isDemo }.map(RemoteProduct.from)
             response = .success(data: JSONValue.fromEncodable(products))
+        case "remote.snapshot":
+            response = .success(data: JSONValue.fromEncodable(remoteSnapshot(for: mac)))
         case "remote.issue.add":
             guard let product = p["product"]?.stringValue.flatMap({ portfolio.product(slug: $0) }), !product.isDemo else {
                 response = .failure("No product \"\(p["product"]?.stringValue ?? "")\" on \(thisMacName).")
@@ -107,17 +155,19 @@ extension AppModel {
             record("issue.add", product: product, detail: "from=\(mac.name)")
             show("\(mac.name) added \u{201C}\(issue.title)\u{201D} to \(product.name)'s Issues.")
             response = .success("Added \u{201C}\(issue.title)\u{201D} to \(product.name) on \(thisMacName).")
-        case "plan.step.add":
-            response = dispatchIPC(IPCRequest(method: envelope.method, params: p, source: "remote-mac"))
-            if response.ok, let product = p["product"]?.stringValue.flatMap({ portfolio.product(slug: $0) }) {
-                show("\(mac.name): \(response.message ?? "added a step") (\(product.name))")
-            }
         case "remote.unpair":
             portfolio.settings.pairedMacs = remainingMacs(without: mac.id)
             show("\(mac.name) unpaired itself from this Mac.")
             response = .success("Unpaired from \(thisMacName).")
         default:
-            response = .failure("A paired Mac can't ask for \(envelope.method).")
+            // The command line's own handlers, with their checks: a demo product, a production action, or a secret is
+            // refused there as it is from the command line.
+            var forwarded = p
+            if envelope.method == "plan.step.edit" { forwarded["byAgent"] = nil }
+            response = dispatchIPC(IPCRequest(method: envelope.method, params: forwarded, source: "remote-mac"))
+            if response.ok, let product = p["product"]?.stringValue.flatMap({ portfolio.product(slug: $0) }) {
+                show("\(mac.name): \(response.message ?? envelope.method) (\(product.name))")
+            }
         }
         save()
         record("remote.call", detail: "device=\(mac.name) method=\(envelope.method)", outcome: response.ok ? "ok" : "failed")
@@ -133,11 +183,11 @@ extension AppModel {
         switch check {
         case .ok:
             var macs = pairedMacs.filter { $0.id != envelope.device }
-            macs.append(PairedMac(id: envelope.device, name: name, tokenHash: RemotePairing.hash(request.token)))
+            macs.append(PairedMac(id: envelope.device, name: name, tokenHash: RemotePairing.hash(request.token), access: pairingAccess))
             portfolio.settings.pairedMacs = macs
             save()
-            record("remote.pair", detail: "device=\(name)")
-            show("Paired with \(name). It can send issues and plan steps here. Revoke it in Settings › Remote Mac.")
+            record("remote.pair", detail: "device=\(name) access=\(pairingAccess.rawValue)")
+            show("Paired with \(name): \(pairingAccess.title). Change or revoke it in Settings › Remote Mac.")
             return .success("Paired with \(thisMacName).", data: .object(["hostName": .string(thisMacName)]))
         case .noCode:
             record("remote.pair", detail: "device=\(name)", outcome: "refused")
@@ -256,6 +306,8 @@ extension AppModel {
         try? keychain.delete(link.tokenLocator)
         portfolio.settings.remoteHost = nil
         remoteProducts = []
+        remoteSnapshot = nil
+        if case .remote = route { route = .overview }
         notesRemoteSlug = nil
         save()
         record("remote.unlink", detail: "host=\(link.alias)")
@@ -278,11 +330,26 @@ extension AppModel {
         return await remoteClient.call(alias: link.alias, RemoteEnvelope(device: link.deviceID, token: token, method: method, params: params))
     }
 
-    /// Reads the host's products and open plans.
+    /// What the host lets this Mac do, as of its last answer.
+    var remoteAccess: RemoteAccess { remoteSnapshot?.access ?? .addWork }
+
+    func remoteProduct(_ slug: String) -> RemoteProduct? { remoteSnapshot?.products.first { $0.slug == slug } }
+
+    /// Reads everything the host shares: products, plans with each task's status, running agents' last lines, issues.
+    /// An older host that has no snapshot answers with its products and open plans.
     func refreshRemote() async {
         guard remoteHost != nil, !Runtime.isSnapshot else { return }
         remoteBusy = true
         defer { remoteBusy = false }
+        let full = await remoteCall("remote.snapshot")
+        if full.ok, let data = full.data, let encoded = try? JSONCoding.encoder(pretty: false).encode(data),
+           let snapshot = try? JSONCoding.decoder().decode(RemoteMacSnapshot.self, from: encoded) {
+            remoteSnapshot = snapshot
+            remoteProducts = snapshot.products
+            remoteProblem = nil
+            remoteCheckedAt = .now
+            return
+        }
         let response = await remoteCall("remote.products")
         guard response.ok, let data = response.data,
               let encoded = try? JSONCoding.encoder(pretty: false).encode(data),
@@ -317,5 +384,25 @@ extension AppModel {
         show(response.message ?? "Added the step.")
         await refreshRemote()
         return true
+    }
+
+    /// One action on the host: the result as a toast, then a fresh read so the page shows the change.
+    @discardableResult
+    func remoteAct(_ method: String, _ params: [String: JSONValue], key: String) async -> Bool {
+        guard !remoteActing.contains(key) else { return false }
+        remoteActing.insert(key)
+        defer { remoteActing.remove(key) }
+        let response = await remoteCall(method, params)
+        record("remote.act", detail: "method=\(method) product=\(params["product"]?.stringValue ?? "")", outcome: response.ok ? "ok" : "failed")
+        if response.ok { show(response.message ?? "Done on \(remoteHost?.hostName ?? "the remote Mac").") }
+        else { show(response.error ?? "The remote Mac didn't do it.", isError: true) }
+        await refreshRemote()
+        return response.ok
+    }
+
+    /// Opens a remote product's page, reading the host first when nothing is loaded yet.
+    func openRemote(_ slug: String) {
+        go(.remote(slug))
+        if remoteSnapshot == nil { Task { await refreshRemote() } }
     }
 }

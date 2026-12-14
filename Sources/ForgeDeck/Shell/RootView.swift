@@ -68,6 +68,7 @@ struct RootView: View {
                 if let product = model.product(id) { ProductPage(product: product) } else {
                     EmptyState(icon: .projects, title: "This product is gone", message: "It was removed.", cta: "All Products") { model.go(.projects) }
                 }
+            case .remote(let slug): RemoteProductPage(slug: slug)
             }
         }
     }
@@ -229,6 +230,8 @@ struct Sidebar: View {
     private var projects: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.xs) {
+                // The paired Mac that runs your plans, above this Mac's own products.
+                if model.remoteHost != nil { RemoteSidebarSection().padding(.bottom, Space.sm) }
                 HStack {
                     Text("Products").kitType(.metaStrong, Ink.text3)
                     Spacer()
@@ -463,6 +466,9 @@ struct TopBar: View {
             let rows = model.agentBoard
             return ("ForgeMaster", rows.isEmpty ? "No agents working" : "\(rows.count) task\(rows.count == 1 ? "" : "s") · \(rows.filter(\.state.needsPerson).count) waiting on you")
         case .product: return ("Product", "")
+        case .remote(let slug):
+            let name = model.remoteSnapshot?.products.first { $0.slug == slug }?.name ?? slug
+            return (name, "On \(model.remoteHost?.hostName ?? "the remote Mac")")
         }
     }
 

@@ -7,6 +7,8 @@ import SwiftUI
 enum Route: Hashable {
     case overview, projects, deployments, leads, infrastructure, git, terminals, toolbox, secrets, activity, forgemaster
     case product(UUID)
+    /// A product on the paired remote Mac, by slug.
+    case remote(String)
 
     var title: String {
         switch self {
@@ -22,6 +24,7 @@ enum Route: Hashable {
         case .activity: "Activity"
         case .forgemaster: "ForgeMaster"
         case .product: "Product"
+        case .remote: "Remote Product"
         }
     }
 
@@ -29,6 +32,7 @@ enum Route: Hashable {
         switch self {
         case .overview: .overview
         case .projects, .product: .projects
+        case .remote: .laptop
         case .deployments: .deploy
         case .leads: .leads
         case .infrastructure: .infra
@@ -296,6 +300,12 @@ final class AppModel {
     var remoteBusy = false
     var remoteNotes: [RemoteNoteEntry] = []
     var remoteSetup = RemoteSetupStatus()
+    /// The host's last full answer: its products, plans, and what this Mac may do there.
+    var remoteSnapshot: RemoteMacSnapshot?
+    /// Remote calls in flight, by a key for the button that started them.
+    var remoteActing: Set<String> = []
+    /// What a Mac pairing with this one may do, chosen next to the code.
+    var pairingAccess: RemoteAccess = .run
     /// Replaceable in the self-test, which must not open SSH connections.
     @ObservationIgnored var remoteClient = RemoteMacClient()
     var notesAdded: [NoteEntry] = []
