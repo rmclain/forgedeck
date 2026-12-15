@@ -319,6 +319,10 @@ final class AppModel {
     var pairingAccess: RemoteAccess = .run
     /// Replaceable in the self-test, which must not open SSH connections.
     @ObservationIgnored var remoteClient = RemoteMacClient()
+    /// Projects other Macs are transferring here, by transfer id. Memory only, and only the ticket's hash.
+    @ObservationIgnored var incomingTransfers: [UUID: IncomingTransfer] = [:]
+    /// The project this Mac is transferring to the paired Mac, and the step it is on.
+    var outgoingTransfer: OutgoingTransfer?
     var notesAdded: [NoteEntry] = []
     var notesFocus = 0
     var focusMemoryField = false

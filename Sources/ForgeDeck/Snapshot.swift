@@ -65,9 +65,9 @@ enum Snapshot {
                 model.sheet = .groupProposals
             },
             Shot(name: "remote-product") { model in
-                // A paired Mac mini running a plan: its section above Products, and the product's page with the agent's lines.
+                // A paired Mac running a plan: its section above Products, and the product's page with the agent's lines.
                 model.groupProposals = []
-                model.portfolio.settings.remoteHost = RemoteHostLink(alias: "mini.local", deviceID: UUID(), hostName: "Mac mini")
+                model.portfolio.settings.remoteHost = RemoteHostLink(alias: "studio.local", deviceID: UUID(), hostName: "Studio Mac")
                 var products = model.products.prefix(3).map { product -> RemoteProduct in
                     var shared = RemoteProduct.from(product)
                     shared.status = model.badge(product).label
@@ -102,15 +102,32 @@ enum Snapshot {
                         RemoteTerminal(id: UUID().uuidString, title: "npm run dev", agent: nil, running: true, startedAt: .now.addingTimeInterval(-5400)),
                     ]
                 }
-                model.remoteSnapshot = RemoteMacSnapshot(hostName: "Mac mini", access: .run, products: products)
+                model.remoteSnapshot = RemoteMacSnapshot(hostName: "Studio Mac", access: .run, products: products)
                 model.remoteProducts = products
                 model.remoteCheckedAt = .now
                 model.remoteProblem = nil
                 if let slug = products.first?.slug { model.route = .remote(slug) }
             },
+            Shot(name: "sheet-transfer") { model in
+                model.groupProposals = []
+                let link = RemoteHostLink(alias: "studio.local", deviceID: UUID(), hostName: "Studio Mac")
+                model.portfolio.settings.remoteHost = link
+                guard var product = model.products.first else { return }
+                product.isDemo = false
+                var checkout = LocalCheckout()
+                checkout.name = "lumen"
+                checkout.path = "/Users/you/Developer/lumen"
+                let scan = ProjectTransfer.Scan(folder: URL(fileURLWithPath: checkout.path), entries: [], files: 1284, bytes: 48_300_000,
+                                                skippedFolders: ["node_modules", "web/node_modules", ".next"], skippedEnvFiles: [".env", ".env.local"])
+                var tree = LocalCheckout()
+                tree.name = "lumen-dark-mode"
+                let prepared = ProjectTransfer.Prepared(product: product, folders: [(checkout, scan)],
+                                                        leftOut: [(tree.name, "a git worktree")])
+                model.sheet = .confirm(model.transferConfirmation(prepared, to: link))
+            },
             Shot(name: "sheet-remote-plans") { model in
                 model.groupProposals = []
-                model.portfolio.settings.remoteHost = RemoteHostLink(alias: "mini.local", deviceID: UUID(), hostName: "Mac mini")
+                model.portfolio.settings.remoteHost = RemoteHostLink(alias: "studio.local", deviceID: UUID(), hostName: "Studio Mac")
                 model.remoteCheckedAt = .now
                 model.remoteProblem = nil
                 model.remoteProducts = model.products.prefix(2).map { product in

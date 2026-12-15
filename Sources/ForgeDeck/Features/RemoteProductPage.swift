@@ -32,6 +32,15 @@ struct RemoteSidebarSection: View {
                 SettingsLink { Text("Remote Mac Settings…") }
             }
             .accessibilityLabel("\(host), \(products.count) products, \(collapsed ? "collapsed" : "expanded")")
+            if let transfer = model.outgoingTransfer {
+                HStack(spacing: Space.xs) {
+                    ProgressView().controlSize(.mini)
+                    Text("\(transfer.productName): \(transfer.step)").kitType(.meta, Ink.text2).lineLimit(2)
+                }
+                .padding(.leading, Space.xl).padding(.trailing, Space.sm).padding(.vertical, Space.xs)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Transferring \(transfer.productName) to \(host): \(transfer.step)")
+            }
             if !collapsed {
                 if products.isEmpty {
                     Text(model.remoteProblem ?? (model.remoteBusy ? "Reading \(host)…" : "No products shared yet"))

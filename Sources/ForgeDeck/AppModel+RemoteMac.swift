@@ -2,8 +2,8 @@ import AppKit
 import ForgeDeckKit
 import Foundation
 
-// Remote Mac. On the host (the Mac that runs plans): a one-time pairing code, the paired Macs, and the requests they
-// send through `forgedeck remote serve`. On the sending Mac (the one you test on): pairing with a host, its products
+// Remote Mac: offload work to any other Mac. On the host (the Mac that runs the work): a one-time pairing code, the paired
+// Macs, and the requests they send through `forgedeck remote serve`. On the sending Mac: pairing with a host, its products
 // and open plans, and sending it issues and plan steps. RemotePairing in the kit holds the checks.
 
 /// A note the Issue Notes panel sent to the remote Mac.
@@ -206,6 +206,8 @@ extension AppModel {
                                               source: "remote-mac"))
         case RemoteEnvelope.secretsMethod:
             response = receiveSecrets(p, from: mac)
+        case ProjectTransfer.beginMethod:
+            response = beginTransfer(p, from: mac)
         case "remote.unpair":
             portfolio.settings.pairedMacs = remainingMacs(without: mac.id)
             show("\(mac.name) unpaired itself from this Mac.")

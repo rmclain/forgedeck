@@ -133,6 +133,7 @@ public enum ForgeDeckSkill {
         - `\(tool) remote prompt <slug> "<prompt>"` starts an agent there; `\(tool) remote send <slug> "<text>" [--terminal <id>]` types into its running agent; \
         `\(tool) remote reply <slug> <answer>` answers its question. Never put a secret value in a prompt.
         - `\(tool) remote secrets push [<slug>…]` sends this Mac's secrets to the host's Keychain. It asks the person for Touch ID; run it only when they ask.
+        - `\(tool) remote transfer <slug>` copies a product's code folders and record to the paired Mac (this Mac's copy stays). Run it only when the person asks.
 
         ## The agents across every product (ForgeMaster)
 

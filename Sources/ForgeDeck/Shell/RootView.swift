@@ -398,6 +398,10 @@ struct ProductMenu: View {
             Button("Set Up Leads…") { model.setUpLeads(product) }.disabled(!product.hasLocal)
             Button("Suggest Skills…") { model.suggestSkills(product) }.disabled(!product.hasLocal)
         }
+        if let host = model.remoteHost, !product.isDemo {
+            Button("Transfer to \(host.hostName)…") { model.confirmTransfer(product) }
+                .disabled(!product.hasLocal || model.outgoingTransfer != nil)
+        }
         Divider()
         Button("Rename…") { model.sheet = .rename(.product(product.id)) }
         Menu("Move to Group") {

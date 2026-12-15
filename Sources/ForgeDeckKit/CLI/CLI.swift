@@ -47,7 +47,7 @@ public enum CLIExit {
 }
 
 public struct CLI: Sendable {
-    public static let version = "0.29.1"
+    public static let version = "0.30.0"
     public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "secret", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "terminal", "alerts", "attention", "reply", "git", "mcp", "releases", "audit", "refresh", "notes", "mcp-server", "remote", "help", "version"]
 
     public var store: PortfolioStore
@@ -158,6 +158,7 @@ public struct CLI: Sendable {
       \(Brand.cliName) remote plan add|new|approve|start|pause|resume|restart <product> …   (plans there; plan new --unattended writes and runs one)
       \(Brand.cliName) remote prompt|send|reply <product> <text> [--terminal <id>]   (start an agent there, type into a running agent, answer it)
       \(Brand.cliName) remote issue <product> <text>   remote secrets push [<product>…] [--keep]   (Touch ID; the host must accept secrets)
+      \(Brand.cliName) remote transfer <product> [--include-env]   (copy a product's code folders and record to the paired Mac)
       \(Brand.cliName) remote serve  (Remote Mac: run by a paired Mac over SSH with one request on stdin; this app checks the pairing)
       \(Brand.cliName) help | version
 

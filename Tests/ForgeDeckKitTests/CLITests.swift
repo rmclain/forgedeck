@@ -875,7 +875,7 @@ private struct CLIHarness {
     fileprivate static func paired(authorizer: any Authorizing = FixedAuthorizer(true), reply: @escaping @Sendable (RemoteEnvelope) -> IPCResponse)
         throws -> (harness: CLIHarness, cli: CLI, host: FakeHost) {
         var world = SecretWorld(checkoutPath: NSTemporaryDirectory())
-        let link = RemoteHostLink(alias: "mini.local", deviceID: UUID(), hostName: "Mac mini")
+        let link = RemoteHostLink(alias: "studio.local", deviceID: UUID(), hostName: "Studio Mac")
         world.portfolio.settings.remoteHost = link
         try world.secrets.write(token, locator: link.tokenLocator)
         let harness = try CLIHarness(world: world, authorizer: authorizer)
@@ -893,7 +893,7 @@ private struct CLIHarness {
             plan.tail = ["Editing Theme.swift"]
             var product = RemoteProduct(slug: "lumen", name: "Lumen", openIssues: 0, plans: [plan])
             product.status = "Healthy"
-            return .success(data: JSONValue.fromEncodable(RemoteMacSnapshot(hostName: "Mac mini", access: .run, products: [product])))
+            return .success(data: JSONValue.fromEncodable(RemoteMacSnapshot(hostName: "Studio Mac", access: .run, products: [product])))
         }
         defer { harness.cleanUp() }
         #expect(await cli.run(["remote", "open", "lumen"]) == CLIExit.ok)
@@ -936,7 +936,7 @@ private struct CLIHarness {
                 RemoteTerminal(id: agentID.uuidString, title: "Prompt from MacBook", agent: "claude", running: true, waitingOnYou: true, tail: ["Reading Theme.swift"]),
                 RemoteTerminal(id: shellID.uuidString, title: "zsh", agent: nil, running: true),
             ]
-            return .success(data: JSONValue.fromEncodable(RemoteMacSnapshot(hostName: "Mac mini", access: .run, products: [product])))
+            return .success(data: JSONValue.fromEncodable(RemoteMacSnapshot(hostName: "Studio Mac", access: .run, products: [product])))
         }
         defer { harness.cleanUp() }
         #expect(await cli.run(["remote", "terminals", "lumen"]) == CLIExit.ok)
@@ -952,10 +952,64 @@ private struct CLIHarness {
         #expect(calls[2].params?["start"]?.boolValue == true && calls[2].params?["autoContinue"] == nil)
     }
 
+    /// SSH to a host that hands out a ticket and takes every part; tar runs for real.
+    final class TransferHost: ProcessRunning, @unchecked Sendable {
+        private let lock = NSLock()
+        private var methods: [String] = []
+        private var parts: [(header: ProjectTransfer.Header, bytes: Int, arguments: [String], body: Data)] = []
+        var calls: [String] { lock.withLock { methods } }
+        var received: [(header: ProjectTransfer.Header, bytes: Int, arguments: [String], body: Data)] { lock.withLock { parts } }
+        func run(_ request: ProcessRequest) async throws -> ProcessResult {
+            guard request.executable.lastPathComponent == "ssh" else { return try await SystemProcessRunner().run(request) }
+            if let file = request.stdinFile {
+                let data = try Data(contentsOf: file)
+                let newline = try #require(data.firstIndex(of: 0x0A))
+                let header = try JSONCoding.decoder().decode(ProjectTransfer.Header.self, from: data[..<newline])
+                lock.withLock { parts.append((header, data.count - newline - 1, request.arguments, Data(data[(newline + 1)...]))) }
+                let body = try JSONCoding.encoder(pretty: false).encode(IPCResponse.success("Transferred Acme API to Mac Studio."))
+                return ProcessResult(exitCode: 0, stdout: String(decoding: body, as: UTF8.self))
+            }
+            let envelope = try JSONCoding.decoder().decode(RemoteEnvelope.self, from: request.stdin ?? Data())
+            lock.withLock { methods.append(envelope.method) }
+            let body = try JSONCoding.encoder(pretty: false).encode(IPCResponse.success("ok", data: .object(["ticket": .string("ticket-1")])))
+            return ProcessResult(exitCode: 0, stdout: String(decoding: body, as: UTF8.self))
+        }
+    }
+
+    @Test func transferPacksTheFoldersAndSendsEachPartThroughReceiveWithoutSecrets() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "fd-cli-transfer-\(UUID().uuidString.prefix(6))").appending(path: "api")
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        for (path, text) in [("main.swift", "print(1)"), (".env", SecretWorld.devMarker), ("node_modules/x.js", "x")] {
+            let file = folder.appending(path: path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        var world = SecretWorld(checkoutPath: folder.path)
+        let link = RemoteHostLink(alias: "studio.local", deviceID: UUID(), hostName: "Mac Studio")
+        world.portfolio.settings.remoteHost = link
+        try world.secrets.write(Self.token, locator: link.tokenLocator)
+        let harness = try CLIHarness(world: world)
+        defer { harness.cleanUp() }
+        let host = TransferHost()
+        var cli = harness.cli
+        cli.remoteClient = RemoteMacClient(runner: host)
+        #expect(await cli.run(["remote", "transfer", "acme-api"]) == CLIExit.ok, "\(harness.captured.stderr)")
+        #expect(host.calls == [ProjectTransfer.beginMethod])
+        let parts = host.received
+        #expect(parts.map(\.header.part) == [0, 1] && parts.allSatisfy { $0.header.ticket == "ticket-1" && $0.header.token == Self.token })
+        #expect(parts.allSatisfy { $0.arguments.last == SSHProbeCommand.forgeDeckReceive.remote && !$0.arguments.joined().contains(Self.token) })
+        let record = try JSONCoding.decoder().decode(Product.self, from: parts[0].body)
+        #expect(record.slug == "acme-api" && record.checkouts.first?.bookmark == nil)
+        let everything = String(decoding: parts[0].body, as: UTF8.self) + harness.captured.stdout + harness.captured.stderr
+        #expect(SecretWorld.allSecretMarkers.allSatisfy { !everything.contains($0) })
+        #expect(harness.captured.stderr.contains("Leaving out .env files: .env") && harness.captured.stdout.contains("Transferred Acme API"))
+        #expect(await cli.run(["remote", "transfer", "nope"]) == CLIExit.failure)
+    }
+
     @Test func secretsPushSendsValuesOnlyInTheRequestBodyAfterTouchID() async throws {
         let (harness, cli, host) = try Self.paired { envelope in
             let items = envelope.params?["items"]?.arrayValue?.count ?? 0
-            return .success("Mac mini stored \(items) secrets.")
+            return .success("Studio Mac stored \(items) secrets.")
         }
         defer { harness.cleanUp() }
         #expect(await cli.run(["remote", "secrets", "push"]) == CLIExit.ok)
