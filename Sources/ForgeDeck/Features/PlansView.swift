@@ -205,10 +205,31 @@ extension AppModel {
         }
         let plan = result.ready[0]
         show("The plan \u{201C}\(plan.name)\u{201D} is ready: \(plan.steps.count) steps. Press Review Plan in the banner at the top, or open \(product.name) › Work.")
+        // A plan asked to start on its own (from the paired Mac) is approved as it is and starts now; no critique.
+        let starting = FeaturePlans.toStartOnReady(result.ready)
+        for plan in starting { startWhenReady(plan, in: productID) }
         // A plan's first version gets the experience critic; a revision keeps its critique until the person asks again.
         if overseerSettings.critiquePlans {
-            for ready in result.ready where ready.critique == nil { startCritique(ready, in: self.product(productID) ?? product) }
+            for ready in result.ready where ready.critique == nil && !starting.contains(where: { $0.id == ready.id }) {
+                startCritique(ready, in: self.product(productID) ?? product)
+            }
         }
+    }
+
+    /// Approves a plan that was asked to start once written, and starts its first task, through plan.start's own checks
+    /// (a missing input file leaves it ready to review, and says why).
+    private func startWhenReady(_ plan: FeaturePlan, in productID: UUID) {
+        updatePlan(plan.id, in: productID) { $0.startWhenReady = nil }
+        guard let product = product(productID) else { return }
+        let started = dispatchIPC(IPCRequest(method: "plan.start", params: ["product": .string(product.slug), "plan": .string(plan.id.uuidString),
+                                                                             "autoContinue": .bool(plan.autoContinue == true)], source: "start-when-ready"))
+        record("plan.start_when_ready", product: product, detail: "unattended=\(plan.autoContinue == true)", outcome: started.ok ? "ok" : "failed")
+        let approved = self.plan(plan.id, in: productID)?.phase == .executing
+        let reason = (started.error ?? "unknown").trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        show(started.ok ? "\u{201C}\(plan.name)\u{201D} is written and started\(plan.autoContinue == true ? ", unattended" : "")."
+             : approved ? "\u{201C}\(plan.name)\u{201D} is approved, but its first task didn't start: \(reason). Start it in \(product.name) › Work."
+             : "\u{201C}\(plan.name)\u{201D} is ready but didn't start: \(reason). Review it in \(product.name) › Work.",
+             isError: !started.ok)
     }
 
     /// Ticks off the steps the agent reported. A finished plan moves to Done, with the issue it came from.

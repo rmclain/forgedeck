@@ -89,8 +89,18 @@ enum Snapshot {
                                                      tail: ["Edited src/embed/theme.ts (+42 −7)", "Ran npm test: 118 passed", "",
                                                             "Use the system color scheme when data-theme is missing?", "❯ 1. Yes, follow prefers-color-scheme", "  2. No, default to light"])
                     shared.autoContinue = true
-                    products[0].plans = [shared]
+                    var drafting = RemotePlan(id: UUID(), name: "Offline mode for the embed", phase: "planning", steps: [])
+                    drafting.startWhenReady = true
+                    drafting.autoContinue = true
+                    products[0].plans = [shared, drafting]
                     products[0].waiting = ["Asks you"]
+                    products[0].terminals = [
+                        RemoteTerminal(id: UUID().uuidString, title: "Task 3: \(running.steps[2].shownTitle)", agent: "claude", running: true, waitingOnYou: true,
+                                       startedAt: .now.addingTimeInterval(-1260), planID: running.id, tail: shared.tail),
+                        RemoteTerminal(id: UUID().uuidString, title: "Plan: Offline mode for the embed", agent: "codex", running: true,
+                                       startedAt: .now.addingTimeInterval(-180), tail: ["Reading src/embed/cache.ts", "Reading src/embed/sync.ts", "Writing .forgedeck/plan.json"]),
+                        RemoteTerminal(id: UUID().uuidString, title: "npm run dev", agent: nil, running: true, startedAt: .now.addingTimeInterval(-5400)),
+                    ]
                 }
                 model.remoteSnapshot = RemoteMacSnapshot(hostName: "Mac mini", access: .run, products: products)
                 model.remoteProducts = products

@@ -226,7 +226,12 @@ public struct ForgeDeckMCPServer: Sendable {
              description: "The paired remote Mac (the host that runs plans): its name, what it lets this Mac do, and its products with status, open plans, and issues.",
              inputSchema: schema(properties: [:]), readOnly: true, idempotent: true),
         tool(name: "remote_open_product",
-             description: "Open one product on the paired remote Mac: status, what waits on the person, every plan with each task's status, the running agent's last lines (secrets masked), open issues, and actions it may run.",
+             description: "Open one product on the paired remote Mac: status, what waits on the person, every plan with each task's status, the running agent's last lines (secrets masked), its terminals, open issues, and actions it may run.",
+             inputSchema: schema(properties: ["product": prop("string", "Product slug or name on the remote Mac")], required: ["product"]),
+             readOnly: true, idempotent: true),
+        tool(name: "remote_terminals",
+             description: "A product's terminals on the paired remote Mac, newest first: each agent's id, state, whether it waits on the person, and its last lines (secrets masked); shells by title only. "
+                 + "Pass a terminal's id to remote_prompt with to=running to type into that agent.",
              inputSchema: schema(properties: ["product": prop("string", "Product slug or name on the remote Mac")], required: ["product"]),
              readOnly: true, idempotent: true),
         tool(name: "remote_create_plan",
@@ -238,6 +243,8 @@ public struct ForgeDeckMCPServer: Sendable {
                 "plan_json": prop("string", "A finished plan as JSON. Use this or goal."),
                 "brief": prop("string", "With plan_json: the request the plan answers."),
                 "agent": prop("string", "Optional agent: claude, codex, gemini, agy, …"),
+                "start_when_ready": prop("boolean", "With goal: approve the plan as written and start its first task as soon as the agent finishes it."),
+                "unattended": prop("boolean", "With goal: start it when ready and run every task after it without waiting (auto-continue)."),
              ], required: ["product"]), readOnly: false),
         tool(name: "remote_control_plan",
              description: "Approve, start, pause, resume, or restart a plan on the paired remote Mac (needs Run plans access).",
@@ -250,13 +257,14 @@ public struct ForgeDeckMCPServer: Sendable {
              ], required: ["product", "action"]), readOnly: false),
         tool(name: "remote_prompt",
              description: "Proxy a prompt to a product on the paired remote Mac (needs Run plans access). to=new starts an agent there with the prompt; "
-                 + "to=running types it into the product's running agent; to=reply answers the agent waiting on a question. Never send a secret value.",
+                 + "to=running types it into the product's running agent (or the one named by terminal, from remote_terminals); to=reply answers the agent waiting on a question. Never send a secret value.",
              inputSchema: schema(properties: [
                 "product": prop("string", "Product slug on the remote Mac"),
                 "prompt": prop("string", "The prompt, or the answer for to=reply"),
                 "to": prop("string", "Where it goes (default new)", enumValues: ["new", "running", "reply"]),
                 "agent": prop("string", "Optional agent for to=new"),
                 "model": prop("string", "Optional model for to=new"),
+                "terminal": prop("string", "For to=running: the agent terminal's id or its first 8 characters"),
              ], required: ["product", "prompt"]), readOnly: false),
         tool(name: "remote_add_issue",
              description: "Add an issue to a product on the paired remote Mac (needs Add work access).",
@@ -557,6 +565,11 @@ public struct ForgeDeckMCPServer: Sendable {
             let r = await callCLI(["remote", "open", slug, "--json"])
             return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
 
+        case "remote_terminals":
+            guard let slug = args["product"]?.stringValue else { return toolError("Missing product") }
+            let r = await callCLI(["remote", "terminals", slug, "--json"])
+            return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
+
         case "remote_create_plan":
             guard let slug = args["product"]?.stringValue else { return toolError("Missing product") }
             var cliArgs: [String]
@@ -570,6 +583,8 @@ public struct ForgeDeckMCPServer: Sendable {
                 if let brief = args["brief"]?.stringValue, !brief.isEmpty { cliArgs += ["--brief", brief] }
             } else if let goal = args["goal"]?.stringValue, !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 cliArgs = ["remote", "plan", "new", slug, goal]
+                if args["unattended"]?.boolValue == true { cliArgs.append("--unattended") }
+                else if args["start_when_ready"]?.boolValue == true { cliArgs.append("--start") }
             } else {
                 return toolError("Give goal (the remote agent plans it) or plan_json (a finished plan).")
             }
@@ -593,7 +608,9 @@ public struct ForgeDeckMCPServer: Sendable {
             let to = args["to"]?.stringValue ?? "new"
             var cliArgs: [String]
             switch to {
-            case "running": cliArgs = ["remote", "send", slug, prompt]
+            case "running":
+                cliArgs = ["remote", "send", slug, prompt]
+                if let terminal = args["terminal"]?.stringValue, !terminal.isEmpty { cliArgs += ["--terminal", terminal] }
             case "reply": cliArgs = ["remote", "reply", slug, prompt]
             default:
                 cliArgs = ["remote", "prompt", slug, prompt]

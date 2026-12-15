@@ -1312,6 +1312,62 @@ enum SelfTest {
         model.setAccess(.run, for: mac)
         model.update(product.id) { $0.plans = [] }
 
+        // Terminals: the paired Mac sees each one, an agent's last lines but not a shell's, and types into the agent it picks.
+        let folder = root.appending(path: "selftest-remote").path
+        if let agentLaunch = TerminalLaunch.command(["/bin/cat"], kind: .agent, title: "Prompt from Selftest", in: folder),
+           let shellLaunch = TerminalLaunch.command(["/bin/cat"], kind: .command, title: "Selftest shell", in: folder) {
+            let agent = model.terminals.open(agentLaunch, productID: product.id, checkoutID: product.primaryCheckout?.id)
+            model.agentSessions[agent.id] = "claude"
+            let shell = model.terminals.open(shellLaunch, productID: product.id, checkoutID: product.primaryCheckout?.id)
+            shell.send("selftest-shell-line\r")
+            _ = await wait(5) { shell.text.contains("selftest-shell-line") }
+            await model.refreshRemote()
+            let listed = model.remoteProduct(product.slug)?.terminals ?? []
+            let seenAgent = listed.first { $0.id == agent.id.uuidString }, seenShell = listed.first { $0.id == shell.id.uuidString }
+            check("the paired Mac sees the product's terminals, agents as agents", seenAgent?.agent == "claude" && seenAgent?.running == true
+                  && seenShell?.agent == nil, "\(listed.map(\.title))")
+            check("a shell's output is not sent to the paired Mac", seenShell?.tail == nil)
+            let sent = await model.remoteCall("remote.agent.send", ["product": .string(product.slug), "text": .string("selftest-remote-prompt"),
+                                                                    "terminal": .string(String(agent.id.uuidString.prefix(8)))])
+            let arrived = await wait(5) { agent.text.contains("selftest-remote-prompt") }
+            check("a prompt goes into the agent the paired Mac picked", sent.ok && arrived,
+                  sent.error ?? agent.text)
+            let intoShell = await model.remoteCall("remote.agent.send", ["product": .string(product.slug), "text": .string("ls"),
+                                                                         "terminal": .string(String(shell.id.uuidString.prefix(8)))])
+            check("the paired Mac can't type into a shell by naming it", !intoShell.ok && !shell.text.contains("\nls"), intoShell.error ?? "")
+            await model.refreshRemote()
+            let tail = model.remoteProduct(product.slug)?.terminals?.first { $0.id == agent.id.uuidString }?.tail ?? []
+            check("an agent's last lines reach the paired Mac", tail.contains { $0.contains("selftest-remote-prompt") }, "\(tail)")
+            model.terminals.close(agent)
+            model.terminals.close(shell)
+            model.agentSessions[agent.id] = nil
+        } else {
+            check("terminals for the Remote Mac checks", false)
+        }
+
+        // A plan from a prompt that starts unattended once written. The product's agent is one that isn't installed, so
+        // the task is recorded and no terminal opens.
+        let missingAgent = "forgedeck-selftest-no-such-agent"
+        model.update(product.id) { $0.agentProgram = missingAgent }
+        if let unattended = model.beginPlan("Selftest unattended plan", issue: nil, in: model.product(product.id) ?? product) {
+            model.updatePlan(unattended.id, in: product.id) { $0.startWhenReady = true; $0.autoContinue = true }
+            await model.refreshRemote()
+            check("the paired Mac sees a plan that will run unattended once written",
+                  model.remoteProduct(product.slug)?.plans.first { $0.id == unattended.id }?.startWhenReady == true)
+            let planFile = root.appending(path: "selftest-remote").appending(path: FeaturePlans.relativePath)
+            try? FileManager.default.createDirectory(at: planFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? Data(#"{"plan": "\#(unattended.id.uuidString)", "title": "Unattended", "steps": [{"id": "1", "title": "First"}, {"id": "2", "title": "Second"}]}"#.utf8).write(to: planFile)
+            await model.reloadAgentFiles(model.product(product.id) ?? product)
+            let after = model.plan(unattended.id, in: product.id)
+            check("a plan asked to start when written is approved and started unattended as soon as it is written",
+                  after?.phase == .executing && after?.autoContinue == true && after?.startWhenReady == nil
+                    && model.toast?.text.contains("\(missingAgent) is not installed") == true,
+                  "\(after?.phase.rawValue ?? "none") \(model.toast?.text ?? "")")
+        } else {
+            check("a plan for the unattended check", false)
+        }
+        model.update(product.id) { $0.agentProgram = nil; $0.plans = [] }
+
         // Secrets: refused until the host accepts them from this Mac; then values land in its Keychain, names only in its files.
         var coolify = VariableDraft()
         coolify.key = "COOLIFY_TOKEN_SELFTEST"

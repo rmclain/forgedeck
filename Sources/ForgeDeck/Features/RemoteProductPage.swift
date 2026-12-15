@@ -102,6 +102,11 @@ struct RemoteProductPage: View {
     @State private var stepDetail = ""
     @State private var editing: String?
     @State private var showHistory = false
+    @State private var prompt = ""
+    @State private var promptMode: RemotePromptMode = .plan
+    @State private var afterPlan: RemotePlanStart = .unattended
+    @State private var promptTerminal: String?
+    @State private var openTerminals: Set<String> = []
 
     private var host: String { model.remoteHost?.hostName ?? "the remote Mac" }
     private var access: RemoteAccess { model.remoteAccess }
@@ -114,6 +119,8 @@ struct RemoteProductPage: View {
                         header(product)
                         if access < .run { accessNote }
                         if let plan = product.activePlan { nowCard(plan, product) }
+                        if access >= .run { promptCard(product) }
+                        if let terminals = product.terminals { terminalsCard(terminals, product) }
                         plansCard(product)
                         backlogCard(product)
                         if let actions = product.actions, !actions.isEmpty { actionsCard(actions, product) }
@@ -255,6 +262,147 @@ struct RemoteProductPage: View {
         .disabled(model.remoteActing.contains(key))
     }
 
+    // MARK: Prompt
+
+    private func promptCard(_ product: RemoteProduct) -> some View {
+        let agents = (product.terminals ?? []).filter { $0.running && $0.agent != nil }
+        let mode = promptMode == .running && agents.isEmpty ? .plan : promptMode
+        let key = "prompt-\(product.slug)"
+        let empty = prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return SurfaceCard {
+            VStack(alignment: .leading, spacing: Space.md) {
+                CardHeader(title: "Prompt", subtitle: mode.subtitle(host)) {
+                    SegmentedPill(options: RemotePromptMode.allCases.filter { $0 != .running || !agents.isEmpty }.map { ($0, $0.title) },
+                                  selection: $promptMode, compact: true)
+                }
+                TextEditor(text: $prompt).font(KitType.body.font).scrollContentBackground(.hidden).padding(Space.xs)
+                    .frame(height: 88).background(Ink.field, in: RoundedRectangle(cornerRadius: Metric.controlRadius))
+                    .overlay(alignment: .topLeading) {
+                        if prompt.isEmpty {
+                            Text(mode.placeholder).kitType(.body, Ink.text3).padding(.horizontal, Space.sm).padding(.vertical, Space.sm)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .accessibilityLabel(mode.subtitle(host))
+                HStack(spacing: Space.sm) {
+                    switch mode {
+                    case .plan:
+                        Text("When it's written").kitType(.meta, Ink.text3)
+                        SegmentedPill(options: RemotePlanStart.allCases.map { ($0, $0.title) }, selection: $afterPlan, compact: true)
+                            .help(afterPlan.help)
+                    case .running:
+                        if agents.count > 1 {
+                            Picker("Agent", selection: Binding(get: { promptTerminal ?? agents.first?.id ?? "" }, set: { promptTerminal = $0 })) {
+                                ForEach(agents) { terminal in Text(terminal.title).tag(terminal.id) }
+                            }
+                            .labelsHidden().fixedSize()
+                        } else if let only = agents.first {
+                            Text("Into \u{201C}\(only.title)\u{201D}").kitType(.meta, Ink.text3).lineLimit(1)
+                        }
+                    case .agent:
+                        Text("Starts \(host)'s default agent for this product in a new terminal").kitType(.meta, Ink.text3).lineLimit(1)
+                    }
+                    Spacer(minLength: Space.sm)
+                    Button { sendPrompt(product, mode: mode, agents: agents) } label: {
+                        HStack(spacing: Space.xs) {
+                            if model.remoteActing.contains(key) { ProgressView().controlSize(.mini) } else { Icon(mode == .plan ? .checklist : .play, size: 11) }
+                            Text(mode.verb(afterPlan))
+                        }
+                    }
+                    .buttonStyle(.kit(.secondary, compact: true))
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(empty || model.remoteActing.contains(key))
+                    .help("Send to \(host) (⌘↩)")
+                }
+            }
+        }
+    }
+
+    private func sendPrompt(_ product: RemoteProduct, mode: RemotePromptMode, agents: [RemoteTerminal]) {
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        var params: [String: JSONValue] = ["product": .string(product.slug)]
+        let method: String
+        switch mode {
+        case .plan:
+            method = "remote.plan.new"
+            params["goal"] = .string(text)
+            if afterPlan != .review { params["start"] = .bool(true) }
+            if afterPlan == .unattended { params["autoContinue"] = .bool(true) }
+        case .agent:
+            method = "remote.prompt"
+            params["prompt"] = .string(text)
+        case .running:
+            method = "remote.agent.send"
+            params["text"] = .string(text)
+            if let id = promptTerminal ?? agents.first?.id, agents.contains(where: { $0.id == id }) { params["terminal"] = .string(id) }
+        }
+        Task {
+            if await model.remoteAct(method, params, key: "prompt-\(product.slug)") { prompt = "" }
+        }
+    }
+
+    // MARK: Terminals
+
+    private func terminalsCard(_ terminals: [RemoteTerminal], _ product: RemoteProduct) -> some View {
+        let running = terminals.filter(\.running).count
+        return SurfaceCard {
+            VStack(alignment: .leading, spacing: Space.md) {
+                CardHeader(title: "Terminals", subtitle: terminals.isEmpty ? "None open on \(host)" : "\(running) running on \(host)") { EmptyView() }
+                if terminals.isEmpty { Text("Start one with a prompt above, or start a plan.").kitType(.meta, Ink.text3) }
+                ForEach(terminals) { terminal in terminalRow(terminal, product) }
+            }
+        }
+    }
+
+    private func terminalRow(_ terminal: RemoteTerminal, _ product: RemoteProduct) -> some View {
+        // Open by default: a running agent outside a plan task (a task's lines are already in Now).
+        let open = openTerminals.contains(terminal.id)
+            || (terminal.running && terminal.agent != nil && terminal.planID == nil && !openTerminals.contains("closed-" + terminal.id))
+        let canShow = terminal.tail?.isEmpty == false
+        return VStack(alignment: .leading, spacing: Space.sm) {
+            HStack(spacing: Space.sm) {
+                Button {
+                    withAnimation(Motion.select) {
+                        if open { openTerminals.remove(terminal.id); openTerminals.insert("closed-" + terminal.id) }
+                        else { openTerminals.insert(terminal.id); openTerminals.remove("closed-" + terminal.id) }
+                    }
+                } label: {
+                    HStack(spacing: Space.sm) {
+                        Icon(canShow ? (open ? .chevronDown : .chevronRight) : .terminal, size: canShow ? 8 : 11, weight: .semibold)
+                            .foregroundStyle(Ink.text3).frame(width: Space.md)
+                        Dot(color: terminal.running ? (terminal.waitingOnYou == true ? Ink.warn : Ink.ok) : Ink.text3)
+                        Text(terminal.title).kitType(.labelMedium).lineLimit(1)
+                    }
+                }
+                .buttonStyle(.plain).disabled(!canShow)
+                .accessibilityLabel("\(terminal.title), \(terminal.running ? "running" : "ended")\(terminal.waitingOnYou == true ? ", waiting on you" : "")")
+                TagBadge(terminal.agent.map { AgentCatalog.name($0) } ?? "Shell")
+                if terminal.waitingOnYou == true { TagBadge("Waiting on you", tone: .warn) }
+                Spacer(minLength: Space.sm)
+                if let at = terminal.startedAt { Text(RelativeTime.short(at, now: model.now)).kitType(.meta, Ink.text3) }
+                Text(terminal.id.prefix(8).lowercased()).kitType(.monoSmall, Ink.text3).help("Terminal id, for \(Brand.cliName) remote send --terminal")
+                if terminal.running, terminal.agent != nil, access >= .run {
+                    Button("Prompt") { promptMode = .running; promptTerminal = terminal.id }
+                        .buttonStyle(.kit(.ghost, compact: true))
+                        .help("Type into this agent from the Prompt card")
+                }
+            }
+            if open, let tail = terminal.tail, !tail.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(tail.enumerated()), id: \.offset) { _, line in
+                        Text(line).kitType(.monoSmall, Ink.text2).lineLimit(1).truncationMode(.tail)
+                    }
+                }
+                .padding(Space.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Ink.chip, in: RoundedRectangle(cornerRadius: Metric.controlRadius))
+                .textSelection(.enabled)
+                .accessibilityLabel("Last lines of \(terminal.title)")
+            }
+        }
+    }
+
     // MARK: Plans
 
     private func plansCard(_ product: RemoteProduct) -> some View {
@@ -294,6 +442,9 @@ struct RemoteProductPage: View {
                 Icon(.checklist, size: 12).foregroundStyle(Ink.text3)
                 Text(plan.name).kitType(.labelMedium).lineLimit(1)
                 TagBadge(phaseTitle(plan), tone: plan.phase == "executing" ? .accent : plan.phase == "ready" ? .warn : .muted)
+                if plan.startWhenReady == true {
+                    TagBadge(plan.autoContinue == true ? "Runs unattended when written" : "Starts when written", tone: .accent)
+                }
                 Spacer(minLength: Space.sm)
                 if plan.phase == "ready", access >= .run {
                     actionButton("Approve and Run", .play, "plan.start", product, plan)
@@ -447,6 +598,64 @@ struct RemoteProductPage: View {
                 }
                 if access < .run { Text("Running actions needs \(RemoteAccess.run.title) on \(host).").kitType(.meta, Ink.text3) }
             }
+        }
+    }
+}
+
+/// What the Prompt card on a remote product does with the text.
+enum RemotePromptMode: CaseIterable, Hashable {
+    case plan, agent, running
+
+    var title: String {
+        switch self {
+        case .plan: "Make a Plan"
+        case .agent: "New Agent"
+        case .running: "Running Agent"
+        }
+    }
+
+    func subtitle(_ host: String) -> String {
+        switch self {
+        case .plan: "An agent on \(host) reads the code and writes a plan from this"
+        case .agent: "Start an agent on \(host) with this prompt"
+        case .running: "Type this into an agent already running on \(host)"
+        }
+    }
+
+    var placeholder: String {
+        switch self {
+        case .plan: "What to build or fix. The agent reads the code and writes the plan's tasks."
+        case .agent: "What the agent should do"
+        case .running: "What to tell the running agent"
+        }
+    }
+
+    func verb(_ after: RemotePlanStart) -> String {
+        switch self {
+        case .plan: after == .review ? "Write Plan" : after == .start ? "Write and Start" : "Write and Run Unattended"
+        case .agent: "Start Agent"
+        case .running: "Send"
+        }
+    }
+}
+
+/// What happens to a plan from the Prompt card once its agent has written it.
+enum RemotePlanStart: CaseIterable, Hashable {
+    case review, start, unattended
+
+    var title: String {
+        switch self {
+        case .review: "Review"
+        case .start: "Start"
+        case .unattended: "Unattended"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .review: "The plan waits for you to review and approve it."
+        case .start: "The plan is approved as written and its first task starts; each later task waits for you."
+        case .unattended: "The plan is approved as written and runs task after task on its own."
         }
     }
 }

@@ -116,6 +116,9 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
     public var doneAt: Date?
     /// Start the next task on its own when the current one reports completed. Optional, so older plans load unchanged.
     public var autoContinue: Bool?
+    /// Approve the plan as it is and start its first task as soon as the agent finishes writing it, with
+    /// `autoContinue` deciding whether later tasks start on their own. Set from a prompt on the paired Mac.
+    public var startWhenReady: Bool?
     /// A new project's plan held back while the person picks skills, so the planning session starts with them.
     public var waitingForSkills: Bool?
     /// What happens when a task's agent runs out of usage. nil: the overseer's setting.
@@ -341,6 +344,12 @@ public enum FeaturePlans {
             ready.append(plans[index])
         }
         return (plans, ready)
+    }
+
+    /// The plans that just became ready and were asked to start on their own. A plan held for skills, or with no
+    /// task left after the person's choices, waits for review instead.
+    public static func toStartOnReady(_ ready: [FeaturePlan]) -> [FeaturePlan] {
+        ready.filter { $0.startWhenReady == true && $0.phase == .ready && $0.waitingForSkills != true && !$0.chosenSteps.isEmpty }
     }
 
     /// A revised plan that asks a question the person already answered keeps their answer.
