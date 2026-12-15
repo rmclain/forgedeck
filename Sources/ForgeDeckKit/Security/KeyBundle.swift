@@ -23,6 +23,8 @@ public enum KeyBundle {
         public var productSlug: String?
         /// For an environment variable: the environment's tier, so it lands on the same tier there.
         public var environmentTier: EnvironmentTier?
+        /// For a Shared secret: its products by slug, so it reaches the same products in another install.
+        public var sharedWithSlugs: [String]?
         public var value: String
 
         public init(variable: VariableDefinition? = nil, connection: Connection? = nil, productSlug: String? = nil,
@@ -143,7 +145,9 @@ public enum KeyBundle {
         let product = portfolio.product(id: variable.scope.productID)
         var tier: EnvironmentTier?
         if case .environment(_, let environment) = variable.scope { tier = product?.environments.first { $0.id == environment }?.tier }
-        return Item(variable: copy, productSlug: product?.slug, environmentTier: tier, value: value)
+        var item = Item(variable: copy, productSlug: product?.slug, environmentTier: tier, value: value)
+        item.sharedWithSlugs = variable.sharedWith.map { ids in ids.compactMap { portfolio.product(id: $0)?.slug } }
+        return item
     }
 
     // MARK: What comes in
@@ -187,12 +191,20 @@ public enum KeyBundle {
             return .noPlace(item.productSlug.map { "no product \($0) here" } ?? "its place is not in this install")
         }
         let match = portfolio.variables.first { $0.id == variable.id }
-            ?? portfolio.variables.first { $0.key == variable.key && $0.scope == scope && $0.isSecret }
+            ?? portfolio.variables.first { $0.key == variable.key && $0.scope == scope && $0.isSecret && ($0.sharedWith == nil) == (variable.sharedWith == nil) }
         if let match {
             if let action = fillOrKeep(match.credential) { return action }
             return .noPlace("\(match.key) here is not a Keychain secret")
         }
         var fresh = variable
+        if let shared = variable.sharedWith {
+            // The same ids when they exist here, else the products by slug.
+            let here = shared.filter { portfolio.product(id: $0) != nil } + (item.sharedWithSlugs ?? []).compactMap { portfolio.product(slug: $0)?.id }
+            var seen = Set<UUID>()
+            let ids = here.filter { seen.insert($0).inserted }
+            guard !ids.isEmpty else { return .noPlace("none of the products it is shared with are here") }
+            fresh.sharedWith = ids
+        }
         fresh.scope = scope
         fresh.plainValue = nil
         fresh.credential = .keychain()

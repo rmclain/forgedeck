@@ -500,39 +500,49 @@ public struct AgentContextBundle: Sendable, Equatable {
         return bundle
     }
 
-    /// Variable names per environment and the exact `forgedeck exec` line for each profile. Never a value:
-    /// the agent learns what exists and how to ask for it, and the values reach only the program it runs.
+    /// Secret names per environment, and how an agent uses, lists, and stores them without seeing a value.
     public static func variablesSection(_ product: Product, portfolio: Portfolio) -> String? {
         guard !product.isDemo else { return nil }
+        let cli = Brand.cliName, slug = product.slug
         var lines: [String] = []
-        for environment in product.environments {
+        let environments = product.environments.isEmpty ? [ProductEnvironment(name: "Local", tier: .development)] : product.environments
+        for environment in environments {
             let resolved = VariableResolver.resolve(portfolio.variables, context: ResolutionContext(product: product, environment: environment))
                 .filter { $0.state.delivers }
             guard !resolved.isEmpty else { continue }
-            let names = resolved.map { "`\($0.key)`\($0.isSecret ? " (secret)" : "")" }.joined(separator: ", ")
-            lines.append("- \(environment.name) (\(environment.tier.rawValue)): \(names)")
+            let names = resolved.map { variable in "`\(variable.key)`" + (variable.winner?.group.map { " (\($0))" } ?? "") }.joined(separator: ", ")
+            lines.append("- \(environment.name) (`--env \(environment.tier.rawValue)`): \(names)")
         }
         var profiles: [String] = []
         for profile in product.profiles {
             guard let environment = product.environments.first(where: { $0.id == profile.environmentID }), !profile.allowedExecutables.isEmpty else { continue }
             let program = profile.allowedExecutables[0]
-            let command = ShellQuote.join([Brand.cliName, "exec", "--product", product.slug, "--environment", environment.name, "--profile", profile.name, "--", program])
+            let command = ShellQuote.join([cli, "exec", "--product", slug, "--environment", environment.name, "--profile", profile.name, "--", program])
             let gets = profile.variableAllowlist.isEmpty ? "no variables" : profile.variableAllowlist.map { "`\($0)`" }.joined(separator: ", ")
             profiles.append("- `\(command) …` runs \(profile.allowedExecutables.map { "`\($0)`" }.joined(separator: ", ")) with \(gets)"
                             + (environment.tier == .production ? ". Production: asks the person for Touch ID." : "."))
         }
-        guard !lines.isEmpty || !profiles.isEmpty else { return nil }
         var text = """
-        ## Variables and secrets
+        ## Secrets
 
-        Names only. The values live in the macOS Keychain and are never in this file, the prompt, or your shell. \
-        Do not ask the person to paste a secret, and do not read .env files for one.
+        Names only. Values live in the macOS Keychain and are never in this file, the prompt, or your shell. \
+        Never print, echo, or log a value, never ask the person to paste one into the chat, and do not search the project's environment files for one.
         """
-        if !lines.isEmpty { text += "\n\nDefined for this product:\n\n" + lines.joined(separator: "\n") }
-        text += profiles.isEmpty
-            ? "\n\nNo terminal profile exists yet, so nothing can receive them, and `\(Brand.cliName) exec` answers \"no profile\". Granting one is the person's decision: ask them to press Create Agent Profile… under \(product.name) › Secrets › What a process would receive, review it, and save. Then read this file again."
-            : "\n\nTo run a command that needs them, use a profile. The program gets the values in its environment; you see only its output, redacted:\n\n" + profiles.joined(separator: "\n")
-        text += "\n\nNo shell runs: `$NAME` in an argument stays literal. Read the value inside the program instead (`process.env.NAME`, `getenv('NAME')`, `os.environ[\"NAME\"]`), for example in a small script you run with a listed program, and never print it."
+        text += lines.isEmpty ? "\n\nNo secrets are stored for this product yet." : "\n\nStored for this product:\n\n" + lines.joined(separator: "\n")
+        text += """
+
+
+        - Use them: `\(cli) secret run \(slug) [--env development|staging|production] -- <program> [args…]` starts the program with every \
+        secret the product has for that environment in its environment (default development). Each value is masked in its output. \
+        Production asks the person for Touch ID at the Mac.
+        - List them: `\(cli) secret list \(slug)` (names and fields, never values).
+        - Store a value you already have, such as a token a CLI just created, by piping it: `<command> | \(cli) secret put \(slug) NAME [--env …]`. \
+        Several related values in one secret: `--fields` with `NAME=value` lines on stdin. An existing name needs `--replace`. \
+        Never put a value on a command line or in a file. When only the person has the value, ask them to add it under \(product.name) › Secrets in \(Brand.name).
+        - No shell runs unless you start one: `$NAME` in an argument stays literal. Read the value in the program (`getenv('NAME')`, \
+        `os.getenv('NAME')` in Python, `ENV['NAME']` in Ruby), or put the command in a script and run that: `\(cli) secret run \(slug) -- ./scripts/deploy.sh`.
+        """
+        if !profiles.isEmpty { text += "\n\nTerminal profiles also work, with only the programs and names they list:\n\n" + profiles.joined(separator: "\n") }
         return text
     }
 

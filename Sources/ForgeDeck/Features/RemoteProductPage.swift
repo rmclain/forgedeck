@@ -16,7 +16,7 @@ struct RemoteSidebarSection: View {
         VStack(alignment: .leading, spacing: 0) {
             Button { withAnimation(Motion.select) { collapsed.toggle() } } label: {
                 HStack(spacing: Space.xs) {
-                    Icon(collapsed ? .chevronRight : .chevronDown, size: 8, weight: .semibold).foregroundStyle(Ink.text3).frame(width: 10)
+                    Icon(collapsed ? .chevronRight : .chevronDown, size: 8, weight: .semibold).foregroundStyle(Ink.text3).frame(width: Space.md)
                     Icon(.laptop, size: 11).foregroundStyle(Ink.text3)
                     Text(host).kitType(.metaStrong, Ink.text3).lineLimit(1)
                     Spacer(minLength: 0)

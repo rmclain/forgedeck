@@ -462,6 +462,7 @@ extension AppModel {
         var definition = portfolio.variables.first { $0.id == draft.existingID } ?? VariableDefinition()
         definition.key = key
         definition.scope = draft.scope
+        definition.sharedWith = draft.scope == .global ? draft.sharedWith.map { Array($0).sorted { $0.uuidString < $1.uuidString } } : nil
         definition.isSecret = draft.isSecret
         definition.allowedTiers = EnvironmentTier.allCases.filter(draft.allowedTiers.contains)
         definition.note = draft.note
@@ -504,6 +505,64 @@ extension AppModel {
         record(draft.existingID == nil ? "variable.add" : (draft.isSecret && !draft.value.isEmpty ? "variable.rotate" : "variable.edit"),
                product: product(draft.scope.productID), detail: "key=\(key) scope=\(draft.scope.title) secret=\(draft.isSecret)")
         return nil
+    }
+
+    /// A new secret with several fields: one Keychain item and one definition per field, sharing the secret's name.
+    func saveSecretFields(_ draft: VariableDraft) -> String? {
+        let name = draft.key.trimmingCharacters(in: .whitespaces)
+        guard VariableResolver.isValidKey(name) else { return "Name the secret with letters, digits, and underscores, starting with a letter." }
+        let fields = draft.fields.map { (key: $0.key.trimmingCharacters(in: .whitespaces), value: $0.value) }.filter { !$0.key.isEmpty || !$0.value.isEmpty }
+        guard !fields.isEmpty else { return "Add at least one field." }
+        var seen = Set<String>()
+        for field in fields {
+            guard VariableResolver.isValidKey(field.key) else { return "\(field.key.isEmpty ? "A field" : field.key) needs a name: letters, digits, and underscores, starting with a letter." }
+            guard !field.value.isEmpty else { return "Enter a value for \(field.key)." }
+            guard seen.insert(field.key).inserted else { return "\(field.key) appears twice." }
+        }
+        var written: [CredentialReference] = []
+        var added: [VariableDefinition] = []
+        for field in fields {
+            let reference = CredentialReference.keychain()
+            do { try keychain.write(field.value, locator: reference.locator) } catch {
+                for done in written { try? keychain.delete(done.locator) }
+                return String(describing: error)
+            }
+            written.append(reference)
+            var definition = VariableDefinition()
+            definition.key = field.key
+            definition.scope = draft.scope
+            definition.isSecret = true
+            definition.credential = reference
+            definition.allowedTiers = EnvironmentTier.allCases.filter(draft.allowedTiers.contains)
+            definition.group = name
+            definition.sharedWith = draft.scope == .global ? draft.sharedWith.map { Array($0).sorted { $0.uuidString < $1.uuidString } } : nil
+            definition.note = draft.note
+            added.append(definition)
+        }
+        portfolio.variables += added
+        save()
+        record("variable.add", product: product(draft.scope.productID), detail: "key=\(name) fields=\(added.map(\.key).joined(separator: ",")) scope=\(draft.scope.title) secret=true")
+        return nil
+    }
+
+    /// Every value lives in the Keychain: a plain value from before moves there once, and its definition becomes a secret.
+    /// Returns how many moved. A value the Keychain refuses stays as it was.
+    @discardableResult
+    func moveValuesToKeychain() -> Int {
+        var moved: [String] = []
+        for index in portfolio.variables.indices where !portfolio.variables[index].isSecret {
+            let value = portfolio.variables[index].plainValue ?? ""
+            let reference = CredentialReference.keychain()
+            guard (try? keychain.write(value, locator: reference.locator)) != nil else { continue }
+            portfolio.variables[index].isSecret = true
+            portfolio.variables[index].credential = reference
+            portfolio.variables[index].plainValue = nil
+            moved.append(portfolio.variables[index].key)
+        }
+        guard !moved.isEmpty else { return 0 }
+        save()
+        record("variable.to-keychain", detail: "keys=\(moved.joined(separator: ","))")
+        return moved.count
     }
 
     func deleteVariable(_ variable: VariableDefinition) {

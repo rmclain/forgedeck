@@ -47,8 +47,8 @@ public enum CLIExit {
 }
 
 public struct CLI: Sendable {
-    public static let version = "0.28.2"
-    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "terminal", "alerts", "attention", "reply", "git", "mcp", "releases", "audit", "refresh", "notes", "mcp-server", "remote", "help", "version"]
+    public static let version = "0.29.0"
+    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "secret", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "terminal", "alerts", "attention", "reply", "git", "mcp", "releases", "audit", "refresh", "notes", "mcp-server", "remote", "help", "version"]
 
     public var store: PortfolioStore
     public var io: CLIOutput
@@ -57,6 +57,8 @@ public struct CLI: Sendable {
     public var doctor: ConnectionDoctor
     /// Starts the child for `exec`. Replaceable in tests.
     public var spawn: @Sendable (ExecPlan, Bool) async -> Int32
+    /// Calls the paired host for `remote`. Replaceable in tests.
+    public var remoteClient = RemoteMacClient()
 
     public init(store: PortfolioStore = PortfolioStore(), io: CLIOutput = .standard, exec: ExecService? = nil,
                 launcher: TerminalLauncher? = nil, doctor: ConnectionDoctor = ConnectionDoctor(),
@@ -96,6 +98,9 @@ public struct CLI: Sendable {
       \(Brand.cliName) actions list <product> [--json]
       \(Brand.cliName) actions run <product> <label>   (run an approved, non-production local action)
       \(Brand.cliName) exec --product <product> --environment <name> --profile <name> -- <program> [args...]
+      \(Brand.cliName) secret list <product> [--env <environment>] [--json]  (secret names and fields, never values)
+      \(Brand.cliName) secret put <product> <NAME> [--env development|staging|production|preview[,…]] [--fields] [--replace] [--note <text>]  (value on stdin; --fields reads NAME=value lines into one secret)
+      \(Brand.cliName) secret run <product> [--env <environment>] -- <program> [args...]  (the product's secrets in the program's environment; output masked)
       \(Brand.cliName) context <product> [--write]
       \(Brand.cliName) memory <product> [--json]     (rules and key facts agents read first, with their ids)
       \(Brand.cliName) memory add <product> <text> [--kind rule|note]
@@ -149,10 +154,25 @@ public struct CLI: Sendable {
       \(Brand.cliName) ci <product> [--run <id>] [--brief | --fix [--agent <name>] [--print]]
       \(Brand.cliName) links <product> [--json]
       \(Brand.cliName) link <product> --site <local site> [--checkout <name>] [--remove]
+      \(Brand.cliName) remote status | list | open <product>   (the paired Mac: its products, plans, tasks, and agents)
+      \(Brand.cliName) remote plan add|new|approve|start|pause|resume|restart <product> …   (plans on the paired Mac)
+      \(Brand.cliName) remote prompt|send|reply <product> <text>   (start an agent there, type into its running agent, answer it)
+      \(Brand.cliName) remote issue <product> <text>   remote secrets push [<product>…] [--keep]   (Touch ID; the host must accept secrets)
       \(Brand.cliName) remote serve  (Remote Mac: run by a paired Mac over SSH with one request on stdin; this app checks the pairing)
       \(Brand.cliName) help | version
 
     <product> is a slug from `\(Brand.cliName) list`.
+
+    SECRETS
+      Every value lives in the macOS Keychain. `secret list` shows names, fields, and environments, never a value.
+      `secret put` reads the value from stdin (or asks without echo at a terminal), so it never sits on a command line
+      or in a shell history: `some-cli create-token | \(Brand.cliName) secret put <product> API_TOKEN`. With --fields,
+      stdin is NAME=value lines that make one secret with several fields (AWS: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY).
+      An existing name is replaced only with --replace. A production secret is stored for production alone.
+      `secret run` starts a program with every secret the product has for the environment (default development),
+      without a profile. Its output is always masked: each value (and its base64 form) prints as \(Redactor.mask).
+      Production asks for Touch ID or your password at this Mac. The program itself can read the values: run only
+      what you would trust with them.
 
     EXEC
       Starts <program> with the variables its profile grants, and nothing else from the vault.
@@ -297,7 +317,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief", "lines", "hours", "limit", "skip", "focus", "note", "phase", "title", "detail", "on-limit", "offset", "answer", "timeout", "after", "before", "at", "to"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief", "lines", "hours", "limit", "skip", "focus", "note", "phase", "title", "detail", "on-limit", "offset", "answer", "timeout", "after", "before", "at", "to", "env"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -317,6 +337,7 @@ public struct CLI: Sendable {
         case "skills": return skills(args)
         case "actions": return actions(args)
         case "exec": return await execute(args)
+        case "secret": return await secret(args)
         case "context": return context(args)
         case "pack": return await pack(args)
         case "agent": return await agent(args)
@@ -340,7 +361,7 @@ public struct CLI: Sendable {
         case "notes": return notesCommand(args)
         case "mcp-server": return await runMCPServer()
         case "link": return link(args)
-        case "remote": return remoteMac(args)
+        case "remote": return await remoteMac(args)
         default:
             io.err("error: unknown command \"\(command)\". Run `\(Brand.cliName) help`.")
             return CLIExit.usage
@@ -1676,21 +1697,4 @@ final class LineBuffer: @unchecked Sendable {
 
 private extension String {
     func leftPad(_ width: Int) -> String { count >= width ? self : String(repeating: " ", count: width - count) + self }
-}
-
-extension CLI {
-    /// `forgedeck remote serve`: the end of a Remote Mac call on the host. Another Mac runs it over SSH with one
-    /// request on stdin; the running app checks the pairing. Prints one JSON response.
-    func remoteMac(_ args: Arguments) -> Int32 {
-        guard args.positional.first == "serve" else {
-            io.err("usage: \(Brand.cliName) remote serve  (run by a paired Mac over SSH, with the request on stdin)")
-            return CLIExit.usage
-        }
-        let input = FileHandle.standardInput.readData(ofLength: RemoteEnvelope.maxBytes + 1)
-        let response = RemoteServe.handle(input) { request in
-            RemoteIPC.call(request, location: store.location, timeoutSeconds: 15)
-        }
-        io.out(json(response))
-        return response.ok ? CLIExit.ok : CLIExit.failure
-    }
 }

@@ -696,31 +696,36 @@ struct SecretsPage: View {
     var body: some View {
         let variables = model.portfolio.variables.filter { variable in
             switch scope {
-            case "Global": variable.scope == .global
+            case "Shared": variable.sharedWith != nil
+            case "Global": variable.scope == .global && variable.sharedWith == nil
             case "Organization": if case .organization = variable.scope { true } else { false }
             case "Product": variable.scope.productID != nil
             case "Production": variable.allowedTiers.contains(.production)
             default: true
             }
-        }.sorted { ($0.scope.precedence, $0.key) < ($1.scope.precedence, $1.key) }
+        }.sorted { ($0.scope.precedence, $0.group ?? $0.key, $0.key) < ($1.scope.precedence, $1.group ?? $1.key, $1.key) }
         let warnings = VariableResolver.duplicates(model.portfolio.variables).sorted()
         let shared = VariableResolver.sharedWithProduction(model.portfolio.variables)
         Page {
             PageHeader(title: "Secrets Vault", subtitle: "Secret values live in the macOS Keychain. \(Brand.name) stores only names, scopes, and references. Values are hidden until you ask, and production values ask for Touch ID.") {
-                SegmentedPill(options: ["All", "Global", "Organization", "Product", "Production"].map { ($0, $0) }, selection: $scope)
+                SegmentedPill(options: ["All", "Shared", "Global", "Organization", "Product", "Production"].map { ($0, $0) }, selection: $scope)
             }
             ForEach(warnings, id: \.self) { warning in ErrorState(title: "Check this", detail: warning) }
             if !shared.isEmpty { SharedWithProductionCard(variables: shared) }
             AdaptiveColumns {
                 VStack(alignment: .leading, spacing: 0) {
-                    CardHeader(title: "Variables", subtitle: "\(variables.count)") {
+                    CardHeader(title: "Secrets", subtitle: "\(variables.count)") {
                         Menu("Move Keys") {
                             Button("Export Keys…") { model.sheet = .keys(.export) }
                             Button("Import Keys…") { model.chooseKeysFile() }
+                            if let host = model.remoteHost {
+                                Divider()
+                                Button("Send to \(host.hostName)…") { model.confirmSendSecrets() }
+                            }
                         }
                         .menuStyle(.button).buttonStyle(.kit(.secondary, compact: true)).fixedSize()
                         .help("Seal this Mac's Keychain secrets into a passphrase-protected file, or import one from another \(Brand.name)")
-                        Button("Add Variable") { model.sheet = .variable(VariableDraft()) }.buttonStyle(.kit(.secondary, compact: true))
+                        Button("Add Secret") { model.sheet = .variable(VariableDraft()) }.buttonStyle(.kit(.secondary, compact: true))
                     }
                     .padding(Space.lg)
                     if variables.isEmpty {

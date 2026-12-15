@@ -393,6 +393,7 @@ struct AddProductSheet: View {
 struct VariableSheet: View {
     @Environment(AppModel.self) private var model
     @State var draft: VariableDraft
+    private var editingGroup: String? { model.portfolio.variables.first { $0.id == draft.existingID }?.group }
     @State private var error: String?
     @State private var scopeKind = "Global"
     @State private var productID: UUID?
@@ -410,25 +411,53 @@ struct VariableSheet: View {
                 // An environment-scoped value belongs to that environment only.
                 draft.allowedTiers = [environment.tier]
             }
+        case "Shared":
+            draft.scope = .global
+            draft.sharedWith = draft.sharedWith ?? []
+            return
         default: draft.scope = .global
         }
+        draft.sharedWith = nil
     }
 
     var body: some View {
         let editing = draft.existingID != nil
-        SheetPanel(width: 560, stripe: draft.isSecret && draft.allowedTiers.contains(.production) ? Ink.prod : nil) {
-            SheetHeader(icon: .key, tone: draft.allowedTiers.contains(.production) && draft.isSecret ? .prod : .accent,
-                        title: editing ? (draft.isSecret ? "Edit or Rotate \(draft.key)" : "Edit \(draft.key)") : "Add Variable",
-                        message: "A secret's value goes to the macOS Keychain. \(Brand.name) keeps only its name, scope, and a reference.")
+        SheetPanel(width: 560, stripe: draft.allowedTiers.contains(.production) ? Ink.prod : nil) {
+            SheetHeader(icon: .key, tone: draft.allowedTiers.contains(.production) ? .prod : .accent,
+                        title: editing ? "Edit or Rotate \(draft.key)" : "Add Secret",
+                        message: "Every value goes to the macOS Keychain. \(Brand.name) keeps only its name, scope, and a reference. Agents use it with `\(Brand.cliName) secret run` and never see it.")
             VStack(alignment: .leading, spacing: Space.md) {
                 HStack(alignment: .top, spacing: Space.md) {
-                    LabeledField(label: "Name") { KitField(placeholder: "STRIPE_SECRET_KEY", text: $draft.key, monospaced: true) }
-                    LabeledField(label: "Kind") {
-                        SegmentedPill(options: [(true, "Secret"), (false, "Plain")], selection: $draft.isSecret)
+                    LabeledField(label: draft.multi ? "Secret name" : "Name") {
+                        KitField(placeholder: draft.multi ? "AWS" : "STRIPE_SECRET_KEY", text: $draft.key, monospaced: true)
                     }
-                    .fixedSize()
+                    if !editing {
+                        LabeledField(label: "Holds") {
+                            SegmentedPill(options: [(false, "One value"), (true, "Several fields")], selection: $draft.multi)
+                        }
+                        .fixedSize()
+                    }
                 }
-                if draft.isSecret {
+                if let group = editingGroup {
+                    Text("A field of \(group). Its other fields are edited on their own rows.").kitType(.meta, Ink.text3)
+                }
+                if draft.multi {
+                    LabeledField(label: "Fields", hint: "Each field reaches a command as its own environment variable. Values go to the Keychain.") {
+                        VStack(alignment: .leading, spacing: Space.sm) {
+                            ForEach($draft.fields) { $field in
+                                HStack(spacing: Space.sm) {
+                                    KitField(placeholder: "AWS_ACCESS_KEY_ID", text: $field.key, monospaced: true)
+                                        .frame(maxWidth: 220)
+                                    KitField(placeholder: "Value", text: $field.value, secure: true, monospaced: true)
+                                    IconButton(.trash, label: "Remove this field") { draft.fields.removeAll { $0.id == field.id } }
+                                        .disabled(draft.fields.count <= 1)
+                                }
+                            }
+                            Button("Add Field") { draft.fields.append(SecretFieldDraft()) }
+                                .buttonStyle(.kit(.link)).disabled(draft.fields.count >= SecretVault.maxFields)
+                        }
+                    }
+                } else {
                     LabeledField(label: "Stored in") {
                         SegmentedPill(options: [(.keychain, "Keychain"), (.onePassword, "1Password CLI"), (.environmentReference, "Environment variable")], selection: $draft.origin)
                     }
@@ -446,14 +475,10 @@ struct VariableSheet: View {
                             KitField(placeholder: "MY_TOKEN", text: $draft.locator, monospaced: true)
                         }
                     }
-                } else {
-                    LabeledField(label: "Value", hint: "Stored in \(Brand.name)'s settings file. Do not put a secret here.") {
-                        KitField(placeholder: "Value", text: $draft.value, monospaced: true)
-                    }
                 }
                 HStack(alignment: .top, spacing: Space.md) {
                     LabeledField(label: "Scope") {
-                        SegmentedPill(options: ["Global", "Organization", "Product", "Environment"].map { ($0, $0) }, selection: $scopeKind)
+                        SegmentedPill(options: ["Shared", "Global", "Organization", "Product", "Environment"].map { ($0, $0) }, selection: $scopeKind)
                     }
                     .fixedSize()
                     if scopeKind == "Product" || scopeKind == "Environment" {
@@ -473,7 +498,23 @@ struct VariableSheet: View {
                         }
                     }
                 }
-                LabeledField(label: "May be used in", hint: draft.isSecret && draft.allowedTiers.contains(.production) && draft.allowedTiers.count > 1
+                if scopeKind == "Shared" {
+                    LabeledField(label: "Used by", hint: "One value for these products, such as a Vercel or Coolify token for the sites deployed there. A product's own value of the same name still wins.") {
+                        FlowLayout(spacing: Space.sm) {
+                            // Demo products keep no secrets; screenshots list them so the choice shows.
+                            ForEach(model.activeProducts.filter { !$0.isDemo || Runtime.isSnapshot }) { product in
+                                Toggle(product.name, isOn: Binding(get: { draft.sharedWith?.contains(product.id) == true },
+                                                                   set: { on in
+                                                                       var ids = draft.sharedWith ?? []
+                                                                       if on { ids.insert(product.id) } else { ids.remove(product.id) }
+                                                                       draft.sharedWith = ids
+                                                                   }))
+                                    .toggleStyle(.checkbox).font(KitType.label.font)
+                            }
+                        }
+                    }
+                }
+                LabeledField(label: "May be used in", hint: draft.allowedTiers.contains(.production) && draft.allowedTiers.count > 1
                              ? "This secret would reach production and other environments. Use one secret per environment." : "A value is delivered only in the environments checked here.") {
                     HStack(spacing: Space.md) {
                         ForEach([EnvironmentTier.development, .staging, .production, .preview], id: \.self) { tier in
@@ -484,7 +525,7 @@ struct VariableSheet: View {
                         }
                     }
                 }
-                if draft.isSecret {
+                if !draft.multi {
                     LabeledField(label: "Rotation reminder") {
                         SegmentedPill(options: [(0, "Off"), (30, "30 days"), (90, "90 days"), (180, "180 days")], selection: $draft.rotationDays)
                     }
@@ -493,16 +534,18 @@ struct VariableSheet: View {
                 if let error { ErrorState(title: "Not saved", detail: error) }
             }
             .padding(.horizontal, Space.xl)
-            SheetFooter(note: draft.isSecret ? "Readable only while this Mac is unlocked. Not synced to iCloud." : "") {
+            SheetFooter(note: "Readable only while this Mac is unlocked. Not synced to iCloud.") {
                 Button("Cancel") { model.sheet = nil }.buttonStyle(.kit(.secondary)).keyboardShortcut(.cancelAction)
-                Button(editing ? "Save" : "Add Variable") {
+                Button(editing ? "Save" : "Add Secret") {
                     applyScope()
                     if (scopeKind == "Product" || scopeKind == "Environment") && model.product(productID) == nil {
                         error = "Choose a product for this scope."
                         return
                     }
                     guard !draft.allowedTiers.isEmpty else { error = "Check at least one environment."; return }
-                    error = model.saveVariable(draft)
+                    if scopeKind == "Shared", draft.sharedWith?.isEmpty != false { error = "Check the products that use it."; return }
+                    draft.isSecret = true
+                    error = draft.multi ? model.saveSecretFields(draft) : model.saveVariable(draft)
                     if error == nil {
                         model.sheet = nil
                         model.show(editing ? "Saved \(draft.key)" : "Added \(draft.key)")
@@ -512,7 +555,7 @@ struct VariableSheet: View {
             }
         }
         .onAppear {
-            scopeKind = draft.scope.title == "Component" || draft.scope.title == "Profile" ? "Product" : draft.scope.title
+            scopeKind = draft.sharedWith != nil ? "Shared" : draft.scope.title == "Component" || draft.scope.title == "Profile" ? "Product" : draft.scope.title
             productID = draft.scope.productID ?? model.currentProduct?.id
             if case .environment(_, let environment) = draft.scope { environmentID = environment }
         }

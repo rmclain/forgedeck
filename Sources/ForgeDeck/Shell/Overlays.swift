@@ -190,7 +190,7 @@ extension AppModel {
         }
         commands.append(PaletteCommand(id: "add", label: "Add Product", group: Brand.name, icon: .plus, kbd: "⌘N") { self.paletteOpen = false; self.sheet = .addProduct })
         commands.append(PaletteCommand(id: "new-project", label: "New Project…", group: Brand.name, icon: .sparkle, kbd: "⌘⇧N") { self.paletteOpen = false; self.sheet = .newProject })
-        commands.append(PaletteCommand(id: "add-variable", label: "Add Variable or Secret", group: Brand.name, icon: .key) { self.paletteOpen = false; self.sheet = .variable(VariableDraft()) })
+        commands.append(PaletteCommand(id: "add-variable", label: "Add Secret", group: Brand.name, icon: .key) { self.paletteOpen = false; self.sheet = .variable(VariableDraft()) })
         for repository in AgentSkills.catalog {
             commands.append(PaletteCommand(id: "skills-\(repository.id)", label: "Add Skills from \(repository.name)…", group: "Agent Skills", icon: .sparkle) {
                 self.paletteOpen = false

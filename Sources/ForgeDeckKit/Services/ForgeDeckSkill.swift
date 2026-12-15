@@ -26,8 +26,8 @@ public enum ForgeDeckSkill {
 
         # ForgeDeck
 
-        ForgeDeck tracks the products on this Mac. `\(tool)` is its command line. Every command below only reads, except `exec`, \
-        which runs one program with granted variables. Read only what the task needs, when it needs it.
+        ForgeDeck tracks the products on this Mac. `\(tool)` is its command line. Every command below only reads, except `secret put`, \
+        which stores a value, and `secret run` and `exec`, which run one program with secrets. Read only what the task needs, when it needs it.
 
         ## 1. Find the product
 
@@ -43,7 +43,7 @@ public enum ForgeDeckSkill {
         | What is deployed, is it up, what changed | `\(tool) status <slug> --json` |
         | CI is failing | `\(tool) ci <slug> --brief` |
         | Dashboards, admin, docs links | `\(tool) links <slug>` |
-        | Needs a secret or environment variable | The Variables section of the context file. Run the program with the `\(tool) exec` line it shows. Values are never printed. |
+        | Needs a secret or environment variable | `\(tool) secret list <slug>` for the names. Run the program with `\(tool) secret run <slug> [--env <environment>] -- <program> …`: it gets the values in its environment and they are masked in its output. Store a value you have with `<command> \\| \(tool) secret put <slug> NAME`. Never print a value or put one on a command line. |
         | Touches another product | The context file's related products. Read their real files; change them only when asked. |
 
         Do not read the context file for a question that `status`, `ci`, or `links` answers.
@@ -122,6 +122,16 @@ public enum ForgeDeckSkill {
         {"name": "plugin", "plugin": "plugin", "marketplace": "owner/repo", "includes": ["skills", "hooks"]}]}`. Install nothing.
         3. Run `\(tool) skills check <slug>`, then tell the person to press Install in \(Brand.name) › the product › Development › Skills.
 
+        ## The paired Mac (Remote Mac)
+
+        When the person's plans run on another Mac paired in Settings › Remote Mac, drive it from here; the host decides what this Mac may do:
+        - `\(tool) remote status`, `\(tool) remote list`, `\(tool) remote open <slug>`: its products, each plan's tasks, and the running agent's last lines.
+        - `\(tool) remote plan new <slug> "<goal>"`: an agent there writes the plan. `\(tool) remote plan add <slug> <file | ->`: add a plan you wrote.
+        - `\(tool) remote plan approve|start|pause|resume|restart <slug> [<plan-id>] [--auto-continue]`.
+        - `\(tool) remote prompt <slug> "<prompt>"` starts an agent there; `\(tool) remote send <slug> "<text>"` types into its running agent; \
+        `\(tool) remote reply <slug> <answer>` answers its question. Never put a secret value in a prompt.
+        - `\(tool) remote secrets push [<slug>…]` sends this Mac's secrets to the host's Keychain. It asks the person for Touch ID; run it only when they ask.
+
         ## The agents across every product (ForgeMaster)
 
         When the person asks what their agents are doing, what is stuck, or how much usage is left, run `\(tool) agents` or `\(tool) terminal list`: \
@@ -171,7 +181,8 @@ public enum ForgeDeckSkill {
         or one is plainly a repeat. Removed items can be restored in \(Brand.name).
         - To note a follow-up for the person (a bug you saw, work left for later), add it to the product's Issues list with \
         `\(tool) issue add <slug> "<one-line title>" --notes "<details>"`. `\(tool) issue list <slug>` shows what is already there.
-        - `exec` runs no shell: `$NAME` in an argument stays literal. The program reads the value from its environment.
+        - `secret run` and `exec` run no shell: `$NAME` in an argument stays literal. The program reads the value from its environment, \
+        or put the command in a script and run that: `\(tool) secret run <slug> -- ./script.sh`.
         - Production secrets need Touch ID at the Mac. If the person is not at the Mac, say so and stop.
         - Never deploy, push to a shared branch, publish, or change remote or production data unless the person asks.
 
@@ -186,7 +197,7 @@ public enum ForgeDeckSkill {
     public static func allowedCommands(cli: String) -> [String] {
         let tool = cli.contains(" ") ? "\"\(cli)\"" : cli
         let bare = ["find", "list", "usage", "agents", "alerts", "attention", "git status", "mcp", "audit", "terminal list", "plan list --all"].map { "\(tool) \($0)" }
-        let withArguments = ["find", "list", "context", "memory", "status", "links", "leads", "skills", "issue list", "plan list", "plan show", "plan check", "env check", "run check", "blueprint check",
+        let withArguments = ["find", "list", "context", "memory", "status", "links", "leads", "skills", "issue list", "plan list", "plan show", "plan check", "secret list", "env check", "run check", "blueprint check",
                              "agents", "usage", "alerts", "attention", "git status", "mcp", "releases", "audit", "actions list", "terminal list", "terminal tail", "terminal watch"]
             .map { "\(tool) \($0) *" }
         return (bare + withArguments + ["\(tool) ci * --brief"]).sorted()

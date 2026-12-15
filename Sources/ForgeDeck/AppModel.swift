@@ -108,6 +108,17 @@ struct VariableDraft: Identifiable {
     var allowedTiers: Set<EnvironmentTier> = [.development]
     var rotationDays = 0
     var note = ""
+    /// Several fields under one name (AWS: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY). New secrets only.
+    var multi = false
+    /// A Global secret only these products use. nil: every product.
+    var sharedWith: Set<UUID>?
+    var fields: [SecretFieldDraft] = [SecretFieldDraft(), SecretFieldDraft()]
+}
+
+struct SecretFieldDraft: Identifiable {
+    var id = UUID()
+    var key = ""
+    var value = ""
 }
 
 enum SheetKind: Identifiable {
@@ -531,6 +542,7 @@ final class AppModel {
         }
         monitor.start(queue: .global(qos: .utility))
         cache.prune(retentionDays: portfolio.settings.cacheRetentionDays)
+        moveValuesToKeychain()
         checkForUpdatesIfDue()
         refreshMCP()
         // A skill this app wrote earlier is brought up to date, so a new version's commands (/products, /product) appear.

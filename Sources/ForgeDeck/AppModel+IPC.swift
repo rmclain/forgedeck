@@ -651,6 +651,43 @@ extension AppModel {
             }
             return .failure("\(product.name) has no running or executing plan task to switch.")
 
+        case "secret.define":
+            // `forgedeck secret put`: the CLI already wrote each value to the Keychain; this adds the definitions.
+            // Names and Keychain locators only: no value crosses the socket.
+            guard let product = requireRealProduct(p["product"]?.stringValue) else { return .failure("Unknown or demo product.") }
+            guard let name = p["name"]?.stringValue, case .array(let raw)? = p["fields"] else { return .failure("A name and fields are required.") }
+            let tiers: [EnvironmentTier]
+            do { tiers = try SecretVault.tiers(p["env"]?.stringValue) } catch { return .failure(String(describing: error)) }
+            var fields: [SecretVault.Field] = []
+            for item in raw {
+                guard case .object(let object) = item, let key = object["key"]?.stringValue,
+                      let locator = object["locator"]?.stringValue, UUID(uuidString: locator) != nil else {
+                    return .failure("A field is missing its name or Keychain item.")
+                }
+                guard keychain.exists(locator) else { return .failure("\(key) is not in the Keychain. Store it again.") }
+                var reference = CredentialReference.keychain()
+                reference.locator = locator
+                if let id = object["id"]?.stringValue.flatMap(UUID.init(uuidString:)) { reference.id = id }
+                fields.append(SecretVault.Field(key: key, reference: reference))
+            }
+            var variables = portfolio.variables
+            do {
+                let result = try SecretVault.define(name, fields: fields, product: product, tiers: tiers, replace: p["replace"]?.boolValue == true,
+                                                    note: p["note"]?.stringValue ?? "", in: &variables)
+                portfolio.variables = variables
+                for old in result.removed {
+                    if let reference = old.credential, reference.origin == .keychain { try? keychain.delete(reference.locator) }
+                }
+                save()
+                let keys = result.added.map(\.key)
+                record("secret.define", product: product, detail: "name=\(name) keys=\(keys.joined(separator: ",")) env=\(tiers.map(\.rawValue).joined(separator: ",")) replaced=\(result.removed.count) source=\(source)")
+                show("\(from.prefix(1).uppercased() + from.dropFirst()) stored the secret \(name) for \(product.name).")
+                let fieldText = keys == [name] ? "" : " Fields: \(keys.joined(separator: ", "))."
+                return .success("Saved \(name) for \(product.name) (\(tiers.map(\.rawValue).joined(separator: ", "))).\(fieldText) Use it: \(Brand.cliName) secret run \(product.slug) -- <program>")
+            } catch {
+                return .failure(String(describing: error))
+            }
+
         case "agent.start":
             guard let product = requireRealProduct(p["product"]?.stringValue) else {
                 return .failure("Unknown or demo product.")
