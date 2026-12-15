@@ -155,13 +155,16 @@ struct RemoteMacSettingsView: View {
                         }
                         .labelsHidden().fixedSize()
                         .help(mac.level.summary)
+                        Toggle("Accept Secrets", isOn: Binding(get: { mac.takesSecrets }, set: { model.setAcceptsSecrets($0, for: mac) }))
+                            .toggleStyle(.checkbox)
+                            .help("\(mac.name) may send secrets into this Mac's Keychain, so plans here can use them. It asks for Touch ID there; names only go in the audit log.")
                         Button("Revoke", role: .destructive) { model.revokePairedMac(mac) }
                             .help("\(mac.name) can no longer send work here. Pairing again needs a new code.")
                     }
                 }
             }
         } header: { Text("Let other Macs send work here") } footer: {
-            Text("You choose what each paired Mac may do. See only: products, plans, tasks, issues, and what agents print. Add work: also add and edit issues and plan steps. Run plans: also start, pause, and restart plans and tasks, answer a waiting agent, and run approved local actions. No level reads secrets, deletes plans or products, runs production or remote-write actions, or types into a terminal beyond answering an agent. Each request arrives over SSH as you and is in the audit log.")
+            Text("You choose what each paired Mac may do. See only: products, plans, tasks, issues, and what agents print. Add work: also add and edit issues and plan steps. Run plans: also start, pause, and restart plans and tasks, answer a waiting agent, and run approved local actions. Run plans also has agents draft plans and sends prompts to a product's agent. No level reads secrets, deletes plans or products, runs production or remote-write actions, or types into a shell. Accept Secrets lets that Mac send secrets into this Mac's Keychain; it never reads them back. Each request arrives over SSH as you and is in the audit log.")
         }
     }
 }

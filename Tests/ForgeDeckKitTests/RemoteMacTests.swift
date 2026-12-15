@@ -142,12 +142,13 @@ import Testing
         #expect(RemoteAccess.needed(for: "plan.step.add") == .addWork)
     }
 
-    @Test func noLevelDeletesTypesFreelyOrStartsArbitraryAgents() {
+    @Test func noLevelDeletesOrTypesIntoAnyTerminalItNames() {
         let all = RemoteAccess.run.allowed
+        // Prompts go only through remote.prompt and remote.agent.send, which the host bounds to a real product's agent.
         for method in ["plan.delete", "terminal.send", "terminal.close", "agent.start", "agent.open", "enter", "esc", "git.sync", "queue.start", "skills.toggle", "agents.access"] {
             #expect(!all.contains(method), "\(method)")
         }
-        #expect(RemoteEnvelope.allowed == all)
+        #expect(RemoteEnvelope.allowed == all.union([RemoteEnvelope.secretsMethod]))
     }
 
     @Test func aMacPairedBeforeAccessLevelsMayAddWork() throws {
@@ -165,5 +166,71 @@ import Testing
         #expect(shared.steps.first?.title == "First" && shared.steps.first?.status == "Working")
         #expect(!(shared.tail ?? []).joined().contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789"))
         #expect(shared.running == true && shared.progress == (0, 1) ? true : shared.running == true)
+    }
+}
+
+@Suite struct RemoteMacWorkAndSecretsTests {
+    @Test func plansAndPromptsFollowTheAccessLevelsAndSecretsAreTheirOwnSwitch() {
+        #expect(RemoteAccess.addWork.allowed.contains("remote.plan.add"))
+        #expect(!RemoteAccess.addWork.allowed.contains("remote.plan.new"))
+        #expect(!RemoteAccess.addWork.allowed.contains("remote.prompt"))
+        for method in ["remote.plan.new", "remote.prompt", "remote.agent.send"] { #expect(RemoteAccess.run.allowed.contains(method)) }
+        #expect(!RemoteAccess.run.allowed.contains("terminal.send"), "no level types into any terminal it names")
+        #expect(!RemoteAccess.run.allowed.contains(RemoteEnvelope.secretsMethod), "no level sends secrets by itself")
+        #expect(RemoteEnvelope.allowed.contains(RemoteEnvelope.secretsMethod))
+        #expect(PairedMac(id: UUID(), name: "MacBook", tokenHash: "x").takesSecrets == false)
+        let body = try! JSONCoding.encoder(pretty: false).encode(RemoteEnvelope(device: UUID(), token: RemotePairing.makeToken(), method: RemoteEnvelope.secretsMethod))
+        var forwarded: [IPCRequest] = []
+        #expect(RemoteServe.handle(body) { forwarded.append($0); return .success() }.ok)
+        #expect(forwarded.count == 1, "the app decides, with the Mac's switch")
+    }
+
+    @Test func aSharedSecretLandsOnTheSameProductsByNameOnTheHost() {
+        var here = Portfolio()
+        let site = Product(name: "Site")
+        let blog = Product(name: "Blog")
+        here.products = [site, blog]
+        var token = VariableDefinition()
+        token.key = "VERCEL_TOKEN"
+        token.isSecret = true
+        token.credential = .keychain()
+        token.scope = .global
+        token.sharedWith = [site.id, blog.id]
+        here.variables = [token]
+        let item = KeyBundle.item(token, value: "v", in: here)
+        #expect(item.sharedWithSlugs?.sorted() == ["blog", "site"])
+
+        var host = Portfolio()
+        let hostSite = Product(name: "Site")
+        host.products = [hostSite]
+        guard case .addVariable(let added) = KeyBundle.plan([item], into: host, replace: true, hasValue: { _ in false })[0].action else {
+            Issue.record("a shared secret whose product is on the host is added"); return
+        }
+        #expect(added.sharedWith == [hostSite.id] && added.scope == .global && added.credential?.locator != token.credential?.locator)
+        var empty = Portfolio()
+        empty.products = [Product(name: "Other")]
+        if case .noPlace = KeyBundle.plan([item], into: empty, replace: true, hasValue: { _ in false })[0].action {} else {
+            Issue.record("none of its products on the host: skipped, never made global for everything")
+        }
+    }
+
+    @Test func choosingProductsSendsTheirSecretsAndTheSharedOnesTheyUse() {
+        var portfolio = Portfolio()
+        let site = Product(name: "Site")
+        let blog = Product(name: "Blog")
+        portfolio.products = [site, blog]
+        func secret(_ key: String, _ scope: VariableScope, shared: [UUID]? = nil) -> VariableDefinition {
+            var variable = VariableDefinition()
+            variable.key = key
+            variable.isSecret = true
+            variable.credential = .keychain()
+            variable.scope = scope
+            variable.sharedWith = shared
+            return variable
+        }
+        portfolio.variables = [secret("SITE_KEY", .product(site.id)), secret("BLOG_KEY", .product(blog.id)),
+                               secret("GLOBAL_KEY", .global), secret("BLOG_ONLY_SHARED", .global, shared: [blog.id])]
+        #expect(RemoteSecretSync.select(portfolio).count == 4)
+        #expect(RemoteSecretSync.select(portfolio, products: ["site"]).map(\.key).sorted() == ["GLOBAL_KEY", "SITE_KEY"])
     }
 }

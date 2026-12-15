@@ -122,7 +122,12 @@ extension AppModel {
             record("remote.call", detail: "method=\(envelope.method)", outcome: "refused")
             return .failure("This Mac isn't paired with \(thisMacName), or it was revoked. Pair again in Settings › Remote Mac.")
         }
-        guard mac.level.allowed.contains(envelope.method) else {
+        if envelope.method == RemoteEnvelope.secretsMethod {
+            guard mac.takesSecrets else {
+                record("remote.call", detail: "device=\(mac.name) method=\(envelope.method)", outcome: "refused")
+                return .failure("\(thisMacName) doesn't take secrets from this Mac. There, turn on Accept Secrets for it in Settings › Remote Mac.")
+            }
+        } else if !mac.level.allowed.contains(envelope.method) {
             record("remote.call", detail: "device=\(mac.name) method=\(envelope.method)", outcome: "refused")
             if let needed = RemoteAccess.needed(for: envelope.method) {
                 return .failure("\(thisMacName) lets this Mac \(mac.level.title.lowercased()) only. To allow this, set it to \(needed.title) there, in Settings › Remote Mac.")
@@ -155,6 +160,29 @@ extension AppModel {
             record("issue.add", product: product, detail: "from=\(mac.name)")
             show("\(mac.name) added \u{201C}\(issue.title)\u{201D} to \(product.name)'s Issues.")
             response = .success("Added \u{201C}\(issue.title)\u{201D} to \(product.name) on \(thisMacName).")
+        case "remote.plan.add":
+            response = remotePlanAdd(p)
+        case "remote.plan.new":
+            response = terminals.quietly { remotePlanNew(p) }
+        case "remote.prompt":
+            // agent.start's own checks, with a title that says where the prompt came from.
+            var forwarded = p
+            forwarded["title"] = .string(p["title"]?.stringValue ?? "Prompt from \(mac.name)")
+            response = dispatchIPC(IPCRequest(method: "agent.start", params: forwarded, source: "remote-mac"))
+        case "remote.agent.send":
+            // Only into the product's running agent, never a shell or another product's terminal.
+            guard let product = p["product"]?.stringValue.flatMap({ portfolio.product(slug: $0) }), !product.isDemo else {
+                response = .failure("No product \"\(p["product"]?.stringValue ?? "")\" on \(thisMacName).")
+                break
+            }
+            guard let session = terminals.sessions(for: product.id).last(where: { $0.isRunning && agentProgram(in: $0) != nil }) else {
+                response = .failure("No agent is running in \(product.name) on \(thisMacName). Start one: \(Brand.cliName) remote prompt \(product.slug) <text>")
+                break
+            }
+            response = dispatchIPC(IPCRequest(method: "terminal.send", params: ["session": .string(session.id.uuidString), "text": p["text"] ?? .null],
+                                              source: "remote-mac"))
+        case RemoteEnvelope.secretsMethod:
+            response = receiveSecrets(p, from: mac)
         case "remote.unpair":
             portfolio.settings.pairedMacs = remainingMacs(without: mac.id)
             show("\(mac.name) unpaired itself from this Mac.")
@@ -172,6 +200,96 @@ extension AppModel {
         save()
         record("remote.call", detail: "device=\(mac.name) method=\(envelope.method)", outcome: response.ok ? "ok" : "failed")
         return response
+    }
+
+    /// A plan written as JSON on the paired Mac, added ready to review here. Nothing is built until it is approved.
+    private func remotePlanAdd(_ p: [String: JSONValue]) -> IPCResponse {
+        guard let product = p["product"]?.stringValue.flatMap({ portfolio.product(slug: $0) }), !product.isDemo else {
+            return .failure("No product \"\(p["product"]?.stringValue ?? "")\" on \(thisMacName).")
+        }
+        guard checkout(for: product) != nil else { return .failure("\(product.name) has no local folder on \(thisMacName).") }
+        guard let text = p["plan"]?.stringValue, text.utf8.count <= 128 * 1024 else { return .failure("Send the plan as JSON, up to 128 KB.") }
+        let agent = p["agent"]?.stringValue.flatMap { AgentCatalog.spec($0) != nil ? $0 : nil }
+        switch PlanInbox.make(json: Data(text.utf8), brief: p["brief"]?.stringValue, agent: agent) {
+        case .failure(let refusal):
+            return .failure("The plan cannot be used yet: " + refusal.problems.joined(separator: " "))
+        case .success(let plan):
+            if let same = PlanInbox.repeated(plan, product: product, queued: []) {
+                return .failure("\(product.name) already has a plan \u{201C}\(same.name)\u{201D} that is not done. Give this one another title.")
+            }
+            do { try PlanInbox.add(plan, to: product, location: store.location) } catch {
+                return .failure("The plan could not be queued: \(error.localizedDescription)")
+            }
+            importPlanInbox()
+            return .success("Added the plan \u{201C}\(plan.name)\u{201D} (\(plan.steps.count) step\(plan.steps.count == 1 ? "" : "s")) to \(product.name) on \(thisMacName), ready to review. "
+                            + "Approve it: \(Brand.cliName) remote plan approve \(product.slug) \(plan.id.uuidString.prefix(8))",
+                            data: .object(["plan": .string(plan.id.uuidString)]))
+        }
+    }
+
+    /// A goal from the paired Mac: an agent here reads the code and writes the plan, as Plan with Agent does.
+    private func remotePlanNew(_ p: [String: JSONValue]) -> IPCResponse {
+        guard let product = p["product"]?.stringValue.flatMap({ portfolio.product(slug: $0) }), !product.isDemo, !product.isArchived else {
+            return .failure("No product \"\(p["product"]?.stringValue ?? "")\" on \(thisMacName).")
+        }
+        guard let checkout = checkout(for: product) else { return .failure("\(product.name) has no local folder on \(thisMacName).") }
+        let goal = (p["goal"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !goal.isEmpty, goal.count <= PlanWorkspace.maxBriefCharacters else { return .failure("Write the goal, up to 250,000 characters.") }
+        let program = p["agent"]?.stringValue.flatMap { AgentCatalog.spec($0) != nil ? $0 : nil }
+        guard let plan = beginPlan(goal, issue: nil, in: product) else { return .failure("The plan could not be started in \(product.name).") }
+        let title = "Plan: " + (plan.name.count > 28 ? String(plan.name.prefix(27)) + "…" : plan.name)
+        guard startSetupAgent(product, checkout: checkout, prompt: FeaturePlans.planPrompt(plan, issue: nil, product: product), title: title,
+                              audit: "plan.start", program: program) != nil else {
+            return .failure("Could not start the agent in \(product.name).")
+        }
+        return .success("\(AgentCatalog.name(program ?? portfolio.agentProgram(for: product))) is writing the plan in \(product.name) on \(thisMacName). "
+                        + "Follow it: \(Brand.cliName) remote open \(product.slug)", data: .object(["plan": .string(plan.id.uuidString)]))
+    }
+
+    /// Secrets a paired Mac sent, written into this Mac's Keychain. Products are matched by slug; names only are kept
+    /// in the audit log.
+    private func receiveSecrets(_ p: [String: JSONValue], from mac: PairedMac) -> IPCResponse {
+        guard let raw = p["items"], let data = try? JSONCoding.encoder(pretty: false).encode(raw),
+              let items = try? JSONCoding.decoder().decode([KeyBundle.Item].self, from: data) else {
+            return .failure("The secrets could not be read.")
+        }
+        let variables = items.filter { $0.variable != nil && $0.connection == nil && !$0.value.isEmpty }
+        guard !variables.isEmpty, variables.count <= 500 else { return .failure("Send between 1 and 500 secrets.") }
+        let plan = KeyBundle.plan(variables, into: portfolio, replace: p["replace"]?.boolValue ?? true) { keychain.exists($0.locator) }
+        var outcome = RemoteSecretSync.Outcome()
+        for (item, action) in plan {
+            let name = item.variable?.key ?? "?"
+            do {
+                switch action {
+                case .fill(let credential):
+                    try keychain.write(item.value, locator: credential.locator)
+                    outcome.stored.append(name)
+                case .addVariable(let variable):
+                    guard let locator = variable.credential?.locator else { continue }
+                    try keychain.write(item.value, locator: locator)
+                    portfolio.variables.append(variable)
+                    outcome.stored.append(name)
+                case .keep: outcome.kept.append(name)
+                case .noPlace(let why): outcome.skipped.append("\(item.name) (\(why))")
+                case .addConnection: outcome.skipped.append(item.name)
+                }
+            } catch {
+                outcome.failed.append(name)
+            }
+        }
+        save()
+        record("remote.secrets.receive", detail: "device=\(mac.name) stored=\(outcome.stored.joined(separator: ",")) kept=\(outcome.kept.count) skipped=\(outcome.skipped.count) failed=\(outcome.failed.count)",
+               outcome: outcome.failed.isEmpty ? "ok" : "partial")
+        show("\(mac.name) sent \(outcome.stored.count) secret\(outcome.stored.count == 1 ? "" : "s") to this Mac's Keychain.")
+        return .success(outcome.summary.replacingOccurrences(of: "Stored", with: "\(thisMacName) stored"), data: JSONValue.fromEncodable(outcome))
+    }
+
+    /// Lets a paired Mac send secrets into this Mac's Keychain, or stops it.
+    func setAcceptsSecrets(_ on: Bool, for mac: PairedMac) {
+        guard let index = portfolio.settings.pairedMacs?.firstIndex(where: { $0.id == mac.id }) else { return }
+        portfolio.settings.pairedMacs?[index].acceptsSecrets = on ? true : nil
+        save()
+        record("remote.secrets.accept", detail: "device=\(mac.name) on=\(on)")
     }
 
     private func pair(_ envelope: RemoteEnvelope) -> IPCResponse {
@@ -398,6 +516,55 @@ extension AppModel {
         else { show(response.error ?? "The remote Mac didn't do it.", isError: true) }
         await refreshRemote()
         return response.ok
+    }
+
+    /// Asks before sending this Mac's Keychain secrets to the paired host: every product's, or the products named.
+    func confirmSendSecrets(products: [String]? = nil) {
+        guard let link = remoteHost else { return show("Pair a remote Mac first in Settings › Remote Mac.", isError: true) }
+        let chosen = RemoteSecretSync.select(portfolio, products: products)
+        guard !chosen.isEmpty else { return show("There are no Keychain secrets to send.") }
+        let names = Array(Set(chosen.map(\.key))).sorted()
+        sheet = .confirm(ConfirmRequest(
+            title: "Send \(chosen.count) Secret\(chosen.count == 1 ? "" : "s") to \(link.hostName)",
+            message: "Each value goes into \(link.hostName)'s Keychain over SSH, for the same products there, so plans on it can use them. "
+                + "A product it doesn't have is skipped. \(link.hostName) must accept secrets from this Mac in its Settings › Remote Mac.",
+            checks: [.init(label: "To", meta: "\(link.hostName) (\(link.alias))", ok: true),
+                     .init(label: "Secrets", meta: names.count > 12 ? names.prefix(12).joined(separator: ", ") + ", and \(names.count - 12) more" : names.joined(separator: ", "), ok: true)],
+            footnote: "Asks for Touch ID. Values replace the ones there. Names only go in the audit log, here and there.",
+            confirmLabel: "Hold to Send",
+            requiresHold: true,
+            action: { [weak self] in Task { await self?.sendSecrets(chosen) } }))
+    }
+
+    /// Reads each value after Touch ID and sends them in one request. Returns the host's summary, or nil on failure.
+    @discardableResult
+    func sendSecrets(_ chosen: [VariableDefinition], replace: Bool = true) async -> String? {
+        guard let link = remoteHost else { return nil }
+        if !Runtime.isAutomated {
+            guard await DeviceOwnerAuthorizer().confirm(reason: "send \(chosen.count) secrets to \(link.hostName)") else {
+                record("remote.secrets.push", detail: "host=\(link.alias) count=\(chosen.count)", outcome: "denied")
+                show("Authentication was cancelled. Nothing was sent.")
+                return nil
+            }
+        }
+        var items: [KeyBundle.Item] = []
+        var unreadable: [String] = []
+        for variable in chosen {
+            guard let credential = variable.credential, let value = try? await credentials.value(for: credential) else {
+                unreadable.append(variable.key)
+                continue
+            }
+            items.append(KeyBundle.item(variable, value: value, in: portfolio))
+        }
+        guard !items.isEmpty else { show("The Keychain would not read any of them.", isError: true); return nil }
+        remoteBusy = true
+        defer { remoteBusy = false }
+        let response = await remoteCall(RemoteEnvelope.secretsMethod, ["items": JSONValue.fromEncodable(items), "replace": .bool(replace)])
+        record("remote.secrets.push", detail: "host=\(link.alias) names=\(items.compactMap(\.variable?.key).joined(separator: ","))", outcome: response.ok ? "ok" : "failed")
+        guard response.ok else { show(response.error ?? "\(link.hostName) didn't take them.", isError: true); return nil }
+        let message = (response.message ?? "Sent.") + (unreadable.isEmpty ? "" : " Left out \(unreadable.count) the Keychain wouldn't read: \(unreadable.joined(separator: ", ")).")
+        show(message)
+        return message
     }
 
     /// Opens a remote product's page, reading the host first when nothing is loaded yet.

@@ -122,6 +122,16 @@ public enum ForgeDeckSkill {
         {"name": "plugin", "plugin": "plugin", "marketplace": "owner/repo", "includes": ["skills", "hooks"]}]}`. Install nothing.
         3. Run `\(tool) skills check <slug>`, then tell the person to press Install in \(Brand.name) › the product › Development › Skills.
 
+        ## The paired Mac (Remote Mac)
+
+        When the person's plans run on another Mac paired in Settings › Remote Mac, drive it from here; the host decides what this Mac may do:
+        - `\(tool) remote status`, `\(tool) remote list`, `\(tool) remote open <slug>`: its products, each plan's tasks, and the running agent's last lines.
+        - `\(tool) remote plan new <slug> "<goal>"`: an agent there writes the plan. `\(tool) remote plan add <slug> <file | ->`: add a plan you wrote.
+        - `\(tool) remote plan approve|start|pause|resume|restart <slug> [<plan-id>] [--auto-continue]`.
+        - `\(tool) remote prompt <slug> "<prompt>"` starts an agent there; `\(tool) remote send <slug> "<text>"` types into its running agent; \
+        `\(tool) remote reply <slug> <answer>` answers its question. Never put a secret value in a prompt.
+        - `\(tool) remote secrets push [<slug>…]` sends this Mac's secrets to the host's Keychain. It asks the person for Touch ID; run it only when they ask.
+
         ## The agents across every product (ForgeMaster)
 
         When the person asks what their agents are doing, what is stuck, or how much usage is left, run `\(tool) agents` or `\(tool) terminal list`: \

@@ -1290,6 +1290,46 @@ enum SelfTest {
         model.update(product.id) { $0.plans = [] }
         model.route = .overview
 
+        // Plans and prompts from the paired Mac.
+        let planJSON = #"{"title": "Selftest remote plan from JSON", "steps": [{"id": "1", "title": "First remote task"}]}"#
+        let added = await model.remoteCall("remote.plan.add", ["product": .string(product.slug), "plan": .string(planJSON)])
+        check("the paired Mac adds a plan, ready to review on the host",
+              added.ok && model.product(product.id)?.plans?.contains { $0.name == "Selftest remote plan from JSON" && $0.phase == .ready } == true,
+              added.error ?? "")
+        let again = await model.remoteCall("remote.plan.add", ["product": .string(product.slug), "plan": .string(planJSON)])
+        check("the same plan twice is refused", !again.ok)
+        let noGoal = await model.remoteCall("remote.plan.new", ["product": .string(product.slug), "goal": .string("  ")])
+        check("a plan with no goal is refused before an agent starts", !noGoal.ok && noGoal.error?.contains("goal") == true, noGoal.error ?? "")
+        let noAgent = await model.remoteCall("remote.agent.send", ["product": .string(product.slug), "text": .string("keep going")])
+        check("a prompt for a running agent needs one running in that product", !noAgent.ok && noAgent.error?.contains("No agent is running") == true,
+              noAgent.error ?? "")
+        let demoPrompt = await model.remoteCall("remote.prompt", ["product": .string(model.products.first { $0.isDemo }?.slug ?? "none"), "prompt": .string("hi")])
+        check("a prompt for a demo product is refused", !demoPrompt.ok)
+        model.setAccess(.addWork, for: mac)
+        let addWorkNew = await model.remoteCall("remote.plan.new", ["product": .string(product.slug), "goal": .string("Selftest goal")])
+        check("Add work can't have an agent draft a plan or take a prompt", !addWorkNew.ok && addWorkNew.error?.contains(RemoteAccess.run.title) == true,
+              addWorkNew.error ?? "")
+        model.setAccess(.run, for: mac)
+        model.update(product.id) { $0.plans = [] }
+
+        // Secrets: refused until the host accepts them from this Mac; then values land in its Keychain, names only in its files.
+        var coolify = VariableDraft()
+        coolify.key = "COOLIFY_TOKEN_SELFTEST"
+        coolify.value = "coolify-selftest-value"
+        coolify.scope = .global
+        coolify.sharedWith = [product.id]
+        _ = model.saveVariable(coolify)
+        let toSend = RemoteSecretSync.select(model.portfolio, products: [product.slug]).filter { $0.key == "COOLIFY_TOKEN_SELFTEST" }
+        let refusedSecrets = await model.sendSecrets(toSend)
+        check("secrets are refused until the host accepts them from this Mac", refusedSecrets == nil && model.toast?.text.contains("Accept Secrets") == true,
+              model.toast?.text ?? "")
+        if let current = model.pairedMacs.first(where: { $0.id == mac.id }) { model.setAcceptsSecrets(true, for: current) }
+        let sentSecrets = await model.sendSecrets(toSend)
+        check("with Accept Secrets on, the host stores what the paired Mac sends", sentSecrets?.contains("stored 1 secret") == true, model.toast?.text ?? "")
+        model.saveNow()
+        let afterSecrets = [model.store.location.portfolioURL, model.store.location.cacheURL].compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined()
+        check("a sent secret's value is not in the saved files", !afterSecrets.contains("coolify-selftest-value"))
+
         let refused = await model.remoteCall("terminal.send", ["product": .string(product.slug), "text": .string("rm -rf /")])
         check("a paired Mac can't call anything outside the allowlist", !refused.ok)
         if let bad = try? JSONCoding.encoder(pretty: false).encode(RemoteEnvelope(device: link.deviceID, token: RemotePairing.makeToken(), method: "remote.products")) {

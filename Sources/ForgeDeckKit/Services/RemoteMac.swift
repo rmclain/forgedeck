@@ -23,6 +23,8 @@ public struct PairedMac: Codable, Hashable, Sendable, Identifiable {
     public var lastSeen: Date?
     /// What the host lets this Mac do. nil: Add work, what pairing allowed before access levels.
     public var access: RemoteAccess?
+    /// The host lets this Mac send it secrets, which go into the host's Keychain. Off unless turned on there.
+    public var acceptsSecrets: Bool?
 
     public init(id: UUID, name: String, tokenHash: String, pairedAt: Date = .now, access: RemoteAccess? = nil) {
         self.id = id
@@ -33,11 +35,13 @@ public struct PairedMac: Codable, Hashable, Sendable, Identifiable {
     }
 
     public var level: RemoteAccess { access ?? .addWork }
+    public var takesSecrets: Bool { acceptsSecrets == true }
 }
 
 /// How much a paired Mac may do on the host, chosen on the host. Each level includes the ones before it. None of them
-/// reads a secret, deletes a plan or product, runs a production or remote-write action, or types into a terminal
-/// beyond answering an agent's question.
+/// reads a secret, deletes a plan or product, runs a production or remote-write action, or types into a shell: Run
+/// plans may start an agent with a prompt and type into a product's running agent, never into another terminal.
+/// Sending secrets to the host is a separate switch on the host (`PairedMac.acceptsSecrets`).
 public enum RemoteAccess: String, Codable, CaseIterable, Sendable, Comparable {
     /// See products, plans, tasks, issues, and what running agents print.
     case view
@@ -57,8 +61,8 @@ public enum RemoteAccess: String, Codable, CaseIterable, Sendable, Comparable {
     public var summary: String {
         switch self {
         case .view: "Sees products, plans, tasks, issues, and what agents print."
-        case .addWork: "Also adds and edits issues and plan steps."
-        case .run: "Also starts, pauses, and restarts plans and tasks, answers waiting agents, and runs approved local actions."
+        case .addWork: "Also adds issues, plans, and plan steps."
+        case .run: "Also starts, pauses, and restarts plans and tasks, has agents draft plans, sends prompts to agents, answers waiting agents, and runs approved local actions."
         }
     }
 
@@ -66,9 +70,10 @@ public enum RemoteAccess: String, Codable, CaseIterable, Sendable, Comparable {
     public var methods: Set<String> {
         switch self {
         case .view: ["remote.hello", "remote.products", "remote.snapshot", "remote.unpair"]
-        case .addWork: ["remote.issue.add", "plan.step.add", "plan.step.edit", "plan.step.move", "plan.step.remove"]
+        case .addWork: ["remote.issue.add", "remote.plan.add", "plan.step.add", "plan.step.edit", "plan.step.move", "plan.step.remove"]
         case .run: ["plan.approve", "plan.start", "plan.start_task", "plan.pause", "plan.resume", "plan.restart", "plan.mark_done",
-                    "plan.set_auto_continue", "plan.send_back", "issue.plan", "issue.done", "terminal.reply", "action.run"]
+                    "plan.set_auto_continue", "plan.send_back", "issue.plan", "issue.done", "terminal.reply", "action.run",
+                    "remote.plan.new", "remote.prompt", "remote.agent.send"]
         }
     }
 
@@ -212,8 +217,10 @@ public struct RemoteEnvelope: Codable, Hashable, Sendable {
 
     /// Pairing asks for this method; every other call must be one of `allowed`.
     public static let pairMethod = "remote.pair"
-    /// Every method any access level allows. The host then checks the calling Mac's own level.
-    public static let allowed: Set<String> = RemoteAccess.run.allowed
+    /// Secrets a paired Mac sends; the host takes them only when it turned that on for the Mac.
+    public static let secretsMethod = "remote.secrets.put"
+    /// Every method any access level allows, and sending secrets. The host then checks the calling Mac's own level.
+    public static let allowed: Set<String> = RemoteAccess.run.allowed.union([secretsMethod])
     /// The most stdin `remote serve` reads.
     public static let maxBytes = 256 * 1024
 }
@@ -437,4 +444,42 @@ public enum RemoteMacSetup {
 
     /// Where the Mac's Remote Login switch is, in System Settings › General › Sharing.
     public static let sharingSettingsURL = "x-apple.systempreferences:com.apple.Sharing-Settings.extension"
+}
+
+/// Secrets sent to the paired host. The sending Mac reads each value from its Keychain after Touch ID and sends it in
+/// the request body over SSH; the host writes it into its own Keychain and keeps names only in its files and audit log.
+/// Products are matched by slug; one the host doesn't have is skipped and named.
+public enum RemoteSecretSync {
+    /// The Keychain secrets to send: every product's (not demo ones), or the products named plus the Global,
+    /// Organization, and Shared secrets they use.
+    public static func select(_ portfolio: Portfolio, products slugs: [String]? = nil) -> [VariableDefinition] {
+        let candidates = KeyBundle.exportable(portfolio).variables
+        guard let slugs, !slugs.isEmpty else { return candidates }
+        let chosen = slugs.compactMap(portfolio.product(slug:))
+        let ids = Set(chosen.map(\.id))
+        return candidates.filter { variable in
+            if let owner = variable.scope.productID { return ids.contains(owner) }
+            return chosen.contains { product in
+                guard variable.isShared(with: product.id) else { return false }
+                if case .organization(let id) = variable.scope { return product.organizationID == id }
+                return true
+            }
+        }
+    }
+
+    public struct Outcome: Codable, Sendable, Equatable {
+        public var stored: [String] = []
+        public var kept: [String] = []
+        public var skipped: [String] = []
+        public var failed: [String] = []
+        public init() {}
+
+        public var summary: String {
+            var parts = ["Stored \(stored.count) secret\(stored.count == 1 ? "" : "s")"]
+            if !kept.isEmpty { parts.append("kept \(kept.count) already set there") }
+            if !skipped.isEmpty { parts.append("skipped \(skipped.count): " + skipped.joined(separator: "; ")) }
+            if !failed.isEmpty { parts.append("the Keychain refused " + failed.joined(separator: ", ")) }
+            return parts.joined(separator: ", ") + "."
+        }
+    }
 }

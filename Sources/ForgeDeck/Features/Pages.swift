@@ -718,6 +718,10 @@ struct SecretsPage: View {
                         Menu("Move Keys") {
                             Button("Export Keys…") { model.sheet = .keys(.export) }
                             Button("Import Keys…") { model.chooseKeysFile() }
+                            if let host = model.remoteHost {
+                                Divider()
+                                Button("Send to \(host.hostName)…") { model.confirmSendSecrets() }
+                            }
                         }
                         .menuStyle(.button).buttonStyle(.kit(.secondary, compact: true)).fixedSize()
                         .help("Seal this Mac's Keychain secrets into a passphrase-protected file, or import one from another \(Brand.name)")

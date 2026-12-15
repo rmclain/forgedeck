@@ -465,10 +465,28 @@ Keep one Mac (a Mac mini, say) running your agents, and see and drive it from an
 | Level | Allows |
 | --- | --- |
 | See only | Products, plans, tasks, issues, and what agents print, with anything that looks like a secret masked |
-| Add work | Also add issues and add, edit, move and remove plan steps |
-| Run plans | Also approve, start, pause and restart plans and tasks, answer a waiting agent, plan or close issues, and run approved local actions |
+| Add work | Also add issues and plans (ready to review), and add, edit, move and remove plan steps |
+| Run plans | Also approve, start, pause and restart plans and tasks, have an agent there draft a plan from a goal, start an agent with a prompt, type into a product's running agent, answer a waiting agent, plan or close issues, and run approved local actions |
 
-No level reads secrets, deletes plans or products, types freely into a terminal, or runs production or remote-write actions. A Mac paired before 0.28.1 has Add work until you change it.
+No level reads secrets, deletes plans or products, types into a shell or a terminal it names, or runs production or remote-write actions. A Mac paired before 0.28.1 has Add work until you change it.
+
+**Send secrets to the host.** So plans on the host can use your secrets, turn on **Accept Secrets** for the sending Mac in the host's Settings › Remote Mac (off by default). Then, on the sending Mac, Secrets Vault › Move Keys › Send to <host>, or `forgedeck remote secrets push [<product>…]`. It asks for Touch ID, reads each value from the Keychain, and sends them over SSH in the request body; the host writes them into its own Keychain for the same products (matched by slug; a product it doesn't have is skipped and named). Values replace the ones there unless you add `--keep`. Shared secrets reach the same products there. The host never sends secrets back, and both audit logs record names only.
+
+**From the command line and MCP.** On the sending Mac, the same things work without the window:
+
+| Command | MCP tool | Does |
+| --- | --- | --- |
+| `forgedeck remote status`, `remote list` | `remote_status` | The host, your access, its products |
+| `forgedeck remote open <product>` | `remote_open_product` | One product: status, each plan with its tasks, the running agent's last lines, issues |
+| `forgedeck remote plan new <product> "<goal>"` | `remote_create_plan` (goal) | An agent on the host reads the code and writes the plan |
+| `forgedeck remote plan add <product> plan.json` | `remote_create_plan` (plan_json) | Adds a plan you wrote, ready to review there |
+| `forgedeck remote plan approve\|start\|pause\|resume\|restart <product> [<plan>] [--auto-continue]` | `remote_control_plan` | Runs the plan there |
+| `forgedeck remote prompt <product> "<prompt>"` | `remote_prompt` (to=new) | Starts an agent in that product there with your prompt |
+| `forgedeck remote send <product> "<text>"`, `remote reply <product> <answer>` | `remote_prompt` (to=running, reply) | Types into that product's running agent, or answers its question |
+| `forgedeck remote issue <product> "<text>"` | `remote_add_issue` | Adds an issue |
+| `forgedeck remote secrets push [<product>…] [--keep]` | `remote_sync_secrets` | Sends secrets, as above |
+
+Any text argument can be `-` to read it from stdin. ForgeDeck needn't be open on the sending Mac; it must be open on the host.
 
 **Use it.** The host appears above Products in the sidebar, collapsible, with each product's plan progress (2/5), a waiting-on-you icon and its status. Click a product for its page, which refreshes every 8 seconds: Now (the task, the agent's last lines, an answer field, Pause, Restart, Mark Task Done or Start Next Task, Continue automatically), Plans (each step with ⋯ to edit, move, mark done or remove, Add Step, Approve and Run), Backlog (add, Plan, Done), and Actions.
 

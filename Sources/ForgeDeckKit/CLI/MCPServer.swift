@@ -221,6 +221,55 @@ public struct ForgeDeckMCPServer: Sendable {
                                               "env": prop("string", "Only secrets delivered in this environment: development, staging, production, preview")],
                                  required: ["product"]),
              readOnly: true, idempotent: true),
+        // The paired Mac (Settings › Remote Mac): the host checks the pairing and what this Mac may do.
+        tool(name: "remote_status",
+             description: "The paired remote Mac (the host that runs plans): its name, what it lets this Mac do, and its products with status, open plans, and issues.",
+             inputSchema: schema(properties: [:]), readOnly: true, idempotent: true),
+        tool(name: "remote_open_product",
+             description: "Open one product on the paired remote Mac: status, what waits on the person, every plan with each task's status, the running agent's last lines (secrets masked), open issues, and actions it may run.",
+             inputSchema: schema(properties: ["product": prop("string", "Product slug or name on the remote Mac")], required: ["product"]),
+             readOnly: true, idempotent: true),
+        tool(name: "remote_create_plan",
+             description: "Create a plan for a product on the paired remote Mac. With goal: an agent there reads the code and writes the plan (needs Run plans access). "
+                 + "With plan_json: a plan you wrote, in the same JSON as submit_plan, added ready to review (needs Add work). Nothing is built until it is approved.",
+             inputSchema: schema(properties: [
+                "product": prop("string", "Product slug on the remote Mac"),
+                "goal": prop("string", "What to build, in plain words. The remote agent plans it."),
+                "plan_json": prop("string", "A finished plan as JSON. Use this or goal."),
+                "brief": prop("string", "With plan_json: the request the plan answers."),
+                "agent": prop("string", "Optional agent: claude, codex, gemini, agy, …"),
+             ], required: ["product"]), readOnly: false),
+        tool(name: "remote_control_plan",
+             description: "Approve, start, pause, resume, or restart a plan on the paired remote Mac (needs Run plans access).",
+             inputSchema: schema(properties: [
+                "product": prop("string", "Product slug on the remote Mac"),
+                "action": prop("string", "What to do", enumValues: ["approve", "start", "pause", "resume", "restart"]),
+                "plan": prop("string", "Plan ID prefix or name. Omit for the product's current plan."),
+                "auto_continue": prop("boolean", "Keep going task after task without waiting (approve/start)."),
+                "agent": prop("string", "Optional agent for the next task."),
+             ], required: ["product", "action"]), readOnly: false),
+        tool(name: "remote_prompt",
+             description: "Proxy a prompt to a product on the paired remote Mac (needs Run plans access). to=new starts an agent there with the prompt; "
+                 + "to=running types it into the product's running agent; to=reply answers the agent waiting on a question. Never send a secret value.",
+             inputSchema: schema(properties: [
+                "product": prop("string", "Product slug on the remote Mac"),
+                "prompt": prop("string", "The prompt, or the answer for to=reply"),
+                "to": prop("string", "Where it goes (default new)", enumValues: ["new", "running", "reply"]),
+                "agent": prop("string", "Optional agent for to=new"),
+                "model": prop("string", "Optional model for to=new"),
+             ], required: ["product", "prompt"]), readOnly: false),
+        tool(name: "remote_add_issue",
+             description: "Add an issue to a product on the paired remote Mac (needs Add work access).",
+             inputSchema: schema(properties: ["product": prop("string", "Product slug on the remote Mac"), "text": prop("string", "The issue: a title line, then details")],
+                                 required: ["product", "text"]), readOnly: false),
+        tool(name: "remote_sync_secrets",
+             description: "Send this Mac's Keychain secrets to the paired remote Mac's Keychain, for the same products there, so its plans can use them. "
+                 + "Values never pass through you. Asks for Touch ID at this Mac, and the remote Mac must accept secrets from this one.",
+             inputSchema: schema(properties: [
+                "products": .object(["type": .string("array"), "items": .object(["type": .string("string")]),
+                                     "description": .string("Product slugs; their secrets and the shared ones they use. Omit for every product.")]),
+                "keep_existing": prop("boolean", "Leave values already set there (default false: replace them)."),
+             ]), readOnly: false),
         tool(name: "list_terminals",
              description: "List live in-app terminals running in ForgeDeck (plan tasks, agent sessions, recipes, shells).",
              inputSchema: schema(properties: ["product": prop("string", "Optional product slug filter")]),
@@ -496,6 +545,74 @@ public struct ForgeDeckMCPServer: Sendable {
             if let env = args["env"]?.stringValue, !env.isEmpty { cliArgs += ["--env", env] }
             let r = await callCLI(cliArgs)
             return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
+
+        case "remote_status":
+            let r = await callCLI(["remote", "list", "--json"])
+            guard r.code == 0 else { return toolError(r.stderr) }
+            let status = await callCLI(["remote", "status"])
+            return toolOK(status.stdout + "\n" + r.stdout)
+
+        case "remote_open_product":
+            guard let slug = args["product"]?.stringValue else { return toolError("Missing product") }
+            let r = await callCLI(["remote", "open", slug, "--json"])
+            return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
+
+        case "remote_create_plan":
+            guard let slug = args["product"]?.stringValue else { return toolError("Missing product") }
+            var cliArgs: [String]
+            var temp: URL?
+            defer { if let temp { try? FileManager.default.removeItem(at: temp) } }
+            if let raw = args["plan_json"]?.stringValue, !raw.isEmpty {
+                let file = FileManager.default.temporaryDirectory.appending(path: "forgedeck-mcp-remote-plan-\(UUID().uuidString).json")
+                do { try Data(raw.utf8).write(to: file) } catch { return toolError("Could not stage plan file: \(error.localizedDescription)") }
+                temp = file
+                cliArgs = ["remote", "plan", "add", slug, file.path]
+                if let brief = args["brief"]?.stringValue, !brief.isEmpty { cliArgs += ["--brief", brief] }
+            } else if let goal = args["goal"]?.stringValue, !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                cliArgs = ["remote", "plan", "new", slug, goal]
+            } else {
+                return toolError("Give goal (the remote agent plans it) or plan_json (a finished plan).")
+            }
+            if let agent = args["agent"]?.stringValue, !agent.isEmpty { cliArgs += ["--agent", agent] }
+            let r = await callCLI(cliArgs)
+            return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
+
+        case "remote_control_plan":
+            guard let slug = args["product"]?.stringValue, let action = args["action"]?.stringValue,
+                  ["approve", "start", "pause", "resume", "restart"].contains(action) else { return toolError("Missing product or action") }
+            var cliArgs = ["remote", "plan", action, slug]
+            if let plan = args["plan"]?.stringValue, !plan.isEmpty { cliArgs.append(plan) }
+            if args["auto_continue"]?.boolValue == true { cliArgs.append("--auto-continue") }
+            if let agent = args["agent"]?.stringValue, !agent.isEmpty { cliArgs += ["--agent", agent] }
+            let r = await callCLI(cliArgs)
+            return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
+
+        case "remote_prompt":
+            guard let slug = args["product"]?.stringValue, let prompt = args["prompt"]?.stringValue,
+                  !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return toolError("Missing product or prompt") }
+            let to = args["to"]?.stringValue ?? "new"
+            var cliArgs: [String]
+            switch to {
+            case "running": cliArgs = ["remote", "send", slug, prompt]
+            case "reply": cliArgs = ["remote", "reply", slug, prompt]
+            default:
+                cliArgs = ["remote", "prompt", slug, prompt]
+                if let agent = args["agent"]?.stringValue, !agent.isEmpty { cliArgs += ["--agent", agent] }
+                if let model = args["model"]?.stringValue, !model.isEmpty { cliArgs += ["--model", model] }
+            }
+            let r = await callCLI(cliArgs)
+            return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
+
+        case "remote_add_issue":
+            guard let slug = args["product"]?.stringValue, let text = args["text"]?.stringValue else { return toolError("Missing product or text") }
+            let r = await callCLI(["remote", "issue", slug, text])
+            return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
+
+        case "remote_sync_secrets":
+            var cliArgs = ["remote", "secrets", "push"] + (args["products"]?.stringArrayValue ?? [])
+            if args["keep_existing"]?.boolValue == true { cliArgs.append("--keep") }
+            let r = await callCLI(cliArgs)
+            return r.code == 0 ? toolOK(r.stdout + (r.stderr.isEmpty ? "" : "\n" + r.stderr)) : toolError(r.stderr)
 
         // Through the CLI, which falls back to the saved logs when the app cannot answer.
         case "list_terminals":

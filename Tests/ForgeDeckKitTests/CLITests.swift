@@ -853,3 +853,109 @@ private struct CLIHarness {
         #expect(harness.spawned.plans.isEmpty)
     }
 }
+
+@Suite struct CLIRemoteMacTests {
+    /// The paired host, answering each request it gets on stdin.
+    final class FakeHost: ProcessRunning, @unchecked Sendable {
+        private let lock = NSLock()
+        private var log: [(request: ProcessRequest, envelope: RemoteEnvelope)] = []
+        let reply: @Sendable (RemoteEnvelope) -> IPCResponse
+        init(reply: @escaping @Sendable (RemoteEnvelope) -> IPCResponse) { self.reply = reply }
+        var calls: [(request: ProcessRequest, envelope: RemoteEnvelope)] { lock.withLock { log } }
+        func run(_ request: ProcessRequest) async throws -> ProcessResult {
+            let envelope = try JSONCoding.decoder().decode(RemoteEnvelope.self, from: request.stdin ?? Data())
+            lock.withLock { log.append((request, envelope)) }
+            let body = try JSONCoding.encoder(pretty: false).encode(reply(envelope))
+            return ProcessResult(exitCode: 0, stdout: String(decoding: body, as: UTF8.self))
+        }
+    }
+
+    static let token = RemotePairing.makeToken()
+
+    fileprivate static func paired(authorizer: any Authorizing = FixedAuthorizer(true), reply: @escaping @Sendable (RemoteEnvelope) -> IPCResponse)
+        throws -> (harness: CLIHarness, cli: CLI, host: FakeHost) {
+        var world = SecretWorld(checkoutPath: NSTemporaryDirectory())
+        let link = RemoteHostLink(alias: "mini.local", deviceID: UUID(), hostName: "Mac mini")
+        world.portfolio.settings.remoteHost = link
+        try world.secrets.write(token, locator: link.tokenLocator)
+        let harness = try CLIHarness(world: world, authorizer: authorizer)
+        let host = FakeHost(reply: reply)
+        var cli = harness.cli
+        cli.remoteClient = RemoteMacClient(runner: host)
+        return (harness, cli, host)
+    }
+
+    @Test func openShowsAProductsPlansTasksAndAgentLines() async throws {
+        let (harness, cli, host) = try Self.paired { _ in
+            var plan = RemotePlan(id: UUID(), name: "Dark mode", phase: "executing",
+                                  steps: [.init(id: "1", title: "Add the toggle", done: true), .init(id: "2", title: "Theme the editor", done: false, status: "Working")])
+            plan.running = true
+            plan.tail = ["Editing Theme.swift"]
+            var product = RemoteProduct(slug: "lumen", name: "Lumen", openIssues: 0, plans: [plan])
+            product.status = "Healthy"
+            return .success(data: JSONValue.fromEncodable(RemoteMacSnapshot(hostName: "Mac mini", access: .run, products: [product])))
+        }
+        defer { harness.cleanUp() }
+        #expect(await cli.run(["remote", "open", "lumen"]) == CLIExit.ok)
+        #expect(harness.captured.stdout.contains("Dark mode") && harness.captured.stdout.contains("Theme the editor  (Working)"))
+        #expect(harness.captured.stdout.contains("Editing Theme.swift"))
+        #expect(await cli.run(["remote", "open", "nope"]) == CLIExit.failure)
+        let call = try #require(host.calls.first)
+        #expect(call.envelope.method == "remote.snapshot" && call.envelope.token == Self.token)
+        #expect(!call.request.arguments.joined(separator: " ").contains(Self.token))
+    }
+
+    @Test func plansAndPromptsGoToTheHostAsTheirOwnRequests() async throws {
+        let (harness, cli, host) = try Self.paired { .success("ok: \($0.method)") }
+        defer { harness.cleanUp() }
+        #expect(await cli.run(["remote", "plan", "new", "lumen", "Add", "dark", "mode", "--agent", "codex"]) == CLIExit.ok)
+        #expect(await cli.run(["remote", "prompt", "lumen", "fix", "the", "build", "--model", "opus"]) == CLIExit.ok)
+        #expect(await cli.run(["remote", "send", "lumen", "also", "run", "the", "tests"]) == CLIExit.ok)
+        #expect(await cli.run(["remote", "plan", "approve", "lumen", "ab12", "--auto-continue"]) == CLIExit.ok)
+        #expect(await cli.run(["remote", "reply", "lumen", "2"]) == CLIExit.ok)
+        let calls = host.calls.map(\.envelope)
+        #expect(calls.map(\.method) == ["remote.plan.new", "remote.prompt", "remote.agent.send", "plan.approve", "terminal.reply"])
+        #expect(calls[0].params?["goal"]?.stringValue == "Add dark mode" && calls[0].params?["agent"]?.stringValue == "codex")
+        #expect(calls[1].params?["prompt"]?.stringValue == "fix the build" && calls[1].params?["model"]?.stringValue == "opus")
+        #expect(calls[3].params?["plan"]?.stringValue == "ab12" && calls[3].params?["autoContinue"]?.boolValue == true)
+        #expect(calls[4].params?["answer"]?.stringValue == "2")
+        // A plan that can't be used is named here, and nothing is sent.
+        let bad = harness.directory.appending(path: "plan.json")
+        try Data("{}".utf8).write(to: bad)
+        #expect(await cli.run(["remote", "plan", "add", "lumen", bad.path]) == CLIExit.failure)
+        #expect(host.calls.count == 5)
+        #expect(await cli.run(["remote", "plan", "new", "lumen", "x", "--agent", "nobody"]) == CLIExit.usage)
+    }
+
+    @Test func secretsPushSendsValuesOnlyInTheRequestBodyAfterTouchID() async throws {
+        let (harness, cli, host) = try Self.paired { envelope in
+            let items = envelope.params?["items"]?.arrayValue?.count ?? 0
+            return .success("Mac mini stored \(items) secrets.")
+        }
+        defer { harness.cleanUp() }
+        #expect(await cli.run(["remote", "secrets", "push"]) == CLIExit.ok)
+        let call = try #require(host.calls.first)
+        #expect(call.envelope.method == RemoteEnvelope.secretsMethod)
+        let body = String(decoding: call.request.stdin ?? Data(), as: UTF8.self)
+        #expect(body.contains(SecretWorld.devMarker), "the value travels in the request body")
+        for marker in SecretWorld.allSecretMarkers {
+            #expect(!call.request.arguments.joined(separator: " ").contains(marker))
+            #expect(!harness.everything.contains(marker))
+            #expect(!harness.auditLog.read().map(\.detail).joined().contains(marker))
+        }
+        #expect(harness.auditLog.read().contains { $0.action == "remote.secrets.push" && $0.detail.contains("API_TOKEN") })
+
+        let (denied, deniedCLI, deniedHost) = try Self.paired(authorizer: FixedAuthorizer(false)) { _ in .success() }
+        defer { denied.cleanUp() }
+        #expect(await deniedCLI.run(["remote", "secrets", "push"]) == CLIExit.denied)
+        #expect(deniedHost.calls.isEmpty)
+    }
+
+    @Test func withoutAPairedMacItSaysWhereToPair() async throws {
+        let harness = try CLIHarness()
+        defer { harness.cleanUp() }
+        #expect(await harness.cli.run(["remote", "status"]) == CLIExit.failure)
+        #expect(harness.captured.stderr.contains("Settings › Remote Mac"))
+        #expect(await harness.cli.run(["remote"]) == CLIExit.usage)
+    }
+}
