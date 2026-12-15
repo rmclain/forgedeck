@@ -9,13 +9,15 @@ extension CLI {
     usage: \(Brand.cliName) remote <command>   (the paired Mac in Settings › Remote Mac)
       status                                   the host, and what it lets this Mac do
       list [--json]                            its products, with status and plans
-      open <product> [--json]                  one product: status, plans and their tasks, the running agent's last lines, issues
+      open <product> [--json]                  one product: status, plans and their tasks, terminals, the running agent's last lines, issues
+      terminals <product> [--lines <n>] [--json]   its terminals there: agents with their last lines, shells by title
       issue <product> <text | ->               add an issue
       plan add <product> <file | -> [--brief <text>] [--agent <name>]   add a plan written as JSON, ready to review there
-      plan new <product> <goal | -> [--agent <name>]   an agent there reads the code and writes the plan
+      plan new <product> <goal | -> [--agent <name>] [--start | --unattended]   an agent there reads the code and writes the plan;
+                                               --start approves and starts it once written, --unattended also runs every task after it
       plan approve|start|pause|resume|restart <product> [<plan>] [--auto-continue] [--agent <name>]
       prompt <product> <text | -> [--agent <name>] [--model <id>] [--title <text>]   start an agent there with this prompt
-      send <product> <text | ->                type into the product's running agent there
+      send <product> <text | -> [--terminal <id>]   type into the product's running agent there, or the one with this id
       reply <product> <answer>                 answer the agent that is waiting on a question
       secrets push [<product>…] [--keep]       send secrets to the host's Keychain (Touch ID; the host must accept them)
       serve                                    run by a paired Mac over SSH, with the request on stdin
@@ -53,6 +55,21 @@ extension CLI {
             if asJSON { io.out(json(product)); return CLIExit.ok }
             printRemote(product, host: snapshot.hostName)
             return CLIExit.ok
+        case "terminals":
+            guard let query = rest.first else { io.err("usage: \(Brand.cliName) remote terminals <product> [--lines <n>] [--json]"); return CLIExit.usage }
+            guard let snapshot = await remoteSnapshot() else { return CLIExit.failure }
+            guard let product = Self.remoteProduct(query, in: snapshot) else {
+                io.err("error: \(snapshot.hostName) has no product \"\(query)\". See \(Brand.cliName) remote list.")
+                return CLIExit.failure
+            }
+            guard let terminals = product.terminals else {
+                io.err("error: \(snapshot.hostName) doesn't list terminals yet. Update \(Brand.name) there.")
+                return CLIExit.failure
+            }
+            if asJSON { io.out(json(terminals)); return CLIExit.ok }
+            if terminals.isEmpty { io.out("No terminals in \(product.name) on \(snapshot.hostName).") }
+            printTerminals(terminals, lines: args.flags["lines"].flatMap(Int.init) ?? RemoteTerminal.maxTail)
+            return CLIExit.ok
         case "issue":
             guard rest.count >= 2, let text = remoteText(Array(rest.dropFirst())) else {
                 io.err("usage: \(Brand.cliName) remote issue <product> <text | ->"); return CLIExit.usage
@@ -70,7 +87,9 @@ extension CLI {
             guard rest.count >= 2, let text = remoteText(Array(rest.dropFirst())) else {
                 io.err("usage: \(Brand.cliName) remote send <product> <text | ->"); return CLIExit.usage
             }
-            return await remoteRun("remote.agent.send", ["product": .string(rest[0]), "text": .string(text)], asJSON: asJSON)
+            var params: [String: JSONValue] = ["product": .string(rest[0]), "text": .string(text)]
+            if let terminal = args.flags["terminal"] { params["terminal"] = .string(terminal) }
+            return await remoteRun("remote.agent.send", params, asJSON: asJSON)
         case "reply":
             guard rest.count >= 2 else { io.err("usage: \(Brand.cliName) remote reply <product> <answer>"); return CLIExit.usage }
             return await remoteRun("terminal.reply", ["product": .string(rest[0]), "answer": .string(rest.dropFirst().joined(separator: " "))], asJSON: asJSON)
@@ -125,9 +144,11 @@ extension CLI {
             return await remoteRun("remote.plan.add", params, asJSON: asJSON)
         case "new":
             guard let goal = remoteText(Array(rest.dropFirst(2))) else {
-                io.err("usage: \(Brand.cliName) remote plan new <product> <goal | -> [--agent <name>]"); return CLIExit.usage
+                io.err("usage: \(Brand.cliName) remote plan new <product> <goal | -> [--agent <name>] [--start | --unattended]"); return CLIExit.usage
             }
             params["goal"] = .string(goal)
+            if args.switches.contains("unattended") { params["start"] = .bool(true); params["autoContinue"] = .bool(true) }
+            else if args.switches.contains("start") { params["start"] = .bool(true) }
             return await remoteRun("remote.plan.new", params, asJSON: asJSON)
         case "approve", "start", "pause", "resume", "restart":
             if let plan = rest.dropFirst(2).first { params["plan"] = .string(plan) }
@@ -162,7 +183,8 @@ extension CLI {
         for plan in product.plans {
             let (done, total) = plan.progress
             let flags = [plan.running == true ? "agent working" : nil, plan.waitingOnYou == true ? "waiting on you" : nil,
-                         plan.autoContinue == true ? "auto-continue" : nil].compactMap { $0 }
+                         plan.autoContinue == true ? "auto-continue" : nil,
+                         plan.startWhenReady == true ? "starts when written" : nil].compactMap { $0 }
             io.out("")
             io.out("Plan \(plan.id.uuidString.prefix(8))  \(plan.name)  [\(plan.phase), \(done) of \(total)\(flags.isEmpty ? "" : ", " + flags.joined(separator: ", "))]")
             if let now = plan.now { io.out("  now: \(now)") }
@@ -172,12 +194,28 @@ extension CLI {
                 for line in tail { io.out("    " + line) }
             }
         }
+        if let terminals = product.terminals, !terminals.isEmpty {
+            io.out("")
+            io.out("Terminals (see their last lines: \(Brand.cliName) remote terminals \(product.slug)):")
+            printTerminals(terminals, lines: 0)
+        }
         if let issues = product.issues, !issues.isEmpty {
             io.out("")
             io.out("Open issues:")
             for issue in issues { io.out("  \(issue.id.prefix(8))  \(issue.title)") }
         }
         if let actions = product.actions, !actions.isEmpty { io.out(""); io.out("Actions it may run: " + actions.joined(separator: ", ")) }
+    }
+
+    private func printTerminals(_ terminals: [RemoteTerminal], lines: Int) {
+        for terminal in terminals {
+            let state = [terminal.running ? "running" : "ended", terminal.waitingOnYou == true ? "waiting on you" : nil].compactMap { $0 }
+            let kind = terminal.agent.map { AgentCatalog.name($0) } ?? "shell"
+            io.out("  \(terminal.id.prefix(8).lowercased())  \(terminal.title)  [\(kind), \(state.joined(separator: ", "))]")
+            if lines > 0, let tail = terminal.tail, !tail.isEmpty {
+                for line in tail.suffix(lines) { io.out("      " + line) }
+            }
+        }
     }
 
     // MARK: The call

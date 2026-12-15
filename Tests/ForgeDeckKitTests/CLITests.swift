@@ -927,6 +927,31 @@ private struct CLIHarness {
         #expect(await cli.run(["remote", "plan", "new", "lumen", "x", "--agent", "nobody"]) == CLIExit.usage)
     }
 
+    @Test func terminalsListAgentsWithTheirLinesAndPromptsCanPickOne() async throws {
+        let agentID = UUID(), shellID = UUID()
+        let (harness, cli, host) = try Self.paired { envelope in
+            guard envelope.method == "remote.snapshot" else { return .success("ok: \(envelope.method)") }
+            var product = RemoteProduct(slug: "lumen", name: "Lumen", openIssues: 0, plans: [])
+            product.terminals = [
+                RemoteTerminal(id: agentID.uuidString, title: "Prompt from MacBook", agent: "claude", running: true, waitingOnYou: true, tail: ["Reading Theme.swift"]),
+                RemoteTerminal(id: shellID.uuidString, title: "zsh", agent: nil, running: true),
+            ]
+            return .success(data: JSONValue.fromEncodable(RemoteMacSnapshot(hostName: "Mac mini", access: .run, products: [product])))
+        }
+        defer { harness.cleanUp() }
+        #expect(await cli.run(["remote", "terminals", "lumen"]) == CLIExit.ok)
+        let out = harness.captured.stdout
+        #expect(out.contains(String(agentID.uuidString.prefix(8)).lowercased()) && out.contains("waiting on you") && out.contains("Reading Theme.swift"))
+        #expect(out.contains("zsh  [shell, running]"))
+        #expect(await cli.run(["remote", "send", "lumen", "keep", "going", "--terminal", "ab12cd34"]) == CLIExit.ok)
+        #expect(await cli.run(["remote", "plan", "new", "lumen", "Dark", "mode", "--unattended"]) == CLIExit.ok)
+        #expect(await cli.run(["remote", "plan", "new", "lumen", "Light", "mode", "--start"]) == CLIExit.ok)
+        let calls = host.calls.map(\.envelope).filter { $0.method != "remote.snapshot" }
+        #expect(calls[0].method == "remote.agent.send" && calls[0].params?["terminal"]?.stringValue == "ab12cd34" && calls[0].params?["text"]?.stringValue == "keep going")
+        #expect(calls[1].params?["start"]?.boolValue == true && calls[1].params?["autoContinue"]?.boolValue == true && calls[1].params?["goal"]?.stringValue == "Dark mode")
+        #expect(calls[2].params?["start"]?.boolValue == true && calls[2].params?["autoContinue"] == nil)
+    }
+
     @Test func secretsPushSendsValuesOnlyInTheRequestBodyAfterTouchID() async throws {
         let (harness, cli, host) = try Self.paired { envelope in
             let items = envelope.params?["items"]?.arrayValue?.count ?? 0

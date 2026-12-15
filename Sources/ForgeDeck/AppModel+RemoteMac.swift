@@ -97,9 +97,20 @@ extension AppModel {
                                            waitingOnYou: running.flatMap { agentStates[$0.session.id]?.state.needsPerson } ?? false,
                                            tail: Array(tail.suffix(RemotePlan.maxTail)))
             }
+            shared.terminals = remoteTerminals(product)
             return shared
         }
         return RemoteMacSnapshot(hostName: thisMacName, access: mac.level, products: products)
+    }
+
+    /// A product's terminals as the paired Mac sees them, newest first: agents with their last lines, shells by title only.
+    func remoteTerminals(_ product: Product) -> [RemoteTerminal] {
+        terminals.sessions(for: product.id).reversed().prefix(RemoteTerminal.maxPerProduct).map { session in
+            let agent = agentProgram(in: session)
+            return RemoteTerminal.shared(id: session.id, title: session.title, agent: agent, running: session.isRunning,
+                                         waitingOnYou: agentStates[session.id]?.state.needsPerson ?? false, startedAt: session.startedAt,
+                                         planID: taskRuns[session.id]?.planID, lines: agent == nil ? [] : TerminalLog.clean(session.text))
+        }
     }
 
     func revokePairedMac(_ mac: PairedMac) {
@@ -175,7 +186,19 @@ extension AppModel {
                 response = .failure("No product \"\(p["product"]?.stringValue ?? "")\" on \(thisMacName).")
                 break
             }
-            guard let session = terminals.sessions(for: product.id).last(where: { $0.isRunning && agentProgram(in: $0) != nil }) else {
+            let agents = terminals.sessions(for: product.id).filter { $0.isRunning && agentProgram(in: $0) != nil }
+            let chosen: TerminalSession?
+            if let wanted = p["terminal"]?.stringValue, !wanted.isEmpty {
+                let shared = agents.map { RemoteTerminal(id: $0.id.uuidString, title: $0.title, agent: agentProgram(in: $0), running: true) }
+                chosen = RemoteTerminal.find(wanted, in: shared).flatMap { found in agents.first { $0.id.uuidString == found.id } }
+                guard chosen != nil else {
+                    response = .failure("No running agent \(wanted) in \(product.name) on \(thisMacName). List them: \(Brand.cliName) remote terminals \(product.slug)")
+                    break
+                }
+            } else {
+                chosen = agents.last
+            }
+            guard let session = chosen else {
                 response = .failure("No agent is running in \(product.name) on \(thisMacName). Start one: \(Brand.cliName) remote prompt \(product.slug) <text>")
                 break
             }
@@ -236,14 +259,23 @@ extension AppModel {
         let goal = (p["goal"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !goal.isEmpty, goal.count <= PlanWorkspace.maxBriefCharacters else { return .failure("Write the goal, up to 250,000 characters.") }
         let program = p["agent"]?.stringValue.flatMap { AgentCatalog.spec($0) != nil ? $0 : nil }
-        guard let plan = beginPlan(goal, issue: nil, in: product) else { return .failure("The plan could not be started in \(product.name).") }
+        guard let begun = beginPlan(goal, issue: nil, in: product) else { return .failure("The plan could not be started in \(product.name).") }
+        // Unattended: approved as it is the moment it's written, and each task starts the next.
+        let unattended = p["autoContinue"]?.boolValue == true
+        let startWhenReady = p["start"]?.boolValue == true || unattended
+        if startWhenReady {
+            updatePlan(begun.id, in: product.id) { $0.startWhenReady = true; $0.autoContinue = unattended ? true : nil }
+        }
+        let plan = self.plan(begun.id, in: product.id) ?? begun
         let title = "Plan: " + (plan.name.count > 28 ? String(plan.name.prefix(27)) + "…" : plan.name)
         guard startSetupAgent(product, checkout: checkout, prompt: FeaturePlans.planPrompt(plan, issue: nil, product: product), title: title,
                               audit: "plan.start", program: program) != nil else {
             return .failure("Could not start the agent in \(product.name).")
         }
+        let then = !startWhenReady ? "" : unattended ? "It starts once it's written and runs task after task unattended. "
+            : "It starts once it's written; each later task waits for you. "
         return .success("\(AgentCatalog.name(program ?? portfolio.agentProgram(for: product))) is writing the plan in \(product.name) on \(thisMacName). "
-                        + "Follow it: \(Brand.cliName) remote open \(product.slug)", data: .object(["plan": .string(plan.id.uuidString)]))
+                        + then + "Follow it: \(Brand.cliName) remote open \(product.slug)", data: .object(["plan": .string(plan.id.uuidString)]))
     }
 
     /// Secrets a paired Mac sent, written into this Mac's Keychain. Products are matched by slug; names only are kept

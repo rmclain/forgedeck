@@ -40,7 +40,7 @@ public struct PairedMac: Codable, Hashable, Sendable, Identifiable {
 
 /// How much a paired Mac may do on the host, chosen on the host. Each level includes the ones before it. None of them
 /// reads a secret, deletes a plan or product, runs a production or remote-write action, or types into a shell: Run
-/// plans may start an agent with a prompt and type into a product's running agent, never into another terminal.
+/// plans may start an agent with a prompt and type into one of a product's running agents, never into a shell.
 /// Sending secrets to the host is a separate switch on the host (`PairedMac.acceptsSecrets`).
 public enum RemoteAccess: String, Codable, CaseIterable, Sendable, Comparable {
     /// See products, plans, tasks, issues, and what running agents print.
@@ -60,9 +60,9 @@ public enum RemoteAccess: String, Codable, CaseIterable, Sendable, Comparable {
 
     public var summary: String {
         switch self {
-        case .view: "Sees products, plans, tasks, issues, and what agents print."
+        case .view: "Sees products, plans, tasks, issues, terminals, and what agents print."
         case .addWork: "Also adds issues, plans, and plan steps."
-        case .run: "Also starts, pauses, and restarts plans and tasks, has agents draft plans, sends prompts to agents, answers waiting agents, and runs approved local actions."
+        case .run: "Also starts, pauses, and restarts plans and tasks, has agents draft plans and run them unattended, sends prompts to agents, answers waiting agents, and runs approved local actions."
         }
     }
 
@@ -240,6 +240,8 @@ public struct RemoteProduct: Codable, Hashable, Sendable, Identifiable {
     public var actions: [String]?
     /// The host's own name for this product's group in its sidebar.
     public var group: String?
+    /// The product's terminals on the host, newest first. Filled by remote.snapshot from a host on 0.30 or later.
+    public var terminals: [RemoteTerminal]?
 
     public init(slug: String, name: String, openIssues: Int, plans: [RemotePlan]) {
         self.slug = slug
@@ -257,6 +259,50 @@ public struct RemoteProduct: Codable, Hashable, Sendable, Identifiable {
     public var activePlan: RemotePlan? {
         let running = plans.filter { $0.phase == "executing" }
         return running.first { $0.running == true } ?? running.first
+    }
+}
+
+/// One of a product's terminals on the host. An agent's terminal carries its last lines, masked for anything shaped
+/// like a secret; a shell's carries only its title, since what a shell prints is not the paired Mac's to read.
+public struct RemoteTerminal: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    /// The agent's program (`claude`, `codex`, ...), nil for a shell or a command.
+    public var agent: String?
+    public var running: Bool
+    public var waitingOnYou: Bool?
+    public var startedAt: Date?
+    /// The plan whose task runs in it.
+    public var planID: UUID?
+    public var tail: [String]?
+
+    public init(id: String, title: String, agent: String?, running: Bool, waitingOnYou: Bool? = nil, startedAt: Date? = nil,
+                planID: UUID? = nil, tail: [String]? = nil) {
+        self.id = id; self.title = title; self.agent = agent; self.running = running; self.waitingOnYou = waitingOnYou
+        self.startedAt = startedAt; self.planID = planID; self.tail = tail
+    }
+
+    public static let maxTail = 14
+    /// The most terminals a snapshot lists per product.
+    public static let maxPerProduct = 12
+
+    /// A terminal as the paired Mac sees it: an agent's last lines masked, a shell's not sent.
+    public static func shared(id: UUID, title: String, agent: String?, running: Bool, waitingOnYou: Bool, startedAt: Date,
+                              planID: UUID?, lines: [String]) -> RemoteTerminal {
+        let redactor = Redactor()
+        let tail = agent == nil ? nil : lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.suffix(maxTail)
+            .map { redactor.redact(String($0.prefix(240))) }
+        return RemoteTerminal(id: id.uuidString, title: redactor.redact(String(title.prefix(80))), agent: agent, running: running,
+                              waitingOnYou: waitingOnYou ? true : nil, startedAt: startedAt, planID: planID,
+                              tail: tail.flatMap { $0.isEmpty ? nil : Array($0) })
+    }
+
+    /// The terminal a short or full id names, among a product's.
+    public static func find(_ id: String, in terminals: [RemoteTerminal]) -> RemoteTerminal? {
+        let wanted = id.lowercased()
+        guard wanted.count >= 4 else { return nil }
+        let matches = terminals.filter { $0.id.lowercased().hasPrefix(wanted) }
+        return matches.count == 1 ? matches[0] : nil
     }
 }
 
@@ -294,6 +340,8 @@ public struct RemotePlan: Codable, Hashable, Sendable, Identifiable {
     public var running: Bool?
     public var waitingOnYou: Bool?
     public var autoContinue: Bool?
+    /// Still being written, and starts on its own once it is ready.
+    public var startWhenReady: Bool?
     /// The last lines the running task's terminal printed, with secrets masked.
     public var tail: [String]?
     public var finishedAt: Date?
@@ -311,6 +359,10 @@ public struct RemotePlan: Codable, Hashable, Sendable, Identifiable {
     }
 
     public var progress: (done: Int, total: Int) { (steps.filter(\.done).count, steps.count) }
+
+    public init(id: UUID, name: String, phase: String, steps: [Step]) {
+        self.id = id; self.name = name; self.phase = phase; self.steps = steps
+    }
 
     public static let maxTail = 8
 
@@ -335,6 +387,7 @@ public struct RemotePlan: Codable, Hashable, Sendable, Identifiable {
         made.running = running
         made.waitingOnYou = waitingOnYou
         made.autoContinue = plan.autoContinue
+        made.startWhenReady = plan.phase == .planning && plan.startWhenReady == true ? true : nil
         made.tail = tail.isEmpty ? nil : tail.suffix(maxTail).map { redactor.redact(String($0.prefix(240))) }
         made.finishedAt = plan.phase == .done ? plan.finishedAt : nil
         return made

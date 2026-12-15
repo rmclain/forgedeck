@@ -234,3 +234,48 @@ import Testing
         #expect(RemoteSecretSync.select(portfolio, products: ["site"]).map(\.key).sorted() == ["GLOBAL_KEY", "SITE_KEY"])
     }
 }
+
+@Suite struct RemoteTerminalsAndUnattendedPlansTests {
+    @Test func anAgentsLinesAreSharedMaskedAndAShellsAreNot() {
+        let secret = "ghp_" + String(repeating: "a1B2", count: 9)
+        let agent = RemoteTerminal.shared(id: UUID(), title: "Prompt from MacBook", agent: "claude", running: true, waitingOnYou: true,
+                                          startedAt: .now, planID: nil, lines: ["", "token \(secret)", "Editing Theme.swift"])
+        #expect(agent.tail?.count == 2 && agent.tail?.last == "Editing Theme.swift")
+        #expect(agent.tail?.contains { $0.contains(secret) } == false)
+        #expect(agent.waitingOnYou == true)
+        let shell = RemoteTerminal.shared(id: UUID(), title: "zsh", agent: nil, running: true, waitingOnYou: false, startedAt: .now,
+                                          planID: nil, lines: ["export API_KEY=abc"])
+        #expect(shell.tail == nil && shell.waitingOnYou == nil)
+        let many = RemoteTerminal.shared(id: UUID(), title: "Long", agent: "codex", running: true, waitingOnYou: false, startedAt: .now,
+                                         planID: nil, lines: (1...40).map { "line \($0)" })
+        #expect(many.tail?.count == RemoteTerminal.maxTail && many.tail?.last == "line 40")
+    }
+
+    @Test func aTerminalIsFoundByAnUnambiguousPrefix() {
+        let a = RemoteTerminal(id: "AB12CD34-0000-0000-0000-000000000001", title: "a", agent: "claude", running: true)
+        let b = RemoteTerminal(id: "AB12EF56-0000-0000-0000-000000000002", title: "b", agent: "claude", running: true)
+        #expect(RemoteTerminal.find("ab12cd34", in: [a, b])?.title == "a")
+        #expect(RemoteTerminal.find("ab12", in: [a, b]) == nil, "two match")
+        #expect(RemoteTerminal.find("ab1", in: [a, b]) == nil, "too short")
+    }
+
+    @Test func onlyAPlanAskedToStartOnReadyStartsAndNeverOneHeldOrEmpty() {
+        var asked = FeaturePlan(request: "dark mode")
+        asked.phase = .ready
+        asked.steps = [.init(id: "1", title: "Toggle")]
+        asked.startWhenReady = true
+        var plain = asked
+        plain.id = UUID(); plain.startWhenReady = nil
+        var held = asked
+        held.id = UUID(); held.waitingForSkills = true
+        var empty = asked
+        empty.id = UUID(); empty.steps = []
+        #expect(FeaturePlans.toStartOnReady([asked, plain, held, empty]).map(\.id) == [asked.id])
+        var planning = asked
+        planning.phase = .planning
+        planning.autoContinue = true
+        let shared = RemotePlan.detailed(planning, status: { _ in ("Not started", .muted) }, now: nil, running: false, waitingOnYou: false, tail: [])
+        #expect(shared.startWhenReady == true && shared.autoContinue == true)
+        #expect(RemotePlan.detailed(asked, status: { _ in ("Not started", .muted) }, now: nil, running: false, waitingOnYou: false, tail: []).startWhenReady == nil)
+    }
+}
