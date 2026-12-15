@@ -11,6 +11,8 @@ public struct ProcessRequest: Sendable {
     public var environment: [String: String]?
     public var timeout: TimeInterval
     public var stdin: Data?
+    /// A file read as stdin instead of `stdin`, streamed so a large file never sits in memory.
+    public var stdinFile: URL?
     /// Output past this many bytes is dropped and `truncated` is set.
     public var maxOutputBytes: Int
 
@@ -76,8 +78,13 @@ public struct SystemProcessRunner: ProcessRunning {
         let out = Pipe(), err = Pipe()
         process.standardOutput = out
         process.standardError = err
-        let input: Pipe? = request.stdin == nil ? nil : Pipe()
-        process.standardInput = input ?? FileHandle.nullDevice
+        let input: Pipe? = request.stdin == nil || request.stdinFile != nil ? nil : Pipe()
+        if let file = request.stdinFile {
+            guard let handle = try? FileHandle(forReadingFrom: file) else { throw ProcessError.launchFailed("cannot read \(file.lastPathComponent)") }
+            process.standardInput = handle
+        } else {
+            process.standardInput = input ?? FileHandle.nullDevice
+        }
 
         let box = OutputBox(limit: request.maxOutputBytes)
         // Never `availableData` here: it raises an Objective-C exception (a crash) when the read fails, and the

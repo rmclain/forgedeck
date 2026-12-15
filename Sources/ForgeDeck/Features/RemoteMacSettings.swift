@@ -65,7 +65,7 @@ struct RemoteMacSettingsView: View {
                 let setup = model.remoteSetup
                 LabeledContent("Other Mac") {
                     HStack {
-                        TextField("", text: $alias, prompt: Text("mini.local")).frame(width: 180) // grid: ok field width
+                        TextField("", text: $alias, prompt: Text("other-mac.local")).frame(width: 180) // grid: ok field width
                             .onSubmit { Task { await model.checkSendSetup(alias: alias) } }
                         if !hosts.isEmpty {
                             Menu("SSH Hosts") { ForEach(hosts, id: \.self) { host in Button(host) { alias = host; Task { await model.checkSendSetup(alias: host) } } } }.fixedSize()
@@ -95,7 +95,7 @@ struct RemoteMacSettingsView: View {
                 }
             }
         } header: { Text("Send work to another Mac") } footer: {
-            Text("For an always-on Mac that runs your plans. From this Mac, Issue Notes and Remote Plans add issues and plan steps there. First set up the other Mac under Let other Macs send work here, on that Mac. Then: make an SSH key, connect once (compare the fingerprint with the one the other Mac shows), and pair with its code. This Mac's token stays in the Keychain; the other Mac keeps only its hash.")
+            Text("Offload work to any other Mac you own: run plans and agents there, send it prompts, issues, secrets, and whole projects, and follow its terminals from this Mac. First set up the other Mac under Let other Macs send work here, on that Mac. Then: make an SSH key, connect once (compare the fingerprint with the one the other Mac shows), and pair with its code. This Mac's token stays in the Keychain; the other Mac keeps only its hash.")
         }
     }
 
@@ -164,7 +164,7 @@ struct RemoteMacSettingsView: View {
                 }
             }
         } header: { Text("Let other Macs send work here") } footer: {
-            Text("You choose what each paired Mac may do. See only: products, plans, tasks, issues, and what agents print. Add work: also add and edit issues and plan steps. Run plans: also start, pause, and restart plans and tasks, answer a waiting agent, and run approved local actions. Run plans also has agents draft plans and sends prompts to a product's agent. No level reads secrets, deletes plans or products, runs production or remote-write actions, or types into a shell. Accept Secrets lets that Mac send secrets into this Mac's Keychain; it never reads them back. Each request arrives over SSH as you and is in the audit log.")
+            Text("You choose what each paired Mac may do. See only: products, plans, tasks, issues, and what agents print. Add work: also add and edit issues and plan steps. Run plans: also start, pause, and restart plans and tasks, answer a waiting agent, and run approved local actions. Run plans also has agents draft plans and run them unattended, sends prompts to a product's agents, and receives projects that Mac transfers here. No level reads secrets, deletes plans or products, runs production or remote-write actions, or types into a shell. Accept Secrets lets that Mac send secrets into this Mac's Keychain; it never reads them back. Each request arrives over SSH as you and is in the audit log.")
         }
     }
 }

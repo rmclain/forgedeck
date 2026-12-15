@@ -2,7 +2,8 @@ import Foundation
 
 // SSH, through the system client. ForgeDeck never reads or stores a private key:
 // the user's ~/.ssh/config and SSH agent stay in charge. Host keys are always checked.
-// The only remote commands are the fixed ones in SSHProbeCommand.catalog, plus SSHProbeCommand.forgeDeckRemote.
+// The only remote commands are the fixed ones in SSHProbeCommand.catalog, plus SSHProbeCommand.forgeDeckRemote and
+// SSHProbeCommand.forgeDeckReceive.
 
 public struct SSHConfigHost: Sendable, Hashable, Identifiable {
     public var id: String { alias }
@@ -77,6 +78,9 @@ public struct SSHProbeCommand: Sendable, Hashable, Identifiable {
     /// Not a probe, so it is not in `catalog` and no host page offers it.
     public static let forgeDeckRemote = SSHProbeCommand(id: "forgedeck-remote", title: "ForgeDeck on a paired Mac",
                                                         remote: "~/.local/bin/forgedeck remote serve")
+    /// Transfer to Remote Mac: one part of a project (a header line, then its bytes) on stdin. Fixed text as well.
+    public static let forgeDeckReceive = SSHProbeCommand(id: "forgedeck-receive", title: "ForgeDeck receiving a project",
+                                                         remote: "~/.local/bin/forgedeck remote receive")
 
     /// Reading a release file is the one command with a user-supplied part: the path,
     /// limited to plain path characters and quoted.

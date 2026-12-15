@@ -449,9 +449,9 @@ When an agent in one of ForgeDeck's terminals stops to ask something (a permissi
 
 Production actions and remote writes still wait for you at the Mac.
 
-## Remote Mac: run plans on another Mac
+## Remote Mac: offload work to another Mac
 
-Keep one Mac (a Mac mini, say) running your agents, and see and drive it from another (your MacBook). The two talk over SSH; nothing goes through a server.
+Offload work to any other Mac you own: a desktop that stays on, a second laptop, whichever has the time, the power or the tools. Run plans and agents there, send it prompts, secrets and whole projects, and follow it from the Mac in front of you. Either Mac can be either role; the one doing the work is the host. The two talk over SSH; nothing goes through a server.
 
 **Set up.** Settings › Remote Mac lists the steps on each Mac with a live check:
 
@@ -466,11 +466,13 @@ Keep one Mac (a Mac mini, say) running your agents, and see and drive it from an
 | --- | --- |
 | See only | Products, plans, tasks, issues, terminals, and what agents print, with anything that looks like a secret masked (a shell's output is never sent) |
 | Add work | Also add issues and plans (ready to review), and add, edit, move and remove plan steps |
-| Run plans | Also approve, start, pause and restart plans and tasks, have an agent there draft a plan from a goal and start it (unattended if you choose), start an agent with a prompt, type into a product's running agent, answer a waiting agent, plan or close issues, and run approved local actions |
+| Run plans | Also receive projects transferred from that Mac, approve, start, pause and restart plans and tasks, have an agent there draft a plan from a goal and start it (unattended if you choose), start an agent with a prompt, type into a product's running agent, answer a waiting agent, plan or close issues, and run approved local actions |
 
 No level reads secrets, deletes plans or products, types into a shell, or runs production or remote-write actions. A Mac paired before 0.28.1 has Add work until you change it.
 
 **Send secrets to the host.** So plans on the host can use your secrets, turn on **Accept Secrets** for the sending Mac in the host's Settings › Remote Mac (off by default). Then, on the sending Mac, Secrets Vault › Move Keys › Send to <host>, or `forgedeck remote secrets push [<product>…]`. It asks for Touch ID, reads each value from the Keychain, and sends them over SSH in the request body; the host writes them into its own Keychain for the same products (matched by slug; a product it doesn't have is skipped and named). Values replace the ones there unless you add `--keep`. Shared secrets reach the same products there. The host never sends secrets back, and both audit logs record names only.
+
+**Transfer a project to the other Mac.** Right-click a product › **Transfer to <host>…** (or `forgedeck remote transfer <product>`). ForgeDeck lists what goes and what stays, then asks you to press and hold. It copies each code folder with its git history and uncommitted work, and the product's ForgeDeck record (plans, issues, actions, environments), into the other Mac's projects folder (a free name: `app`, else `app-2`). Left out: folders a build makes again (`node_modules`, `.build`, `DerivedData`, `.next`, `.venv`, …), `.env` files (templates such as `.env.example` go; add `--include-env` on the command line to send them), and git worktrees, whose branches travel with the main folder. Each folder is packed with `tar`, sent over SSH to `forgedeck remote receive` with a one-time ticket from the other Mac, checked byte for byte (SHA-256) and unpacked with tar's guards before it moves into place. The other Mac refuses a product it already has. The copy on this Mac stays as it is; when it's in, ForgeDeck offers to send the product's secrets (Touch ID). It needs Run plans on the other Mac.
 
 **From the command line and MCP.** On the sending Mac, the same things work without the window:
 
@@ -486,6 +488,7 @@ No level reads secrets, deletes plans or products, types into a shell, or runs p
 | `forgedeck remote send <product> "<text>" [--terminal <id>]`, `remote reply <product> <answer>` | `remote_prompt` (to=running, terminal; reply) | Types into that product's running agent (or the one with this id), or answers its question |
 | `forgedeck remote issue <product> "<text>"` | `remote_add_issue` | Adds an issue |
 | `forgedeck remote secrets push [<product>…] [--keep]` | `remote_sync_secrets` | Sends secrets, as above |
+| `forgedeck remote transfer <product> [--include-env]` | `remote_transfer_product` | Copies a product's code folders and record to the other Mac, as above |
 
 Any text argument can be `-` to read it from stdin. ForgeDeck needn't be open on the sending Mac; it must be open on the host.
 

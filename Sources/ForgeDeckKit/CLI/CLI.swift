@@ -158,6 +158,7 @@ public struct CLI: Sendable {
       \(Brand.cliName) remote plan add|new|approve|start|pause|resume|restart <product> …   (plans there; plan new --unattended writes and runs one)
       \(Brand.cliName) remote prompt|send|reply <product> <text> [--terminal <id>]   (start an agent there, type into a running agent, answer it)
       \(Brand.cliName) remote issue <product> <text>   remote secrets push [<product>…] [--keep]   (Touch ID; the host must accept secrets)
+      \(Brand.cliName) remote transfer <product> [--include-env]   (copy a product's code folders and record to the paired Mac)
       \(Brand.cliName) remote serve  (Remote Mac: run by a paired Mac over SSH with one request on stdin; this app checks the pairing)
       \(Brand.cliName) help | version
 

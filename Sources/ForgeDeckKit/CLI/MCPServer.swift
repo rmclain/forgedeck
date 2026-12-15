@@ -278,6 +278,11 @@ public struct ForgeDeckMCPServer: Sendable {
                                      "description": .string("Product slugs; their secrets and the shared ones they use. Omit for every product.")]),
                 "keep_existing": prop("boolean", "Leave values already set there (default false: replace them)."),
              ]), readOnly: false),
+        tool(name: "remote_transfer_product",
+             description: "Copy a product from this Mac to the paired remote Mac so work on it can continue there: its code folders (with git history and uncommitted work; "
+                 + "node_modules, build folders and .env files left out) and its ForgeDeck record (plans, issues, actions). This Mac's copy is unchanged. "
+                 + "Needs Run plans access there. Run it only when the person asks to move or transfer a project.",
+             inputSchema: schema(properties: ["product": prop("string", "Product slug on this Mac")], required: ["product"]), readOnly: false),
         tool(name: "list_terminals",
              description: "List live in-app terminals running in ForgeDeck (plan tasks, agent sessions, recipes, shells).",
              inputSchema: schema(properties: ["product": prop("string", "Optional product slug filter")]),
@@ -624,6 +629,11 @@ public struct ForgeDeckMCPServer: Sendable {
             guard let slug = args["product"]?.stringValue, let text = args["text"]?.stringValue else { return toolError("Missing product or text") }
             let r = await callCLI(["remote", "issue", slug, text])
             return r.code == 0 ? toolOK(r.stdout) : toolError(r.stderr)
+
+        case "remote_transfer_product":
+            guard let slug = args["product"]?.stringValue else { return toolError("Missing product") }
+            let r = await callCLI(["remote", "transfer", slug])
+            return r.code == 0 ? toolOK(r.stdout + (r.stderr.isEmpty ? "" : "\n" + r.stderr)) : toolError(r.stderr)
 
         case "remote_sync_secrets":
             var cliArgs = ["remote", "secrets", "push"] + (args["products"]?.stringArrayValue ?? [])

@@ -1,12 +1,12 @@
 import Foundation
 
-// `forgedeck remote …` on the Mac you test on: everything goes to the paired host over SSH with this Mac's token,
+// `forgedeck remote …` on the Mac you send work from: everything goes to the paired Mac over SSH with this Mac's token,
 // and the host checks the pairing and what this Mac may do. Nothing here needs ForgeDeck open on this Mac: the CLI
 // reads the host link from portfolio.json and the token from the Keychain.
 
 extension CLI {
     static let remoteUsage = """
-    usage: \(Brand.cliName) remote <command>   (the paired Mac in Settings › Remote Mac)
+    usage: \(Brand.cliName) remote <command>   (the Mac you offload work to, paired in Settings › Remote Mac)
       status                                   the host, and what it lets this Mac do
       list [--json]                            its products, with status and plans
       open <product> [--json]                  one product: status, plans and their tasks, terminals, the running agent's last lines, issues
@@ -20,7 +20,9 @@ extension CLI {
       send <product> <text | -> [--terminal <id>]   type into the product's running agent there, or the one with this id
       reply <product> <answer>                 answer the agent that is waiting on a question
       secrets push [<product>…] [--keep]       send secrets to the host's Keychain (Touch ID; the host must accept them)
+      transfer <product> [--include-env] [--json]   copy a product here (its code folders and record) to the paired Mac
       serve                                    run by a paired Mac over SSH, with the request on stdin
+      receive                                  run by a paired Mac over SSH, with one part of a transferred project on stdin
     """
 
     func remoteMac(_ args: Arguments) async -> Int32 {
@@ -30,6 +32,10 @@ extension CLI {
         let asJSON = args.switches.contains("json")
         switch sub {
         case "serve": return remoteServe()
+        case "receive": return await remoteReceive()
+        case "transfer":
+            guard let slug = rest.first else { io.err("usage: \(Brand.cliName) remote transfer <product> [--include-env] [--json]"); return CLIExit.usage }
+            return await remoteTransfer(slug, includeEnv: args.switches.contains("include-env"), asJSON: asJSON)
         case "status":
             guard let snapshot = await remoteSnapshot() else { return CLIExit.failure }
             if asJSON { io.out(json(snapshot)); return CLIExit.ok }
@@ -111,6 +117,57 @@ extension CLI {
         }
         io.out(json(response))
         return response.ok ? CLIExit.ok : CLIExit.failure
+    }
+
+    /// `forgedeck remote receive`: one part of a project another Mac transfers here, on stdin. The running app checks
+    /// the pairing and the ticket and says where the part goes; this keeps exactly the bytes announced.
+    private func remoteReceive() async -> Int32 {
+        let location = store.location
+        let response = await ProjectTransfer.receive(FileHandle.standardInput, runner: SystemProcessRunner()) { request in
+            RemoteIPC.call(request, location: location, timeoutSeconds: 60)
+        }
+        io.out(json(response))
+        return response.ok ? CLIExit.ok : CLIExit.failure
+    }
+
+    /// `forgedeck remote transfer <product>`: packs the product's code folders here and sends them, with its record,
+    /// to the paired Mac. This Mac's copy is not changed.
+    private func remoteTransfer(_ query: String, includeEnv: Bool, asJSON: Bool) async -> Int32 {
+        guard let portfolio = loadPortfolio() else { return CLIExit.failure }
+        guard let link = portfolio.settings.remoteHost else {
+            io.err("error: no remote Mac is paired. Pair one in \(Brand.name) › Settings › Remote Mac.")
+            return CLIExit.failure
+        }
+        guard let product = portfolio.product(slug: query) ?? portfolio.products.first(where: { $0.name.lowercased() == query.lowercased() }) else {
+            io.err("error: no product \"\(query)\" here. See \(Brand.cliName) list.")
+            return CLIExit.failure
+        }
+        guard let token = try? exec.credentials.keychain.read(link.tokenLocator) else {
+            io.err("error: this Mac's token for \(link.hostName) is missing from the Keychain. Pair again in Settings › Remote Mac.")
+            return CLIExit.failure
+        }
+        let prepared: ProjectTransfer.Prepared
+        do { prepared = try ProjectTransfer.prepare(product, includeEnv: includeEnv) } catch {
+            io.err("error: \(error)")
+            return CLIExit.failure
+        }
+        let size = ByteCountFormatter.string(fromByteCount: prepared.bytes, countStyle: .file)
+        io.err("Transferring \(product.name) to \(link.hostName): \(prepared.folders.count) folder\(prepared.folders.count == 1 ? "" : "s"), \(prepared.files) files, \(size).")
+        if prepared.skippedFolders > 0 { io.err("Leaving out \(prepared.skippedFolders) folder\(prepared.skippedFolders == 1 ? "" : "s") a build makes again (node_modules, .build, …).") }
+        if !prepared.skippedEnvFiles.isEmpty {
+            io.err("Leaving out .env files: \(prepared.skippedEnvFiles.joined(separator: ", ")). Send secrets with \(Brand.cliName) remote secrets push \(product.slug), or pass --include-env.")
+        }
+        for (name, why) in prepared.leftOut { io.err("Leaving out \(name): \(why).") }
+        let err = io.err
+        let response = await ProjectTransfer.Sender(runner: remoteClient.runner, client: remoteClient)
+            .send(prepared, to: link, token: token, from: Host.current().localizedName ?? "another Mac") { line in err(line) }
+        exec.audit.record(AuditEvent(actor: "cli", action: "remote.transfer", product: product.slug,
+                                     detail: "host=\(link.alias) folders=\(prepared.folders.count) files=\(prepared.files) env=\(includeEnv)",
+                                     outcome: response.ok ? "ok" : "failed"))
+        if asJSON { io.out(json(response)); return response.ok ? CLIExit.ok : CLIExit.failure }
+        guard response.ok else { io.err("error: \(response.error ?? "\(link.hostName) refused it.")"); return CLIExit.failure }
+        io.out(response.message ?? "Transferred.")
+        return CLIExit.ok
     }
 
     private func remotePlan(_ rest: [String], args: Arguments, asJSON: Bool) async -> Int32 {

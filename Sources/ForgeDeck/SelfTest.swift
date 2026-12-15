@@ -1386,6 +1386,62 @@ enum SelfTest {
         let afterSecrets = [model.store.location.portfolioURL, model.store.location.cacheURL].compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined()
         check("a sent secret's value is not in the saved files", !afterSecrets.contains("coolify-selftest-value"))
 
+        // Transfer to Remote Mac: a product's folder, packed here and unpacked there, with its record.
+        let source = root.appending(path: "selftest-transfer")
+        let fm = FileManager.default
+        for (path, text) in [("README.md", "# Transfer"), ("src/app.js", "console.log(1)"), ("node_modules/left/index.js", "x"),
+                             (".env", "API_KEY=selftest-env-secret"), (".env.example", "API_KEY="), ("empty/.keep", "")] {
+            let file = source.appending(path: path)
+            try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? Data(text.utf8).write(to: file)
+        }
+        try? fm.createSymbolicLink(atPath: source.appending(path: "readme-link").path, withDestinationPath: "README.md")
+        var moving = Product(name: "Selftest Transfer")
+        moving.slug = Slug.unique("selftest-transfer", taken: Set(model.portfolio.products.map(\.slug)))
+        var checkout = LocalCheckout()
+        checkout.name = "selftest-transfer"
+        checkout.path = source.path
+        moving.checkouts = [checkout]
+        moving.issues = ProductIssues.make(from: "Carry this issue").map { [$0] }
+        model.portfolio.products.append(moving)
+        if let prepared = try? ProjectTransfer.prepare(moving) {
+            let entries = Set(prepared.folders.first?.scan.entries ?? [])
+            check("a transfer leaves out node_modules and .env but keeps .env.example and empty folders",
+                  !entries.contains { $0.contains("node_modules") } && !entries.contains("selftest-transfer/.env")
+                    && entries.contains("selftest-transfer/.env.example") && entries.contains("selftest-transfer/empty")
+                    && prepared.skippedEnvFiles == [".env"], "\(entries.sorted())")
+            await model.transfer(prepared)
+            check("a product the other Mac already has is not transferred over it", model.toast?.text.contains("already has") == true, model.toast?.text ?? "")
+            // As on another Mac: the product isn't there yet. Its projects folder is a temporary one.
+            let destination = root.appending(path: "selftest-destination")
+            try? fm.createDirectory(at: destination, withIntermediateDirectories: true)
+            let savedParent = UserDefaults.standard.string(forKey: "genesis.parent")
+            UserDefaults.standard.set(destination.path, forKey: "genesis.parent")
+            model.portfolio.products.removeAll { $0.id == moving.id }
+            await model.transfer(prepared)
+            if let savedParent { UserDefaults.standard.set(savedParent, forKey: "genesis.parent") } else { UserDefaults.standard.removeObject(forKey: "genesis.parent") }
+            let landed = model.product(moving.id)
+            let folder = destination.appending(path: "selftest-transfer")
+            check("a transferred product lands under the other Mac's projects folder with its record",
+                  landed?.checkouts.first?.path == folder.path && landed?.issues?.first?.title == "Carry this issue", model.toast?.text ?? "")
+            check("its files arrive, with symlinks as links and empty folders kept",
+                  fm.fileExists(atPath: folder.appending(path: "src/app.js").path) && fm.fileExists(atPath: folder.appending(path: ".env.example").path)
+                    && (try? fm.destinationOfSymbolicLink(atPath: folder.appending(path: "readme-link").path)) == "README.md"
+                    && fm.fileExists(atPath: folder.appending(path: "empty").path))
+            check("node_modules and .env files stay behind",
+                  !fm.fileExists(atPath: folder.appending(path: "node_modules").path) && !fm.fileExists(atPath: folder.appending(path: ".env").path))
+            let leftovers = ((try? fm.contentsOfDirectory(atPath: destination.path)) ?? []).filter { $0.hasPrefix(".forgedeck-incoming") }
+            check("nothing is left in staging, and no ticket stays open", leftovers.isEmpty && model.incomingTransfers.isEmpty, "\(leftovers)")
+            check("the copy on the sending Mac is unchanged", fm.fileExists(atPath: source.appending(path: ".env").path)
+                  && fm.fileExists(atPath: source.appending(path: "node_modules/left/index.js").path))
+            let forged = model.dispatchIPC(IPCRequest(method: ProjectTransfer.partMethod, params: [
+                "device": .string(link.deviceID.uuidString), "token": .string(token ?? ""), "ticket": .string(RemotePairing.makeToken()), "part": .int(1)]))
+            check("a part with a ticket the host never gave is refused", !forged.ok)
+            model.portfolio.products.removeAll { $0.id == moving.id }
+        } else {
+            check("a product to transfer", false)
+        }
+
         let refused = await model.remoteCall("terminal.send", ["product": .string(product.slug), "text": .string("rm -rf /")])
         check("a paired Mac can't call anything outside the allowlist", !refused.ok)
         if let bad = try? JSONCoding.encoder(pretty: false).encode(RemoteEnvelope(device: link.deviceID, token: RemotePairing.makeToken(), method: "remote.products")) {
@@ -1701,6 +1757,16 @@ enum SelfTest {
 private struct RemoteLoopback: ProcessRunning {
     let model: AppModel
     func run(_ request: ProcessRequest) async throws -> ProcessResult {
+        // Packing and unpacking run for real; only SSH is replaced.
+        guard request.executable.lastPathComponent == "ssh" else { return try await SystemProcessRunner().run(request) }
+        if request.arguments.last == SSHProbeCommand.forgeDeckReceive.remote, let file = request.stdinFile {
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            let response = await ProjectTransfer.receive(handle, runner: SystemProcessRunner()) { ipc in
+                await MainActor.run { model.dispatchIPC(ipc) }
+            }
+            return ProcessResult(exitCode: 0, stdout: (try? JSONCoding.encoder(pretty: false).encode(response)).map { String(decoding: $0, as: UTF8.self) } ?? "")
+        }
         let input = request.stdin ?? Data()
         let body = await MainActor.run { () -> String in
             let response = RemoteServe.handle(input) { ipc in model.handleRemoteEnvelope(ipc.params ?? [:]) }

@@ -1,12 +1,13 @@
 import CryptoKit
 import Foundation
 
-// Remote Mac: one Mac (the host, say an always-on Mac mini) runs plans; another (the MacBook you test on) sends it
-// issues and plan steps. Two layers of trust, both required:
+// Remote Mac: offload work to any other Mac you own. One Mac (the host) runs plans and agents; another sends it
+// issues, plans, prompts, secrets, and whole projects. Two layers of trust, both required:
 //
 // 1. SSH carries every call, with SSHInspector.options: the host key must already be known, nothing prompts, and the
-//    private key stays in the user's SSH agent. ForgeDeck runs one fixed remote command, `forgedeck remote serve`,
-//    and sends the request on stdin, never in the argument list.
+//    private key stays in the user's SSH agent. ForgeDeck runs two fixed remote commands, `forgedeck remote serve`
+//    and `forgedeck remote receive` (a transferred project, ProjectTransfer), and sends the request on stdin, never in
+//    the argument list.
 // 2. ForgeDeck pairing on top: the host answers only a Mac it paired with. Pairing needs a one-time code the host
 //    shows on its own screen (10 minutes, single use, locked after 5 wrong tries). The paired Mac makes a random
 //    256-bit token, kept in its Keychain; the host keeps only the token's SHA-256 hash, so its files hold nothing
@@ -62,7 +63,7 @@ public enum RemoteAccess: String, Codable, CaseIterable, Sendable, Comparable {
         switch self {
         case .view: "Sees products, plans, tasks, issues, terminals, and what agents print."
         case .addWork: "Also adds issues, plans, and plan steps."
-        case .run: "Also starts, pauses, and restarts plans and tasks, has agents draft plans and run them unattended, sends prompts to agents, answers waiting agents, and runs approved local actions."
+        case .run: "Also starts, pauses, and restarts plans and tasks, has agents draft plans and run them unattended, sends prompts to agents, answers waiting agents, runs approved local actions, and receives projects transferred from that Mac."
         }
     }
 
@@ -73,7 +74,7 @@ public enum RemoteAccess: String, Codable, CaseIterable, Sendable, Comparable {
         case .addWork: ["remote.issue.add", "remote.plan.add", "plan.step.add", "plan.step.edit", "plan.step.move", "plan.step.remove"]
         case .run: ["plan.approve", "plan.start", "plan.start_task", "plan.pause", "plan.resume", "plan.restart", "plan.mark_done",
                     "plan.set_auto_continue", "plan.send_back", "issue.plan", "issue.done", "terminal.reply", "action.run",
-                    "remote.plan.new", "remote.prompt", "remote.agent.send"]
+                    "remote.plan.new", "remote.prompt", "remote.agent.send", ProjectTransfer.beginMethod]
         }
     }
 

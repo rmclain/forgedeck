@@ -39,6 +39,10 @@ extension AppModel {
         switch request.method {
         case RemoteServe.ipcMethod:
             return handleRemoteEnvelope(p)
+        case ProjectTransfer.partMethod:
+            return transferPart(p)
+        case ProjectTransfer.partDoneMethod:
+            return transferPartDone(p)
 
         case "ping":
             return .success(data: .object([
