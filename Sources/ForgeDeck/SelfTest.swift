@@ -1718,6 +1718,11 @@ enum SelfTest {
             model.approveBlueprint(planned, stack: blueprint.stack, note: nil, addProduction: true, addVariables: true, startAgent: false)
             let approved = model.product(planned.id)!
             let variable = model.portfolio.variables.first { $0.key == "SYNC_TOKEN" && $0.scope.productID == planned.id }
+            let buildPlan = approved.genesis?.buildPlan.flatMap { id in approved.plans?.first { $0.id == id } }
+            check("approving makes a ForgeDeck plan for the build from the blueprint",
+                  buildPlan?.phase == .planning && buildPlan?.request.contains("1. Generate") == true
+                  && FileManager.default.fileExists(atPath: folder.appending(path: PlanWorkspace.path(buildPlan!) + "/brief.md").path)
+                  && model.genesisChecklist(approved).rows.first { $0.item == .build }?.detail.contains("build plan") == true)
             check("approving keeps the choice and adds Production with no checks",
                   approved.genesis?.approvedStack == "SwiftUI" && approved.environment(tier: .production)?.probes.isEmpty == true
                   && model.genesisChecklist(approved).rows.first { $0.item == .plan }?.state == .done)

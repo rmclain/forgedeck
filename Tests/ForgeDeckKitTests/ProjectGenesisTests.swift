@@ -392,7 +392,54 @@ import Testing
         #expect(prompt.contains("> Idea") && prompt.contains("I would like to use: SwiftUI") && prompt.contains("node, swift"))
         #expect(prompt.contains("forgedeck blueprint check \(product.slug)"))
         #expect(prompt.contains("Never a value") && prompt.contains("Then wait"))
-        #expect(prompt.contains("A. Build it one step at a time") && prompt.contains("Don't create a GitHub repository, push, deploy"))
+        #expect(prompt.contains("makes a plan for the build") && !prompt.contains("A. Build it one step at a time"), "the build runs as a plan, not from this session")
+    }
+
+    @Test func theBuildBriefCarriesTheBlueprintAndTheRules() {
+        var product = newProduct(usesAgent: true)
+        product.genesis?.idea = "A desk booking app"
+        var blueprint = valid
+        blueprint.steps = [.init(title: "Generate the app", status: "pending"), .init(title: "Add bookings", status: "pending")]
+        blueprint.variables = [.init(name: "DATABASE_URL", why: "Postgres", secret: true)]
+        let brief = GenesisPrompt.buildBrief(product, blueprint: blueprint, stack: blueprint.stack, note: "Keep it small",
+                                             skills: ["nextjs"], cli: "forgedeck")
+        #expect(brief.hasPrefix("# Build Desk") && brief.contains("> A desk booking app") && brief.contains("My note: Keep it small"))
+        #expect(brief.contains("1. Generate the app") && brief.contains("2. Add bookings"), "the blueprint's steps are the outline")
+        #expect(brief.contains("`DATABASE_URL`: Postgres (secret)") && brief.contains("Never write a secret value"))
+        #expect(brief.contains("forgedeck run check \(product.slug)") && brief.contains("Don't create a GitHub repository, push, deploy"))
+        #expect(brief.contains("nextjs. Use them") && brief.contains("Commit each finished task"))
+        let other = GenesisPrompt.buildBrief(product, blueprint: blueprint, stack: .init(name: "Remix"), note: nil, cli: "forgedeck")
+        #expect(other.contains("I chose Remix") && !other.contains("My note"))
+    }
+
+    @Test func anApprovedBuildFollowsItsPlan() {
+        var product = newProduct(usesAgent: true)
+        product.genesis?.approvedStack = "Next.js"
+        var plan = FeaturePlan(request: "# Build Desk")
+        product.genesis?.buildPlan = plan.id
+        product.plans = [plan]
+        var inputs = GenesisChecklist.Inputs()
+        inputs.agentRunning = true
+        inputs.blueprint = BlueprintFile(blueprint: valid)
+        #expect(state(.build, product, inputs) == .working, "the agent is writing the plan; the blueprint's failed step doesn't count")
+        inputs.agentRunning = false
+        #expect(state(.build, product, inputs) == .attention)
+        plan.phase = .ready
+        plan.steps = [.init(id: "1", title: "Generate"), .init(id: "2", title: "Bookings")]
+        product.plans = [plan]
+        #expect(state(.build, product, inputs) == .needsYou)
+        #expect(GenesisChecklist.make(product, inputs: inputs).next?.item == .build)
+        plan.phase = .executing
+        plan.steps[0].doneAt = .now
+        product.plans = [plan]
+        #expect(state(.build, product, inputs) == .needsYou, "a finished task waits for the next to start")
+        inputs.agentRunning = true
+        #expect(GenesisChecklist.make(product, inputs: inputs).rows.first { $0.item == .build }?.detail == "1 of 2 tasks done: Bookings")
+        plan.phase = .done
+        product.plans = [plan]
+        #expect(state(.build, product, inputs) == .done)
+        product.plans = []
+        #expect(state(.build, product, inputs) == .attention, "a discarded plan can be written again")
     }
 
     @Test func thePlanSuggestsSkillsBeforeTheBuild() throws {
@@ -405,7 +452,6 @@ import Testing
         #expect(prompt.contains(SkillSuggestions.relativePath) && prompt.contains("forgedeck skills check \(product.slug)"))
         #expect(prompt.contains("Skills this project already loads: swift-swiftui") && prompt.contains("plugins this project already loads: bama"))
         #expect(prompt.contains("Project setup › Skills") && prompt.contains("Suggest only; install nothing"))
-        #expect(prompt.contains("E. Use the skills chosen"))
         let message = GenesisPrompt.approvalMessage(stack: "Next.js\nrm -rf", note: "line\rtwo")
         #expect(!message.contains("\n") && !message.contains("\r"), "one line typed into the agent's terminal")
         #expect(!message.contains("Skills chosen"))

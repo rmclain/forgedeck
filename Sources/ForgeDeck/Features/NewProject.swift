@@ -168,8 +168,8 @@ extension AppModel {
 
     // MARK: Approving
 
-    /// Keeps the approval on the product, adds the planned environments and variable names the person chose, and tells
-    /// the agent to build: in its own terminal when it still runs there, or in a new session.
+    /// Keeps the approval on the product, adds the planned environments and variable names the person chose, and makes
+    /// the plan the build runs as. An agent writes its tasks for review under Plans; nothing is built before that.
     func approveBlueprint(_ product: Product, stack: Blueprint.Stack, note: String?, addProduction: Bool, addVariables: Bool, startAgent: Bool = true) {
         guard !product.isDemo else { return show("\(product.name) is a demo product. Its blueprint is a fixture.", isError: true) }
         guard let file = blueprintFiles[product.id], let blueprint = file.blueprint, file.isApprovable else {
@@ -209,10 +209,42 @@ extension AppModel {
         }
         record("genesis.approve", product: product, detail: "stack=\(stack.name) production=\(addProduction) variables=\(addVariables ? (blueprint.variables ?? []).count : 0)")
         sheet = nil
-        if startAgent { sendBuild(product, stack: stack.name, note: note) }
+        startBuildPlan(product, stack: stack, note: note, startAgent: startAgent)
     }
 
-    /// Tells the agent to build. A planning session still open in a built-in terminal gets one line; otherwise a new one starts.
+    /// Makes the build's plan from the approved blueprint and has the agent write its tasks, in a fresh session so the
+    /// skills chosen during review load. The blueprint's session only waited for approval, so it is closed.
+    @discardableResult
+    func startBuildPlan(_ product: Product, stack: Blueprint.Stack, note: String?, startAgent: Bool = true) -> FeaturePlan? {
+        guard let current = self.product(product.id), let checkout = checkout(for: current) else { return nil }
+        guard let blueprint = blueprint(current)?.blueprint else {
+            show("\(current.name)'s blueprint is missing, so there is nothing to plan the build from.", isError: true)
+            return nil
+        }
+        let brief = GenesisPrompt.buildBrief(current, blueprint: blueprint, stack: stack, note: note,
+                                             skills: SkillSuggestions.activeNames(current), cli: cliCommand)
+        guard let plan = beginPlan(brief, issue: nil, in: current) else { return nil }
+        update(current.id) { $0.genesis?.buildPlan = plan.id }
+        guard startAgent else { return plan }
+        for session in terminals.sessions(for: current.id) where session.launch.kind == .agent && session.title.hasPrefix("Plan · ") && session.isRunning {
+            terminals.close(session)
+        }
+        guard let updated = self.product(current.id) else { return plan }
+        startSetupAgent(updated, checkout: checkout, prompt: FeaturePlans.planPrompt(plan, issue: nil, product: updated),
+                        title: "Plan: Build", audit: "plan.start")
+        show("Approved. \(AgentCatalog.name(portfolio.agentProgram(for: updated))) is writing the build plan for \(updated.name) with \(stack.name). Review it under Plans when it's ready.")
+        return plan
+    }
+
+    /// The stack the person approved, from the blueprint's options when it is one of them.
+    private func approvedStack(_ product: Product) -> Blueprint.Stack? {
+        guard let name = product.genesis?.approvedStack else { return nil }
+        let blueprint = blueprint(product)?.blueprint
+        return ([blueprint?.stack].compactMap { $0 } + (blueprint?.alternatives ?? [])).first { $0.name == name } ?? Blueprint.Stack(name: name)
+    }
+
+    /// Resumes a build approved before plans. A planning session still open in a built-in terminal gets one line;
+    /// otherwise a new one starts.
     func sendBuild(_ product: Product, stack: String, note: String?, resuming: Bool = false) {
         guard let current = self.product(product.id), let checkout = checkout(for: current) else { return }
         if !resuming, let session = agentSession(current) {
@@ -231,14 +263,36 @@ extension AppModel {
         startSetupAgent(current, checkout: checkout, prompt: prompt, title: "Build", audit: "genesis.build")
     }
 
-    /// Picks up where setup stopped: planning again, building again, or the generator again.
+    /// Picks up where setup stopped: planning again, the build plan again, or the generator again.
     func continueGenesis(_ product: Product) {
         guard let genesis = product.genesis else { return }
         if !genesis.usesAgent { return runStarter(product) }
         if let stack = genesis.approvedStack {
-            sendBuild(product, stack: stack, note: nil, resuming: true)
+            guard let id = genesis.buildPlan else { return sendBuild(product, stack: stack, note: nil, resuming: true) }
+            guard let plan = self.plan(id, in: product.id) else {
+                if let chosen = approvedStack(product) { startBuildPlan(product, stack: chosen, note: nil) }
+                return
+            }
+            if plan.phase == .planning, let checkout = checkout(for: product) {
+                updatePlan(plan.id, in: product.id) { $0.requestedAt = .now }
+                startSetupAgent(product, checkout: checkout, prompt: FeaturePlans.planPrompt(plan, issue: nil, product: product),
+                                title: "Plan: Build", audit: "plan.start")
+            } else {
+                openBuildPlan(product)
+            }
         } else {
             startGenesisPlan(product)
+        }
+    }
+
+    /// The build plan: its review while it waits for approval, otherwise the Plans tab.
+    func openBuildPlan(_ product: Product) {
+        guard let id = product.genesis?.buildPlan, let plan = self.plan(id, in: product.id) else { return }
+        if plan.phase == .ready {
+            sheet = .plan(productID: product.id, planID: plan.id)
+        } else {
+            route = .product(product.id)
+            productTab = .plans
         }
     }
 
