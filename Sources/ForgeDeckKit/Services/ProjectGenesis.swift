@@ -10,9 +10,11 @@ import Foundation
 //      tools, build steps, the production plan, and the variables the project will need (names only). It builds nothing.
 //   2. Approve. The person reviews the blueprint in ForgeDeck, picks the stack, and approves. The approval lives on the
 //      product (`Product.genesis`), never in a file the agent writes.
-//   3. Build. The agent scaffolds, proves it builds and runs, and reports each step's real result in the blueprint.
-//      It proposes run commands, environments, and skills in run.json, environments.json, and skills.json, which the
-//      person reviews with the existing sheets. A planned production host stays Planned: it is never shown as live.
+//   3. Build. Approving makes a ForgeDeck plan from the blueprint (`GenesisPrompt.buildBrief`): the agent writes its
+//      tasks, the person reviews and starts it under Plans, and each task runs in its own session like any other plan.
+//      The tasks propose run commands, environments, and skills in run.json, environments.json, and skills.json, which
+//      the person reviews with the existing sheets. A planned production host stays Planned: it is never shown as live.
+//      (Builds approved before 0.30.1 report progress in the blueprint's steps instead; `GenesisPrompt.build` resumes them.)
 
 /// What ForgeDeck remembers about a product it started. Stored on the product, so it survives a restart and an agent
 /// cannot change it.
@@ -44,6 +46,9 @@ public struct GenesisRecord: Codable, Hashable, Sendable {
     public var plannedProduction: String?
     /// The starter generator's exit code. nil while it runs or when there is none.
     public var scaffoldExit: Int32?
+    /// The plan the build runs as, made from the approved blueprint. nil for a starter, and for a build approved
+    /// before plans, which reports its steps in the blueprint. Optional, so older records load unchanged.
+    public var buildPlan: UUID?
     public var finishedAt: Date?
 
     public init(idea: String, preference: String = "", starter: String? = nil, usesAgent: Bool, phase: Phase, createdAt: Date = .now) {
@@ -867,6 +872,8 @@ public struct GenesisChecklist: Sendable, Equatable {
         if genesis.usesAgent {
             if genesis.approvedStack == nil {
                 rows.append(Row(item: .build, state: .pending, title: "Build", detail: "Starts when you approve the plan."))
+            } else if let id = genesis.buildPlan {
+                rows.append(buildRow(plan: product.plans?.first { $0.id == id }, agent: agent, agentRunning: inputs.agentRunning))
             } else {
                 let counts = inputs.blueprint?.blueprint?.stepCounts ?? (done: 0, failed: 0, total: 0)
                 let running = inputs.blueprint?.blueprint?.steps?.first { $0.state == .running }
@@ -915,6 +922,30 @@ public struct GenesisChecklist: Sendable, Equatable {
                             detail: product.primaryCheckout?.isGitRepository == true ? "Local only. Create a private repository when you want one." : "Needs a Git repository first."))
         }
         return GenesisChecklist(rows: rows)
+    }
+
+    /// The Build row for a build that runs as a plan: its phase and tasks, from the product's record.
+    static func buildRow(plan: FeaturePlan?, agent: String, agentRunning: Bool) -> Row {
+        guard let plan else {
+            return Row(item: .build, state: .attention, title: "Build", detail: "The build plan was discarded. Continue to have \(agent) write a new one from the blueprint.")
+        }
+        let (done, total) = plan.progress
+        let tasks = "\(total) task\(total == 1 ? "" : "s")"
+        switch plan.phase {
+        case .planning:
+            return agentRunning
+                ? Row(item: .build, state: .working, title: "Build", detail: "\(agent) is writing the build plan from the blueprint.")
+                : Row(item: .build, state: .attention, title: "Build", detail: "No build plan yet, and \(agent) is not running here. Start it again to continue.")
+        case .ready:
+            return Row(item: .build, state: .needsYou, title: "Build", detail: "The build plan is ready: \(tasks). Review it, then start it.")
+        case .executing:
+            let current = plan.chosenSteps.first { !$0.isDone }
+            return agentRunning
+                ? Row(item: .build, state: .working, title: "Build", detail: "\(done) of \(tasks) done\(current.map { ": \($0.title)" } ?? "")")
+                : Row(item: .build, state: .needsYou, title: "Build", detail: "\(done) of \(tasks) done. Start the next task in the plan.")
+        case .done:
+            return Row(item: .build, state: .done, title: "Build", detail: "The build plan is done: \(tasks).")
+        }
     }
 }
 
@@ -977,22 +1008,72 @@ public enum GenesisPrompt {
                            "companion": "node", "note": "why this host"},
             "variables": [{"name": "DATABASE_URL", "why": "Postgres connection", "secret": true, "environments": ["development", "production"]}],
             "questions": ["Anything you need me to decide"]}
-           - 1 to 3 alternatives. steps: the build steps you will take after I approve, 4 to 12, all "pending".
+           - 1 to 3 alternatives. steps: an outline of the build, 4 to 12, all "pending". After I approve, \(Brand.name) turns them into a plan of tasks.
            - production is a plan: nothing is deployed and the domain may not exist. Leave out what you don't know.
            - variables are names and what they are for. Never a value, a key, or a token, anywhere in the file.
         4. Run `\(tool) blueprint check \(product.slug)` and fix every problem it prints.
         5. \(SkillSuggestions.planStep(product, cli: cli, installedSkills: installedSkills, installedPlugins: installedPlugins))
         6. Tell me your recommendation and the skills you suggest in a few lines, then tell me to review the blueprint with Review… in the \
         Ready to review banner at the top of the \(Brand.name) window (or on \(product.name)'s Overview) and to choose skills under Project setup › Skills, so they are there for the build. \
-        Then wait: don't build until \(Brand.name) or I tell you the plan is approved and which stack I chose.
-
-        After I approve, build it like this:
-
-        \(buildSteps(product, cli: cli))
+        Then wait: don't build anything. When I approve, \(Brand.name) makes a plan for the build from the blueprint and the \
+        stack I chose, an agent writes its tasks for me to review, and each task then runs in its own session.
         """
     }
 
-    /// The build steps, shared by the plan prompt (so the agent knows what follows approval) and the build prompt.
+    /// The brief of the plan the build runs as: the idea, the approved blueprint, and the rules every task follows.
+    /// Each task reads it, so everything a task must know is here, not in the planning session.
+    public static func buildBrief(_ product: Product, blueprint: Blueprint, stack: Blueprint.Stack, note: String?,
+                                  skills: [String] = [], cli: String) -> String {
+        let tool = cli.contains(" ") ? "\"\(cli)\"" : cli
+        let git = product.primaryCheckout?.isGitRepository == true
+        let idea = product.genesis?.idea.isEmpty == false ? product.genesis!.idea : product.tagline
+        var lines = ["# Build \(product.name)", "",
+                     "Build the first working version of \(product.name) from its approved blueprint, `\(BlueprintCheck.relativePath)`.", ""]
+        if !idea.isEmpty { lines += ["## The idea", "", quoted(idea), ""] }
+        lines += ["## Approved stack", "", "\(stack.name)" + (stack.why.map { ": \($0)" } ?? ""),]
+        if let parts = stack.parts, !parts.isEmpty { lines.append("Parts: " + parts.joined(separator: ", ")) }
+        if stack.name != blueprint.stack.name {
+            lines.append("The blueprint recommended \(blueprint.stack.name); I chose \(stack.name). Where the blueprint assumes its own stack, follow mine.")
+        }
+        if let note, !note.isEmpty { lines += ["", "My note: \(note)"] }
+        lines += ["", "## Architecture", "", blueprint.summary]
+        if let structure = blueprint.structure, !structure.isEmpty {
+            lines += [""] + structure.map { "- `\($0.path)`" + ($0.purpose.map { ": \($0)" } ?? "") }
+        }
+        if let steps = blueprint.steps, !steps.isEmpty {
+            lines += ["", "## Build outline from the blueprint", "", "Cover all of it. Split, merge, or reorder where that makes better tasks."]
+            lines += steps.enumerated().map { "\($0.offset + 1). \($0.element.title)" }
+        }
+        if let production = blueprint.productionLine {
+            var line = "- Production plan: \(production). Planned only: nothing is deployed."
+            if let version = blueprint.production?.versionPath { line += " Version endpoint: `\(version)`." }
+            if let health = blueprint.production?.healthPath { line += " Health endpoint: `\(health)`." }
+            lines += ["", "## Production", "", line]
+        }
+        if let variables = blueprint.variables, !variables.isEmpty {
+            lines += ["", "## Variables (names only)", ""]
+            lines += variables.map { "- `\($0.name)`" + ($0.why.map { ": \($0)" } ?? "") + ($0.secret == false ? "" : " (secret)") }
+        }
+        if !skills.isEmpty { lines += ["", "## Skills chosen for this project", "", skills.joined(separator: ", ") + ". Use them when the work fits."] }
+        lines += ["", "## Rules for every task", "",
+                  "- Use the official generator. If it insists on an empty folder, generate into a new temporary folder and move the files in; keep .forgedeck and .git.",
+                  "- Add a README that says how to run, test, and build it, a .gitignore that covers .env files, and a .env.example with variable names only.",
+                  "- Never write a secret value into any file. Ask before installing anything outside this folder.",
+                  "- If the blueprint names a version or health endpoint, add it: a route that returns the version (or commit) and one that answers 200 when it is up.",
+                  "- Prove each task works: run the build and the tests, start it and check that it answers when that applies, then stop what you started.",
+                  "- One task writes `\(RunSetup.relativePath)` with how to start, test, and build it on this Mac (format: SETTING UP RUN in `\(tool) help`), "
+                      + "then runs `\(tool) run check \(product.slug)` and fixes what it prints.",
+                  "- Only if an environment already exists and answers today, propose it in `\(EnvironmentProposals.relativePath)` and run `\(tool) env check \(product.slug)`. "
+                      + "Don't propose environments that aren't deployed yet.",
+                  "- If `\(SkillSuggestions.relativePath)` is missing, or was written for a different stack, write or update it "
+                      + "(format: SUGGESTING SKILLS in `\(tool) help`) and run `\(tool) skills check \(product.slug)`. Suggest only; install nothing.",
+                  git ? "- Commit each finished task to the local Git repository with a short message."
+                      : "- There is no Git repository; don't create one.",
+                  "- Don't create a GitHub repository, push, deploy, or sign up for any service."]
+        return lines.joined(separator: "\n")
+    }
+
+    /// The build steps of a build approved before plans, which reports them in the blueprint. Kept to resume those.
     public static func buildSteps(_ product: Product, cli: String) -> String {
         let tool = cli.contains(" ") ? "\"\(cli)\"" : cli
         let git = product.primaryCheckout?.isGitRepository == true
@@ -1018,7 +1099,7 @@ public enum GenesisPrompt {
         """
     }
 
-    /// After approval, for a new session: the agent in the planning session already has these steps.
+    /// Resumes a build approved before plans, in a new session.
     public static func build(_ product: Product, stack: String, note: String?, cli: String, resuming: Bool = false) -> String {
         let opening = resuming
             ? "Continue building \(product.name). Read `\(BlueprintCheck.relativePath)`: steps marked done are finished; start at the first that isn't."
@@ -1026,7 +1107,7 @@ public enum GenesisPrompt {
         return opening + (note.map { "\nMy note: \($0)" } ?? "") + "\n\n" + buildSteps(product, cli: cli)
     }
 
-    /// The one line sent to the agent that wrote the blueprint, in its own terminal, when the person approves.
+    /// The one line sent to the agent that wrote the blueprint, for a build approved before plans.
     public static func approvalMessage(stack: String, note: String?, skills: [String] = []) -> String {
         let clean = { (text: String) in text.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ") }
         return "\(Brand.name): the blueprint is approved. Build it with: \(clean(stack))."

@@ -40,8 +40,14 @@ struct ProjectSetupCard: View {
                         Spacer(minLength: Space.md)
                         actions(row, agent: agent)
                     }
-                    if row.item == .build, product.genesis?.approvedStack != nil, let steps = model.blueprint(product)?.blueprint?.steps, !steps.isEmpty {
-                        BlueprintSteps(steps: steps).padding(.leading, Space.xxl + Space.xs).padding(.top, Space.sm)
+                    if row.item == .build, product.genesis?.approvedStack != nil {
+                        if let id = product.genesis?.buildPlan {
+                            if let plan = model.plan(id, in: product.id), !plan.steps.isEmpty {
+                                BuildPlanTasks(plan: plan).padding(.leading, Space.xxl + Space.xs).padding(.top, Space.sm)
+                            }
+                        } else if let steps = model.blueprint(product)?.blueprint?.steps, !steps.isEmpty {
+                            BlueprintSteps(steps: steps).padding(.leading, Space.xxl + Space.xs).padding(.top, Space.sm)
+                        }
                     }
                 }
                 .padding(.horizontal, Space.lg).padding(.vertical, Space.sm)
@@ -99,7 +105,14 @@ struct ProjectSetupCard: View {
                 if model.blueprint(product) != nil { button("Review Blueprint…") { model.sheet = .blueprint(product.id) } }
                 button("Start \(agent)") { model.continueGenesis(product) }.disabled(demo)
             case (.plan, .working), (.build, .working):
+                if row.item == .build, product.genesis?.buildPlan != nil { button("Open Plan") { model.openBuildPlan(product) } }
                 if let session = model.agentSession(product) { button("Show Terminal") { model.terminals.select(session) } }
+            case (.build, .needsYou):
+                button(model.plan(product.genesis?.buildPlan ?? UUID(), in: product.id)?.phase == .ready ? "Review Plan…" : "Open Plan", prominent: true) {
+                    model.openBuildPlan(product)
+                }
+            case (.build, .done) where product.genesis?.buildPlan != nil:
+                button("Open Plan") { model.openBuildPlan(product) }
             case (.build, .attention):
                 if product.genesis?.usesAgent == true {
                     button("Continue with \(agent)") { model.continueGenesis(product) }.disabled(demo)
@@ -137,7 +150,36 @@ struct ProjectSetupCard: View {
     }
 }
 
-/// The blueprint's build steps as the agent reports them. Reported, not verified: the words say so.
+/// The build plan's tasks, ticked off as each task reports done.
+struct BuildPlanTasks: View {
+    let plan: FeaturePlan
+
+    var body: some View {
+        let next = plan.phase == .executing ? plan.chosenSteps.first { !$0.isDone }?.id : nil
+        VStack(alignment: .leading, spacing: Space.xs) {
+            ForEach(plan.steps) { step in
+                HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                    Group {
+                        if step.isDone { Icon(.check, size: 10, weight: .bold).foregroundStyle(Ink.ok) }
+                        else if step.isSkipped { Icon(.chevronRight, size: 10).foregroundStyle(Ink.text3) }
+                        else if step.id == next { Circle().fill(Ink.accent).frame(width: 7, height: 7) }
+                        else { Circle().strokeBorder(Ink.text3, lineWidth: 1).frame(width: 7, height: 7) }
+                    }
+                    .frame(width: 14)
+                    Text(step.title).kitType(.label, step.isDone || step.id == next ? Ink.text2 : Ink.text3)
+                    if let summary = step.summary, !summary.isEmpty {
+                        Text(summary).kitType(.meta, Ink.text3).lineLimit(2)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(step.title): \(step.isDone ? "done" : step.isSkipped ? "skipped" : step.id == next ? "next" : "not started")")
+            }
+            Text("Tasks of the plan \u{201C}\(plan.name)\u{201D}").kitType(.meta, Ink.text3)
+        }
+    }
+}
+
+/// The blueprint's build steps as the agent reports them, for a build approved before plans. Reported, not verified: the words say so.
 struct BlueprintSteps: View {
     let steps: [Blueprint.Step]
 
@@ -186,7 +228,7 @@ struct BlueprintSheet: View {
         let approved = product?.genesis?.approvedStack
         SheetPanel(width: 720) {
             SheetHeader(icon: .sparkle, title: "Blueprint for \(product?.name ?? "the project")",
-                        message: approved.map { "Approved: \($0). \(agent) reports its progress in the build steps below." }
+                        message: approved.map { product?.genesis?.buildPlan != nil ? "Approved: \($0). The build runs as a plan under Plans." : "Approved: \($0). \(agent) reports its progress in the build steps below." }
                             ?? "\(agent)'s plan. Nothing is built until you approve it. Production and variables are plans, not evidence.")
             ScrollView {
                 if let blueprint = file?.blueprint, let product {
@@ -198,12 +240,12 @@ struct BlueprintSheet: View {
                 }
             }
             .frame(maxHeight: 600)
-            SheetFooter(note: approved != nil ? "" : product?.isDemo == true ? "Demo blueprint. Nothing is built." : "Approving tells \(agent) to build. It can't deploy, publish, or push.") {
+            SheetFooter(note: approved != nil ? "" : product?.isDemo == true ? "Demo blueprint. Nothing is built." : "Approving has \(agent) write a plan of tasks for the build, which you review before anything is built.") {
                 if approved != nil {
                     Button("Close") { model.sheet = nil }.buttonStyle(.kit(.primary)).keyboardShortcut(.defaultAction)
                 } else {
                     Button("Cancel") { model.sheet = nil }.buttonStyle(.kit(.secondary)).keyboardShortcut(.cancelAction)
-                    Button("Approve and Build") { approve(product, file: file) }
+                    Button("Approve and Plan the Build") { approve(product, file: file) }
                         .buttonStyle(.kit(.primary)).keyboardShortcut(.defaultAction)
                         .disabled(product?.isDemo != false || file?.isApprovable != true || (isCustom(file) && custom.trimmingCharacters(in: .whitespaces).isEmpty))
                 }

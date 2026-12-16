@@ -71,6 +71,7 @@ public struct StarterKit: Identifiable, Hashable, Sendable {
         "roblox-game": ["roblox", "luau", "rojo", "obby"],
         "unity-game": ["unity", "c#"],
         "phaser-game": ["phaser"],
+        "game-anything": ["game-anything", "game anything"],
         "wordpress-plugin": ["wordpress"],
         "mobile-app": ["react native"],
         "mac-app": ["macos", "mac app", "menu bar app", "swiftui"],

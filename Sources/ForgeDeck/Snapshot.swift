@@ -415,6 +415,15 @@ enum Snapshot {
                 model.sheet = nil
                 DispatchQueue.main.async { model.sheet = .newProject }
             },
+            Shot(name: "sheet-new-project-kit-learning") { model in
+                // Game-Anything's learning game, among the game kits.
+                NewProjectSheet.presetIdea = "Teach slope-intercept form and parabolas to grades 7 to 10."
+                NewProjectSheet.preset = .agent
+                NewProjectSheet.presetKit = "game-anything"
+                NewProjectSheet.presetCategory = .games
+                model.sheet = nil
+                DispatchQueue.main.async { model.sheet = .newProject }
+            },
             Shot(name: "sheet-new-project-kit-web") { model in
                 NewProjectSheet.presetIdea = nil
                 // A website kit, with a design skill chosen.
@@ -563,7 +572,21 @@ enum Snapshot {
                 genesis.approvedStack = "Next.js + PostgreSQL + Stripe"
                 genesis.phase = .building
                 genesis.plannedProduction = "Vercel, app.subscriptiondesk.example, with staging"
-                model.update(orbit.id) { $0.genesis = genesis }
+                // The build runs as a plan: two tasks done, the third next.
+                var plan = FeaturePlan(request: "# Build Orbit CRM")
+                plan.title = "Build Orbit CRM"
+                plan.phase = .executing
+                plan.steps = [FeaturePlan.Step(id: "1", title: "Generate the app with create-next-app"),
+                              FeaturePlan.Step(id: "2", title: "Add Prisma with the accounts and plans schema"),
+                              FeaturePlan.Step(id: "3", title: "Sign-in and the accounts dashboard"),
+                              FeaturePlan.Step(id: "4", title: "Stripe checkout and webhooks"),
+                              FeaturePlan.Step(id: "5", title: "Version and health routes, run.json, and a passing build")]
+                plan.steps[0].doneAt = .now
+                plan.steps[0].summary = "Next.js 16 app router, TypeScript; npm run build passes."
+                plan.steps[1].doneAt = .now
+                plan.steps[1].summary = "Schema and first migration; 6 tests pass."
+                genesis.buildPlan = plan.id
+                model.update(orbit.id) { $0.genesis = genesis; $0.plans = ($0.plans ?? []) + [plan] }
                 model.route = .product(orbit.id)
                 model.productTab = .overview
             },
