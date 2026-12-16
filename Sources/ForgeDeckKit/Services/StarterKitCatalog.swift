@@ -7,7 +7,7 @@ import Foundation
 // Unity-Technologies/skills, pbakaus/impeccable, Leonxlnx/taste-skill, Nutlope/hallmark.
 
 extension StarterKit {
-    public static let all: [StarterKit] = [macApp, mobileApp, webApp, saas, wordpressPlugin, aiAgent, mcpServer, roblox, unity, phaser]
+    public static let all: [StarterKit] = [macApp, mobileApp, webApp, saas, wordpressPlugin, aiAgent, mcpServer, roblox, unity, phaser, gameAnything]
 
     // MARK: Shared pieces
 
@@ -603,5 +603,70 @@ extension StarterKit {
             Reference("phaserjs/template-vite-ts", "The official Vite and TypeScript template"),
             Reference("phaserjs/examples", "Hundreds of small, working examples by feature"),
             Reference("phaserjs/phaser-by-example", "Complete small games, explained"),
+        ])
+
+    // MARK: Game-Anything
+
+    static let gameAnythingRepo = "HKUDS/Game-Anything"
+
+    static let gameAnything = StarterKit(
+        id: "game-anything", title: "Learning Game",
+        summary: "A browser game that teaches a topic through its rules, made with Game-Anything",
+        category: .games, stack: ["Game-Anything", "HTML", "JavaScript"], tools: ["node", "npm", "npx"],
+        prompt: """
+        # {name}: a learning game made with Game-Anything
+
+        This is a browser game made with Game-Anything (github.com/HKUDS/Game-Anything, MIT): a harness that turns a \
+        topic into game rules and checks the result in a real browser. Its `ga` command and skills decide the workflow; \
+        follow them rather than building the game by hand.
+
+        ## What it is
+        {idea}
+
+        ## Setting up
+        - Node.js 20.10 or later. Set up the workspace in this folder with `npx --yes game-anything@latest init`. Rerunning \
+        it resumes an interrupted setup. It downloads npm packages and a headless Chromium, and may fetch Python, uv, or \
+        FFmpeg: say what it installed, and ask me before it installs anything outside this folder.
+        - Check it with `npx --no-install ga doctor --require-browser`. Use `npx --no-install ga …` for every command.
+        - The installer also writes its skills (`game-anything`, `ga-guided`, `ga-start`, and the `ga-*` craft skills) into \
+        this workspace. When a skill is already there, keep the copy init writes.
+        - `.ga-tmp/`, `node_modules/`, `.venv/`, and build output stay out of Git: check `.gitignore` covers them.
+
+        ## How to build it: Guided mode
+        Use `ga start . "<the brief>" --mode guided` and follow its stages (`ga next .` shows the current one):
+        1. Clarify: record the audience, levels, and platforms in `requirements.json`, and the deciding rules of the topic, \
+        with their sources, in `design/knowledge.json`. The rules must be correct: they are what the player learns. \
+        Pass `ga spec-check . --lint`.
+        2. Style: show me the style mock-up and wait for my approval, then `ga checkpoint . style`.
+        3. Pick the template that fits (logic-puzzle, branching-story, card-duel, timing-arcade, tower-defense, city-builder, \
+        and others: see `ga help --all` and modes/guided/templates), and adopt it with `ga init . --adopt --id <slug> --title "<title>" --template <id>`.
+        4. The first two minutes: a greybox that plays, then `ga checkpoint . greybox`.
+        5. Slices that each end playable, previewed with `ga serve .`.
+        6. Asset generation with a paid provider (`ga assets gen`) only after I say yes. A provider key comes from the \
+        environment, never from a file in this folder.
+
+        ## Plan
+        Each stage above is one or more tasks, in that order, and each task ends with the game playable or the stage's \
+        check passing. If the topic, the audience, or the length is unclear, ask me up to four questions first.
+
+        {references}
+
+        ## Done means
+        `ga spec-check . --lint` and `ga verify .` pass (its report is `qa/verification.json`), and the unit tests for the \
+        topic's rules pass. `ga pack .` is fine for a local build; don't run `ga publish`, push, or deploy. \(doneLine)
+        """,
+        skills: [
+            ProposedSkill(name: "game-anything", repo: gameAnythingRepo, why: "Game-Anything's handbook: the stages, the ga commands, and the files it checks"),
+            ProposedSkill(name: "ga-guided", repo: gameAnythingRepo, why: "Guided mode: concept, style, and playable checkpoints in order"),
+            ProposedSkill(name: "ga-start", repo: gameAnythingRepo, why: "Starting a project from a brief and picking the mode"),
+            ProposedSkill(name: "ga-domain", repo: gameAnythingRepo, why: "Turning the topic into correct, sourced game rules"),
+            ProposedSkill(name: "ga-game-design", repo: gameAnythingRepo, why: "The core loop, goals, and difficulty curve"),
+            ProposedSkill(name: "ga-level-design", repo: gameAnythingRepo, why: "Levels that teach one idea at a time"),
+            ProposedSkill(name: "ga-ux-flow", repo: gameAnythingRepo, why: "Menus, onboarding, and feedback a first-time player follows"),
+            ProposedSkill(name: "ga-qa", repo: gameAnythingRepo, why: "What ga verify checks, and how to fix what it finds"),
+            playwright,
+        ],
+        references: [
+            Reference(gameAnythingRepo, "The harness itself: its README, modes/guided, and the templates under modes/guided/templates"),
         ])
 }

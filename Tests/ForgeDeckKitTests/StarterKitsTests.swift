@@ -95,6 +95,18 @@ import Testing
         #expect(kit.skills.count <= 12, "the skills file holds at most 12")
     }
 
+    @Test func theGameAnythingKitFollowsItsGuidedWorkflow() throws {
+        let kit = try #require(StarterKit.find("game-anything"))
+        let text = kit.kickoff(name: "Graphs", idea: "Learn slope-intercept form")
+        #expect(kit.category == .games && text.hasPrefix("# Graphs: a learning game made with Game-Anything"))
+        #expect(text.contains("npx --yes game-anything@latest init") && text.contains("ga doctor --require-browser"))
+        #expect(text.contains("--mode guided") && text.contains("ga spec-check . --lint") && text.contains("ga verify ."))
+        #expect(text.contains("wait for my approval") && text.contains("don't run `ga publish`"))
+        #expect(kit.skills.filter { $0.repo == "HKUDS/Game-Anything" }.map(\.name).contains("ga-guided"))
+        #expect(kit.platformMismatch(in: "A Phaser game about fractions")?.id == "phaser-game")
+        #expect(StarterKit.find("phaser-game")?.platformMismatch(in: "Made with Game-Anything")?.id == "game-anything")
+    }
+
     @Test func theKickoffFillsTheNameAndTheIdea() {
         let kit = StarterKit.find("roblox-game")!
         let text = kit.kickoff(name: " Island Tycoon ", idea: " Build a resort. ")

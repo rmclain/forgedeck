@@ -415,6 +415,15 @@ enum Snapshot {
                 model.sheet = nil
                 DispatchQueue.main.async { model.sheet = .newProject }
             },
+            Shot(name: "sheet-new-project-kit-learning") { model in
+                // Game-Anything's learning game, among the game kits.
+                NewProjectSheet.presetIdea = "Teach slope-intercept form and parabolas to grades 7 to 10."
+                NewProjectSheet.preset = .agent
+                NewProjectSheet.presetKit = "game-anything"
+                NewProjectSheet.presetCategory = .games
+                model.sheet = nil
+                DispatchQueue.main.async { model.sheet = .newProject }
+            },
             Shot(name: "sheet-new-project-kit-web") { model in
                 NewProjectSheet.presetIdea = nil
                 // A website kit, with a design skill chosen.
