@@ -27,6 +27,13 @@ public struct ContextLocation: Sendable {
     public func pack(_ checkout: LocalCheckout) -> URL { packsFolder.appending(path: "\(checkout.id.uuidString).md") }
     public func map(_ checkout: LocalCheckout) -> URL { packsFolder.appending(path: "\(checkout.id.uuidString).map.md") }
     public func packInfo(_ checkout: LocalCheckout) -> URL { packsFolder.appending(path: "\(checkout.id.uuidString).json") }
+    /// A sidebar group's session folder, its GROUP.md, and its merged graphify graph.
+    public func groupFolder(_ group: String) -> URL {
+        let slug = Slug.make(group)
+        return root.appending(path: "groups", directoryHint: .isDirectory).appending(path: slug.isEmpty ? "group" : slug, directoryHint: .isDirectory)
+    }
+    public func groupContextFile(_ group: String) -> URL { groupFolder(group).appending(path: "GROUP.md") }
+    public func groupGraph(_ group: String) -> URL { groupFolder(group).appending(path: "graph.json") }
 
     func prepare(_ folder: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

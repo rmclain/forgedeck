@@ -180,6 +180,7 @@ enum SelfTest {
             await memoryChecks(model: model)
             await agentChoiceChecks(model: model)
             await remoteMacChecks(model: model)
+            await groupAgentChecks(model: model)
             // Reviews start another agent; the self-test starts none (a test run skips them anyway).
             model.overseerSettings.reviewTasks = false
             await planChecks(model: model)
@@ -1576,6 +1577,69 @@ enum SelfTest {
     }
 
     /// Memory: the person's items and the agent's file both land in the list, every session's prompt carries them, and delete works.
+    /// An agent for a sidebar group, without starting the agent: graphs built for products that have none (graphify
+    /// scripted), merged for the group, and GROUP.md scoping the session to the chosen products.
+    private static func groupAgentChecks(model: AppModel) async {
+        struct ScriptedGraphify: ProcessRunning {
+            func run(_ request: ProcessRequest) async throws -> ProcessResult {
+                let args = request.arguments
+                let target: URL? = switch args.first {
+                case "update": args.count > 1 ? GroupGraphs.graphFile(args[1]) : nil
+                case "merge-graphs": args.firstIndex(of: "--out").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
+                default: nil
+                }
+                guard let target else { return ProcessResult(exitCode: 2, stdout: "") }
+                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(#"{"nodes":[],"links":[]}"#.utf8).write(to: target)
+                return ProcessResult(exitCode: 0, stdout: "")
+            }
+        }
+        let root = FileManager.default.temporaryDirectory.appending(path: "forgedeck-group-\(UUID().uuidString.prefix(8))")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let group = "Selftest Group"
+        var made: [Product] = []
+        for name in ["Selftest Alpha", "Selftest Beta"] {
+            let folder = root.appending(path: Slug.make(name))
+            let request = GenesisRequest(name: name, idea: "", parent: root.path, folder: Slug.make(name), starter: GenesisStarter.find("empty"))
+            guard await model.createProject(request) == nil, let product = model.products.first(where: { $0.checkouts.first?.path == folder.path }) else {
+                return check("products for the group agent checks", false)
+            }
+            model.update(product.id) { $0.group = group }
+            made.append(model.product(product.id) ?? product)
+        }
+        defer {
+            for product in made { model.remove(product) }
+            try? FileManager.default.removeItem(at: model.contextLocation.groupFolder(group))
+            model.groupGraphRunner = SystemProcessRunner()
+            model.graphifyProgram = nil
+        }
+        model.groupGraphRunner = ScriptedGraphify()
+        model.graphifyProgram = URL(fileURLWithPath: "/usr/bin/true")
+
+        let before = model.groupMembers(group)
+        check("a group's members are its products, each without a graph yet",
+              before.map(\.product.name) == ["Selftest Alpha", "Selftest Beta"] && before.allSatisfy { $0.unavailable == nil && $0.graph == .missing })
+        let failed = await model.updateGroupGraphs(group, members: before)
+        let after = model.groupMembers(group)
+        check("starting graphs every product that has none", failed.isEmpty && after.allSatisfy { $0.graph != .missing })
+        let merged = await model.mergeGroupGraphs(group, members: after)
+        check("the products' graphs are merged into the group's folder", merged == model.contextLocation.groupGraph(group)
+              && merged.map { FileManager.default.fileExists(atPath: $0.path) } == true)
+        guard let bundle = try? GroupContext.write(group: group, members: [after[0]], cache: model.cache, location: model.contextLocation, mergedGraph: merged),
+              let text = try? String(contentsOf: bundle.contextFile, encoding: .utf8) else {
+            return check("GROUP.md is written", false)
+        }
+        check("GROUP.md scopes the session to the chosen products",
+              text.contains("You work across 1 product of the \(group) group: Selftest Alpha") && !text.contains("# Selftest Beta")
+              && bundle.readableFolders == [made[0].checkouts[0].path] && bundle.workingDirectory == model.contextLocation.groupFolder(group).path)
+        check("no repository gets ForgeDeck's group files", !FileManager.default.fileExists(atPath: made[0].checkouts[0].path + "/GROUP.md"))
+        model.openGroupAgent(group)
+        check("Open Agent for Group opens the group's sheet", model.sheet?.id == SheetKind.groupAgent(group).id)
+        model.sheet = nil
+        check("the palette offers an agent for the group", model.paletteCommands(openSettings: {}).contains { $0.id == "group-agent-\(group)" })
+    }
+
     private static func memoryChecks(model: AppModel) async {
         let root = FileManager.default.temporaryDirectory.appending(path: "forgedeck-memory-\(UUID().uuidString.prefix(8))")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

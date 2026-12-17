@@ -146,6 +146,8 @@ struct AppCommands: Commands {
                 .keyboardShortcut("o", modifiers: [.command, .shift]).disabled(model.currentProduct == nil)
             Button("Open with \(AgentCatalog.name(model.portfolio.agentProgram(for: model.currentProduct)))") { if let product = model.currentProduct { model.openAgent(product) } }
                 .keyboardShortcut("o", modifiers: [.command, .option]).disabled(model.currentProduct.map { $0.isDemo || !$0.hasLocal } ?? true)
+            Button("Open Agent for \(model.currentProduct?.group ?? "Group")…") { if let group = model.currentProduct?.group { model.openGroupAgent(group) } }
+                .keyboardShortcut("o", modifiers: [.command, .option, .shift]).disabled(model.currentProduct == nil)
             Button("Play") { if let product = model.currentProduct { model.play(product) } }
                 .keyboardShortcut("p", modifiers: [.command, .shift]).disabled(model.currentProduct.map { model.playOptions($0).isEmpty } ?? true)
             Button("Set Up Run…") { if let product = model.currentProduct { model.setUpRun(product) } }

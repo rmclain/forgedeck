@@ -139,6 +139,20 @@ enum Snapshot {
                 }
                 model.sheet = .remotePlans
             },
+            Shot(name: "sheet-group-agent") { model in
+                model.groupProposals = []
+                let saas = model.products.filter { $0.group == "SaaS Products" }
+                let states: [GraphFreshness] = [.current, .stale, .missing]
+                model.groupMembersOverride = saas.enumerated().map { index, product in
+                    var checkout = LocalCheckout()
+                    checkout.name = product.slug
+                    checkout.path = "/Users/you/Developer/\(product.slug)"
+                    var shown = product
+                    shown.isDemo = false
+                    return GroupMember(product: shown, checkout: index < states.count ? checkout : nil, graph: index < states.count ? states[index] : .missing)
+                }
+                model.sheet = .groupAgent("SaaS Products")
+            },
         ]
         if let product = lumen {
             for tab in ProductTab.allCases {

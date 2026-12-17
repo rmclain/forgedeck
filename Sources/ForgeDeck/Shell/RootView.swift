@@ -289,11 +289,14 @@ struct Sidebar: View {
             .buttonStyle(RowButtonStyle(height: 24))
             .contextMenu {
                 if !isFavorites {
+                    Button("Open Agent for Group…") { model.openGroupAgent(name) }
+                    Divider()
                     Button("Rename Group…") { model.sheet = .rename(.group(name)) }
                 }
             }
             .accessibilityLabel("\(name), \(items.count) products, \(open ? "expanded" : "collapsed")")
             .accessibilityAction(named: "Rename Group") { if !isFavorites { model.sheet = .rename(.group(name)) } }
+            .accessibilityAction(named: "Open Agent for Group") { if !isFavorites { model.openGroupAgent(name) } }
             if open {
                 ForEach(items) { product in
                     Button { model.open(product) } label: {

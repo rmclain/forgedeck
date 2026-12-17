@@ -156,6 +156,8 @@ enum SheetKind: Identifiable {
     /// Review and confirm a batch agent-driven Git sync across dirty/ahead/behind repositories.
     case gitSync
     case remotePlans
+    /// One agent session across a sidebar group's products.
+    case groupAgent(String)
 
     var id: String {
         switch self {
@@ -188,6 +190,7 @@ enum SheetKind: Identifiable {
         case .keys(let mode): "keys-\(mode.id)"
         case .gitSync: "git-sync"
         case .remotePlans: "remote-plans"
+        case .groupAgent(let group): "group-agent-\(group)"
         }
     }
 }
@@ -418,6 +421,14 @@ final class AppModel {
     // Work in progress
     var refreshing: Set<UUID> = []
     var packing: Set<UUID> = []
+    /// A group agent session being prepared: the group, and what is happening now (graphing a product, merging, starting).
+    var groupLaunch: (group: String, step: String)?
+    /// Runs graphify for group sessions. The self-test swaps in a scripted runner.
+    @ObservationIgnored var groupGraphRunner: any ProcessRunning = SystemProcessRunner()
+    /// The graphify the self-test scripts; nil finds the installed one.
+    @ObservationIgnored var graphifyProgram: URL?
+    /// Members shown by the group agent sheet in snapshots, where demo products have no code on this Mac.
+    @ObservationIgnored var groupMembersOverride: [GroupMember]?
     /// Bumped to re-check which tools are installed.
     var toolsVersion = 0
     /// Tools being installed in the background, by catalog id.

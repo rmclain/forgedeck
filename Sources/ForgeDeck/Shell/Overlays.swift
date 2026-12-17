@@ -18,6 +18,10 @@ extension AppModel {
     func paletteCommands(openSettings: @escaping @MainActor () -> Void) -> [PaletteCommand] {
         var commands: [PaletteCommand] = []
         let current = currentProduct
+        for group in groupsWithProducts {
+            commands.append(PaletteCommand(id: "group-agent-\(group)", label: "Agent for \(group)", group: "Local", icon: .sparkle,
+                                           kbd: current?.group == group ? "⌘⌥⇧O" : "") { self.openGroupAgent(group) })
+        }
         if let product = current {
             if product.hasLocal, !product.isDemo {
                 for checkout in product.checkouts {
@@ -479,6 +483,7 @@ struct SheetHost: View {
                     case .keys(let mode): KeysSheet(mode: mode)
                     case .gitSync: GitSyncSheet()
                     case .remotePlans: RemotePlansSheet()
+                    case .groupAgent(let group): GroupAgentSheet(group: group)
                     }
                 }
                 .id(sheet.id)
