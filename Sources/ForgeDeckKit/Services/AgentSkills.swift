@@ -184,6 +184,12 @@ public enum AgentSkills {
         SkillRepository(id: "huggingface/skills", name: "Hugging Face Skills",
                         summary: "Work with the Hugging Face hub: models, datasets, the hf command line, and cloud setup.",
                         knownSkills: ["hf-cli"]),
+        SkillRepository(id: "htdt/godogen", name: "Godogen",
+                        summary: "Build games and rendered video with Godot, Bevy, Babylon.js, or three.js: engine guides, headless capture, and asset generation.",
+                        knownSkills: ["engine-guide", "asset-gen"]),
+        SkillRepository(id: "TabooHarmony/roblox-brain", name: "roblox-brain",
+                        summary: "The Roblox facts agents get wrong: Luau, networking, data, UI, Studio's MCP server, and publishing, checked against Roblox's docs.",
+                        knownSkills: ["roblox-luau", "roblox-studio-mcp"]),
     ]
 
     // MARK: Repository names

@@ -57,6 +57,10 @@ public enum MCPApps {
                                    "FigCraft", "TextureCraft", "MaterialCraft", "SoundCraft", "WordCraft", "DeckCraft", "CADCraft", "GridCraft",
                                    "Craft Anything"]
 
+    /// diivi/aseprite-mcp has no package to install: uv runs its module from a pinned commit, with Aseprite's own binary.
+    static let asepriteServer = "env ASEPRITE_PATH=/Applications/Aseprite.app/Contents/MacOS/aseprite uv run --no-project --python 3.13 "
+        + "--with git+https://github.com/diivi/aseprite-mcp@adf2f276804e1f0e10560f5646ac24fca5d84f7f python -m aseprite_mcp"
+
     public static let catalog: [MCPApp] = [
         MCPApp(id: "claude-desktop", name: "Claude", category: .agents,
                summary: "Anthropic's desktop app. It runs MCP servers too, so these apps work from a chat as well as from Claude Code.",
@@ -94,6 +98,14 @@ public enum MCPApps {
                                      kind: .command, target: "uvx mcp-for-blender", signsIn: false),
                setup: "Install the add-on once (Set Up MCP), then enable \"Blender MCP\" in Blender's Preferences › Add-ons. It starts with Blender.",
                setupCommand: ["uvx", "mcp-for-blender", "install-addon"], fits: [.games, .design]),
+        MCPApp(id: "aseprite", name: "Aseprite", category: .design,
+               summary: "Pixel art and sprite animation. With the Aseprite MCP server an agent draws sprites, animates them frame by frame, looks at its own work, and exports sprite sheets.",
+               homepage: "https://www.aseprite.org", appNames: ["Aseprite"],
+               download: "https://www.aseprite.org/download/",
+               server: MCPSuggestion(name: "aseprite", title: "Aseprite", why: "Draws and animates pixel-art sprites in Aseprite and exports sprite sheets and GIFs",
+                                     kind: .command, target: asepriteServer, signsIn: false),
+               setup: "Needs uv and Aseprite in Applications (bought from aseprite.org or Steam). The server runs Aseprite in the background; nothing has to be open.",
+               fits: [.games, .design]),
         MCPApp(id: "hi3d", name: "Hi3D", category: .threeD,
                summary: "Text and images to textured 3D models. Its hosted MCP server lets an agent quote, create, and download models (paid per model) for a game or a scene.",
                homepage: "https://hi3d.ai", appNames: ["Hi3D"],

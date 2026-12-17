@@ -7,7 +7,7 @@ import Foundation
 // Unity-Technologies/skills, pbakaus/impeccable, Leonxlnx/taste-skill, Nutlope/hallmark.
 
 extension StarterKit {
-    public static let all: [StarterKit] = [macApp, mobileApp, webApp, saas, wordpressPlugin, aiAgent, mcpServer, roblox, unity, phaser, gameAnything]
+    public static let all: [StarterKit] = [macApp, mobileApp, webApp, saas, wordpressPlugin, aiAgent, mcpServer, roblox, unity, godot, phaser, gameAnything]
 
     // MARK: Shared pieces
 
@@ -405,7 +405,7 @@ extension StarterKit {
 
     static let roblox = StarterKit(
         id: "roblox-game", title: "Roblox Game", summary: "Luau game in Git with Rojo and roblox-brain's skills, built in vertical slices and playtested in Studio",
-        category: .games, stack: ["Roblox", "Luau", "Rojo"], tools: ["rokit", "rojo"],
+        category: .games, stack: ["Roblox", "Luau", "Rojo"], tools: ["rokit", "rojo", "asphalt", "rocale-cli"],
         prompt: """
         # {name}: a Roblox game
 
@@ -432,6 +432,16 @@ extension StarterKit {
         server decides damage, currency, and inventory; the client only asks.
         - Data goes through one DataStore module with session locking, retries, and a schema version.
         - Game rules live in pure modules with their dependencies passed in, so they can be tested outside a running game.
+        - Tests use Jest Roblox (`roblox/jest` and `roblox/jest-globals` from Wally as dev dependencies, specs in \
+        `__tests__/*.spec.luau`). To run them without opening Studio, `rocale-cli run` (Roblox/rocale-cli, pinned with \
+        Rokit) builds the Rojo project and runs it through Open Cloud on a separate test place. It needs an Open Cloud \
+        key in `ROBLOX_API_KEY` with `luau-execution-sessions:write` and `universe-places:write`, and the test place's \
+        universe and place ids: ask me for them, take the key only from the environment, and never write it to a file. \
+        Open Cloud limits how often it runs, so batch the specs into one run.
+        - Images, sounds, and models you make live as files under `assets/` and reach the game through Asphalt \
+        (jackTabsCode/asphalt, `rokit add jacktabscode/asphalt`, configured in `asphalt.toml`): it generates the Luau \
+        that references them and records uploads in `asphalt.lock.toml`, which is committed. Check with `asphalt sync \
+        debug` or `asphalt sync cloud --dry-run`. Uploads to Roblox are permanent: ask me before `asphalt sync` uploads.
         - Design for phones first: touch controls, safe areas, UI that scales, and a gamepad path.
         - No third-party Creator Store asset or model goes in without a security check for hidden scripts.
         - Studio has a built-in MCP server. `roblox-get-started` connects it (for this project only: \
@@ -451,7 +461,8 @@ extension StarterKit {
         - Open a working place only when it is not open, once (`open -a RobloxStudio <file>`), then list again to get \
         its `studio_id`. Code reaches it through `rojo serve` and the Rojo plugin, not by rebuilding the place.
         - `rojo build -o build/<name>.rbxl` is a build check. Never open its output, save into it, or copy it over a \
-        working place. Don't make a new place file to test a task; playtest in the working place.
+        working place. Don't make a new place file to test a task: run rule tests with `rocale-cli` when it is set up, \
+        and playtest in the working place.
         - Save with `save_place` to the working place, after stopping a playtest you started.
         - When more windows are open than places, don't guess and don't close them: tell me which windows are open, \
         which one you used, and which hold unsaved changes, and wait for me.
@@ -537,6 +548,9 @@ extension StarterKit {
             Reference("Quenty/NevermoreEngine", "A large, maintained Rojo and Wally codebase: packages, services, and tests"),
             Reference("Sleitnick/RbxUtil", "Small, maintained utility packages (Signal, Trove, Comm) instead of the archived Knit"),
             Reference("Roblox/creator-docs", "Roblox's own documentation, for the current engine APIs"),
+            Reference("Roblox/jest-roblox", "Roblox's port of Jest: specs, matchers, mocks, and running in Open Cloud"),
+            Reference("Roblox/rocale-cli", "Builds a Rojo project and runs it through Open Cloud Luau Execution, with no Studio window"),
+            Reference("jackTabsCode/asphalt", "Assets as files in Git, uploaded to Roblox and referenced from generated Luau"),
         ])
 
     static let unity = StarterKit(
@@ -556,6 +570,11 @@ extension StarterKit {
         (`unity-scriptableobjects`); input through the Input System with an actions asset (`unity-input-system`).
         - Assembly definitions for game code and tests. EditMode tests for logic and PlayMode tests for the core loop.
         - Source control: a Unity .gitignore, Git LFS for large binary assets, and text serialization for scenes and prefabs.
+        - To see the game, not only compile it, use the `unity` CLI's MCP server (`unity mcp`, in ForgeDeck's MCP tab): \
+        it drives the editor that has this project open, for play mode, captures, and tests. Reuse that editor; don't \
+        open the project in a second one.
+        - 3D models are glTF or GLB where the pipeline allows: `npx @gltf-transform/cli@4.5.1 inspect <file>` shows \
+        what makes one heavy before it goes in.
         - Do not publish builds or change store or Unity Cloud settings; tell me what to do.
 
         ## Plan
@@ -586,6 +605,61 @@ extension StarterKit {
             Reference("Unity-Technologies/game-programming-patterns-demo", "Small examples of the common game programming patterns"),
             Reference("UnityTechnologies/InputSystem_Warriors", "Input System action maps and local multiplayer"),
             Reference("game-ci/unity-builder", "Building and testing Unity in CI"),
+        ])
+
+    static let godotPrompter = "jame581/GodotPrompter"
+
+    static let godot = StarterKit(
+        id: "godot-game", title: "Godot Game", summary: "Godot 4 in GDScript, with GodotPrompter's skills, GUT tests, and headless builds and screenshots",
+        category: .games, stack: ["Godot", "GDScript"], tools: ["godot", "gdlint", "gdformat"],
+        prompt: """
+        # {name}: a Godot game
+
+        This is a Godot 4 game. Not Unity, Roblox, or Unreal; don't plan or install anything for another engine.
+
+        ## What it is
+        {idea}
+
+        ## How the project works
+        - Godot 4.5 or later, in GDScript with static types, set up with `godot-project-setup`: assets, scenes, and \
+        scripts in their own folders, autoloads kept few, and a Godot `.gitignore` (`.godot/` stays out of Git). Use C# \
+        only if I ask for it; that needs the .NET build of Godot.
+        - GodotPrompter's skills (the `godot-prompter` plugin) cover each system. Before building a new system, load the \
+        matching skill (`state-machine`, `player-controller`, `save-load`, `godot-ui`, `input-handling`, and so on) and \
+        say which you loaded. `godot-grill` settles open design decisions first.
+        - `engine-guide` (htdt/godogen) has the build commands, headless capture to screenshots and video, and the traps \
+        that pass a build and break at runtime: read its Godot guide before the first task.
+        - Game rules live in plain scripts and Resources with no scene dependencies, so they can be tested headless.
+        - The editor is optional: everything runs with `godot --headless --path .` (import, tests, export, capture). \
+        When I have the editor open, don't open the project in a second editor.
+        - Assets you can use: made here, or with a license that allows it, listed in `CREDITS.md`. `asset-gen` (godogen) \
+        generates images, sprites, and sound; ask me before any paid generation, and take provider keys only from the \
+        environment. Keep PNGs lean with `oxipng` and 3D models as glTF or GLB.
+
+        ## Plan
+        Start with the smallest playable version of the core loop in one scene, then add to it in slices that each end \
+        playable. If something important is missing, ask me up to four questions first. The first task sets up the \
+        project, GUT (`godot-testing`), gdlint and gdformat, and an export preset, so every later task can be checked.
+
+        {references}
+
+        ## Done means
+        `gdlint` and `gdformat --check` report nothing, the GUT tests pass headless \
+        (`godot --headless -s addons/gut/gut_cmdln.gd -gdir=res://test -gexit`), the project exports with \
+        `godot --headless --export-release`, and a headless screenshot of the slice shows it working. \(doneLine)
+        """,
+        skills: [
+            ProposedSkill(name: "godot-prompter", plugin: "godot-prompter", marketplace: godotPrompter,
+                          why: "59 Godot 4 skills: project setup, state machines, controllers, UI, save and load, testing, and export"),
+            ProposedSkill(name: "engine-guide", repo: "htdt/godogen",
+                          why: "Godot build commands, headless screenshots and video, and the traps that break at runtime"),
+            ProposedSkill(name: "asset-gen", repo: "htdt/godogen",
+                          why: "Sprites, images, and sound for the game; paid providers only with your yes"),
+        ],
+        references: [
+            Reference("godotengine/godot-demo-projects", "Godot's official demos, one small project per feature"),
+            Reference("bitwes/Gut", "GUT, the GDScript unit testing framework, and its command line runner"),
+            Reference(godotPrompter, "The skills themselves, with worked GDScript and C# examples"),
         ])
 
     static let phaser = StarterKit(

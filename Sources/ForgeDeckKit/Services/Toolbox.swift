@@ -6,7 +6,7 @@ import Foundation
 // and confirm the command. Each action is an argument array; nothing goes through a shell.
 
 public enum ToolCategory: String, CaseIterable, Sendable, Codable {
-    case essentials, tokens, repoHealth, git, usage
+    case essentials, tokens, repoHealth, git, gameAssets, usage
 
     public var title: String {
         switch self {
@@ -14,6 +14,7 @@ public enum ToolCategory: String, CaseIterable, Sendable, Codable {
         case .tokens: "Save tokens"
         case .repoHealth: "Repository health"
         case .git: "Git"
+        case .gameAssets: "Game assets"
         case .usage: "AI usage"
         }
     }
@@ -24,6 +25,7 @@ public enum ToolCategory: String, CaseIterable, Sendable, Codable {
         case .tokens: "Let an agent find code by structure instead of reading whole files."
         case .repoHealth: "Find leaked secrets, vulnerable dependencies, and what a codebase is made of."
         case .git: "Read changes and history more easily."
+        case .gameAssets: "Check images, 3D models, and game scripts before they weigh down a build."
         case .usage: "See what your AI sessions cost."
         }
     }
@@ -157,6 +159,31 @@ public enum Toolbox {
                  install: [InstallOption(method: .brew, command: ["brew", "install", "git-cliff"])],
                  actions: [ToolAction(id: "cliff-unreleased", label: "Draft notes since the last tag", arguments: ["--workdir", "{path}", "--unreleased"],
                                       note: "Prints to the log. Writes nothing.")]),
+        ToolSpec(id: "oxipng", name: "oxipng", category: .gameAssets,
+                 summary: "Losslessly shrinks PNG files: sprites, textures, icons, and UI.",
+                 why: "Shows how much a game's images could shrink before anyone opens an image editor.",
+                 homepage: "https://github.com/shssoichiro/oxipng", executable: "oxipng", npxPackage: nil,
+                 install: [InstallOption(method: .brew, command: ["brew", "install", "oxipng"])],
+                 actions: [ToolAction(id: "oxipng-dry-run", label: "How much the PNGs could shrink",
+                                      arguments: ["--dry-run", "--recursive", "--opt", "2", "{path}"],
+                                      note: "Dry run: writes nothing, only reports the savings per file.")],
+                 agentHint: "`oxipng --opt 2 --strip safe <files>` shrinks PNGs losslessly; run it with `--dry-run` first."),
+        ToolSpec(id: "gdtoolkit", name: "gdtoolkit", category: .gameAssets,
+                 summary: "Lints and formats GDScript for Godot 4 (gdlint, gdformat).",
+                 why: "Catches GDScript mistakes and style drift without opening the Godot editor.",
+                 homepage: "https://github.com/Scony/godot-gdscript-toolkit", executable: "gdlint", npxPackage: nil,
+                 install: [InstallOption(method: .brew, command: ["brew", "install", "gdtoolkit"])],
+                 actions: [ToolAction(id: "gdlint-check", label: "Lint GDScript", arguments: ["{path}"],
+                                      note: "Read-only. Reads every .gd file in the folder."),
+                           ToolAction(id: "gdformat-check", label: "Check GDScript formatting", arguments: ["--check", "--diff", "{path}"],
+                                      program: "gdformat", note: "Read-only. Shows what gdformat would change.")],
+                 agentHint: "`gdlint` and `gdformat --check` check GDScript; run them on the files you changed."),
+        ToolSpec(id: "gltf-transform", name: "glTF-Transform", category: .gameAssets,
+                 summary: "Inspects and optimizes glTF and GLB 3D models: size, textures, meshes, draw calls.",
+                 why: "An agent sees what makes a model heavy, then compresses it, without a 3D app.",
+                 homepage: "https://gltf-transform.dev/cli", executable: nil, npxPackage: "@gltf-transform/cli@4.5.1",
+                 install: [], actions: [],
+                 agentHint: "`npx @gltf-transform/cli@4.5.1 inspect <model.glb>` reports a model's size, textures, and meshes; `optimize` compresses it into a new file."),
         ToolSpec(id: "ccusage", name: "ccusage", category: .usage,
                  summary: "Reports Claude Code token use and cost from the logs on this Mac.",
                  why: "Measure whether a context change actually saved tokens.",
