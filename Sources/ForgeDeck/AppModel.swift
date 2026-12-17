@@ -309,6 +309,11 @@ final class AppModel {
     // Remote Mac. The pairing code lives only in memory, so it never reaches a file.
     var pairingCode: PairingCode?
     var remoteProducts: [RemoteProduct] = []
+    /// How this Mac's checkout of each paired-Mac product compares with the host's, by the host's slug.
+    var remoteComparisons: [String: MachineComparison] = [:]
+    /// Checkout and host commit pairs already fetched for, so a commit that was never pushed is fetched for once.
+    @ObservationIgnored var remoteFetchedFor: Set<String> = []
+    @ObservationIgnored var remoteComparing = false
     var remoteProblem: String?
     var remoteCheckedAt: Date?
     var remoteBusy = false

@@ -114,6 +114,8 @@ import Testing
         #expect(shared.head == "main · 1a2b3c4" && shared.state == "3 uncommitted, 1 ahead" && shared.subject == "Add the island map")
         let json = String(decoding: try JSONEncoder().encode(shared), as: UTF8.self)
         #expect(!json.contains("github.com"), "remote URLs stay on the host")
+        #expect(!json.contains("secret-repo") && shared.repository == RepositoryIdentity.make("https://github.com/me/secret-repo"),
+                "the repository goes as a one-way hash that the same clone elsewhere matches")
         git.isDetached = true
         git.unstaged = 0; git.untracked = 0; git.ahead = 0
         #expect(RemoteGit.from(git)?.head == "detached · 1a2b3c4" && RemoteGit.from(git)?.state == "clean")

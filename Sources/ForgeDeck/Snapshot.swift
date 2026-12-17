@@ -108,6 +108,16 @@ enum Snapshot {
                 model.remoteProducts = products
                 model.remoteCheckedAt = .now
                 model.remoteProblem = nil
+                // This Mac's checkouts of the same projects: behind on the first, ahead on the second, diverged on the third.
+                let positions: [MachineComparison.Position] = [.thereAhead(2), .hereAhead(1), .diverged(here: 1, there: 3)]
+                model.remoteComparisons = Dictionary(uniqueKeysWithValues: zip(model.products.prefix(3), positions).map { product, position in
+                    var checkout = LocalCheckout()
+                    checkout.name = product.slug
+                    let counterpart = RemoteCounterpart(productID: product.id, productName: product.name, checkout: checkout, byName: false)
+                    return (product.slug, MachineComparison(position: position, counterpart: counterpart, hereHead: "4e8d0b2", hereBranch: "main",
+                                                            thereBranch: "main", hereUncommitted: position == .hereAhead(1) ? 0 : 1, thereUncommitted: 4,
+                                                            fetched: true, key: ""))
+                })
                 if let slug = products.first?.slug { model.route = .remote(slug) }
             },
             Shot(name: "sheet-transfer") { model in

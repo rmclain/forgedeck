@@ -70,6 +70,11 @@ struct RemoteSidebarSection: View {
                 if let waiting = product.waiting, !waiting.isEmpty {
                     Icon(.yourTurn, size: 10, weight: .semibold).foregroundStyle(Ink.warn).help("Waiting on you: " + waiting.joined(separator: ", "))
                 }
+                if let comparison = model.remoteComparisons[product.slug], let icon = NewestMarker.icon(comparison) {
+                    let host = model.remoteHost?.hostName ?? "the remote Mac"
+                    Icon(icon, size: 10, weight: .semibold).foregroundStyle(Ink.tone(comparison.tone))
+                        .help(([comparison.headline(host: host)] + [comparison.uncommitted(host: host)].compactMap { $0 }).joined(separator: ". "))
+                }
                 if let active {
                     let progress = active.progress
                     Text("\(progress.done)/\(progress.total)").kitType(.meta, active.running == true ? Ink.accentText : Ink.text3).monospacedDigit()
@@ -84,6 +89,7 @@ struct RemoteSidebarSection: View {
         .help(product.git.map { "On \(model.remoteHost?.hostName ?? "the remote Mac"): \($0.head), \($0.state)" } ?? product.name)
         .accessibilityLabel("\(product.name) on \(model.remoteHost?.hostName ?? "the remote Mac"), \(product.status ?? "")"
                             + (product.git.map { ", \($0.head), \($0.state)" } ?? "")
+                            + (model.remoteComparisons[product.slug].map { ", " + $0.headline(host: model.remoteHost?.hostName ?? "the remote Mac") } ?? "")
                             + (active.map { ", plan \($0.progress.done) of \($0.progress.total) done" } ?? ""))
     }
 }
@@ -103,6 +109,19 @@ struct RemoteMonogram: View {
     }
 }
 
+/// The sidebar's sign for which Mac has the newer commits. None when both are on the same commit with nothing uncommitted.
+enum NewestMarker {
+    static func icon(_ comparison: MachineComparison) -> KitIcon? {
+        switch comparison.newest {
+        case .there: .download
+        case .here: .upload
+        case .both: .diverged
+        case .same: comparison.uncommitted(host: "") == nil ? nil : .info
+        case .unknown: comparison.position == .unrelated ? .alert : nil
+        }
+    }
+}
+
 /// The right-click menu of a product on the paired Mac, on its sidebar row and its page header.
 struct RemoteProductMenu: View {
     @Environment(AppModel.self) private var model
@@ -118,6 +137,10 @@ struct RemoteProductMenu: View {
             Text("Commit not shared: update ForgeDeck on \(model.remoteHost?.hostName ?? "the remote Mac")")
         }
         Divider()
+        if let local = model.localCounterpart(product) {
+            Button("Open \(local.name) on This Mac") { model.open(local) }
+            Button("Fetch on This Mac") { model.fetchForRemote(product) }
+        }
         Button("Read Again") { Task { await model.refreshRemote() } }.disabled(model.remoteBusy)
         SettingsLink { Text("Remote Mac Settings…") }
     }
@@ -186,6 +209,7 @@ struct RemoteProductPage: View {
                     TagBadge("On \(host)")
                 }
                 if let git = product.git { gitLine(git) }
+                if let comparison = model.remoteComparisons[product.slug] { compareLine(comparison) }
                 Text(readLine).kitType(.meta, Ink.text3)
             }
             Spacer(minLength: Space.sm)
@@ -200,7 +224,7 @@ struct RemoteProductPage: View {
     private func gitLine(_ git: RemoteGit) -> some View {
         HStack(spacing: Space.xs) {
             Icon(.branch, size: 11).foregroundStyle(Ink.text3)
-            Text(git.head).kitType(.monoSmall, Ink.text2).lineLimit(1).textSelection(.enabled)
+            Text("\(host): \(git.head)").kitType(.monoSmall, Ink.text2).lineLimit(1).textSelection(.enabled)
             Text("· \(git.state)").kitType(.meta, git.conflicted ?? 0 > 0 ? Ink.warn : Ink.text3).lineLimit(1)
             if let subject = git.subject {
                 Text("· \(subject)").kitType(.meta, Ink.text3).lineLimit(1).truncationMode(.tail)
@@ -209,6 +233,28 @@ struct RemoteProductPage: View {
         .help(git.committedAt.map { "Last commit \(RelativeTime.short($0, now: model.now)) on \(host)" } ?? "The checkout on \(host)")
         .accessibilityElement(children: .combine)
         .accessibilityLabel("On \(host): \(git.head), \(git.state)" + (git.subject.map { ", last commit: \($0)" } ?? ""))
+    }
+
+    /// This Mac's checkout of the same project, and which Mac has the newer commits.
+    private func compareLine(_ comparison: MachineComparison) -> some View {
+        let notes = [comparison.uncommitted(host: host), comparison.branches(host: host),
+                     comparison.counterpart.byName ? "Matched by name: \(host) doesn't share its repository yet" : nil].compactMap { $0 }
+        return VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(spacing: Space.xs) {
+                Icon(.laptop, size: 11).foregroundStyle(Ink.text3)
+                Text("This Mac: " + [comparison.hereBranch ?? "detached", comparison.hereHead].compactMap { $0 }.joined(separator: " · "))
+                    .kitType(.monoSmall, Ink.text2).lineLimit(1)
+                StatusPill(comparison.headline(host: host), tone: comparison.tone)
+            }
+            if !notes.isEmpty {
+                Text(notes.joined(separator: " · ")).kitType(.meta, comparison.hereUncommitted > 0 && comparison.thereUncommitted > 0 ? Ink.warn : Ink.text3)
+                    .lineLimit(2)
+            }
+        }
+        .help("Compared with \(comparison.counterpart.productName) on this Mac (\(comparison.counterpart.checkout.name)) by this Mac's Git"
+              + (comparison.fetched ? ", after fetching" : ""))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("This Mac: \(comparison.hereBranch ?? "detached"), \(comparison.headline(host: host))" + (notes.isEmpty ? "" : ", " + notes.joined(separator: ", ")))
     }
 
     private var readLine: String {

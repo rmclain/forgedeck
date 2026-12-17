@@ -267,6 +267,9 @@ public struct RemoteProduct: Codable, Hashable, Sendable, Identifiable {
 
 /// Where a product's checkout on the host stands. Branch, commit, and counts only: no remote URLs and no folder paths.
 public struct RemoteGit: Codable, Hashable, Sendable {
+    /// Which repository it is, as a one-way hash of its origin URL (`RepositoryIdentity`), so the paired Mac can find
+    /// the same project without learning the URL. nil with no remote, or from a host older than 0.30.4.
+    public var repository: String?
     public var branch: String?
     public var detached: Bool?
     /// The full commit id, for copying.
@@ -280,9 +283,9 @@ public struct RemoteGit: Codable, Hashable, Sendable {
     public var conflicted: Int?
     public var observedAt: Date?
 
-    public init(branch: String?, detached: Bool? = nil, sha: String?, subject: String? = nil, committedAt: Date? = nil,
+    public init(repository: String? = nil, branch: String?, detached: Bool? = nil, sha: String?, subject: String? = nil, committedAt: Date? = nil,
                 ahead: Int? = nil, behind: Int? = nil, uncommitted: Int = 0, conflicted: Int? = nil, observedAt: Date? = nil) {
-        self.branch = branch; self.detached = detached; self.sha = sha; self.subject = subject; self.committedAt = committedAt
+        self.repository = repository; self.branch = branch; self.detached = detached; self.sha = sha; self.subject = subject; self.committedAt = committedAt
         self.ahead = ahead; self.behind = behind; self.uncommitted = uncommitted; self.conflicted = conflicted; self.observedAt = observedAt
     }
 
@@ -291,7 +294,7 @@ public struct RemoteGit: Codable, Hashable, Sendable {
         guard let git, git.available, git.isRepository else { return nil }
         let head = git.recentCommits.first { $0.sha == git.headSHA } ?? (git.headSHA == nil ? nil : git.recentCommits.first)
         let subject = head.map { Redactor().redact(String($0.subject.prefix(120))) }.flatMap { $0.isEmpty ? nil : $0 }
-        return RemoteGit(branch: git.isDetached ? nil : git.branch, detached: git.isDetached ? true : nil, sha: git.headSHA,
+        return RemoteGit(repository: RepositoryIdentity.of(git), branch: git.isDetached ? nil : git.branch, detached: git.isDetached ? true : nil, sha: git.headSHA,
                          subject: subject, committedAt: head?.date, ahead: git.ahead, behind: git.behind,
                          uncommitted: git.staged + git.unstaged + git.untracked, conflicted: git.conflicted > 0 ? git.conflicted : nil,
                          observedAt: git.observedAt)

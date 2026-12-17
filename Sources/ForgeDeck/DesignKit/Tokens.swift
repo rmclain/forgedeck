@@ -228,6 +228,8 @@ enum KitIcon: String {
     case pencil = "pencil"
     case more = "ellipsis"
     case download = "arrow.down.circle"
+    case upload = "arrow.up.circle"
+    case diverged = "arrow.up.arrow.down.circle"
     case info = "info.circle"
     case hammer = "hammer"
     case wrench = "wrench.and.screwdriver"

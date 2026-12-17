@@ -501,6 +501,7 @@ extension AppModel {
             remoteProducts = snapshot.products
             remoteProblem = nil
             remoteCheckedAt = .now
+            Task { await compareWithRemote() }
             return
         }
         let response = await remoteCall("remote.products")
@@ -513,6 +514,57 @@ extension AppModel {
         remoteProducts = products
         remoteProblem = nil
         remoteCheckedAt = .now
+        Task { await compareWithRemote() }
+    }
+
+    /// Compares each paired-Mac product with this Mac's checkout of it. Git runs only when either side's commit, branch,
+    /// or uncommitted count changed; a host commit this Mac lacks is fetched once.
+    func compareWithRemote() async {
+        guard !remoteComparing else { return }
+        remoteComparing = true
+        defer { remoteComparing = false }
+        var next: [String: MachineComparison] = [:]
+        for product in remoteProducts {
+            guard let there = product.git,
+                  let counterpart = MachineCompare.counterpart(for: product, portfolio: portfolio, cache: cache) else { continue }
+            let here = cache.git[counterpart.checkout.id]
+            if let known = remoteComparisons[product.slug], known.key == MachineCompare.key(here: here, there: there, counterpart: counterpart) {
+                next[product.slug] = known
+                continue
+            }
+            let fetchKey = "\(counterpart.checkout.id)|\(there.sha ?? "")"
+            let result = await MachineCompare.compare(counterpart, here: here, there: there, git: engine.git,
+                                                      fetch: !remoteFetchedFor.contains(fetchKey))
+            if result.fetched { remoteFetchedFor.insert(fetchKey) }
+            next[product.slug] = result
+        }
+        remoteComparisons = next
+    }
+
+    /// This Mac's product for a paired-Mac product, when one matches.
+    func localCounterpart(_ remote: RemoteProduct) -> Product? {
+        (remoteComparisons[remote.slug]?.counterpart.productID).flatMap { product($0) }
+    }
+
+    /// Fetches this Mac's checkout of a paired-Mac product, reads it again, and compares again.
+    func fetchForRemote(_ remote: RemoteProduct) {
+        guard let counterpart = remoteComparisons[remote.slug]?.counterpart
+                ?? MachineCompare.counterpart(for: remote, portfolio: portfolio, cache: cache),
+              let local = product(counterpart.productID) else {
+            return show("\(remote.name) has no checkout on this Mac.", isError: true)
+        }
+        Task {
+            show("Fetching \(counterpart.checkout.name)…")
+            let result = await engine.git.fetch(path: counterpart.checkout.path)
+            guard result?.ok == true else {
+                return show("Fetch failed: \(Redactor().redact(result?.stderr.split(separator: "\n").first.map(String.init) ?? "git could not run"))", isError: true)
+            }
+            await refresh(local, announce: false)
+            remoteComparisons[remote.slug] = nil
+            await compareWithRemote()
+            let host = remoteHost?.hostName ?? "the remote Mac"
+            show(remoteComparisons[remote.slug].map { "Fetched \(counterpart.checkout.name). \($0.headline(host: host))" } ?? "Fetched \(counterpart.checkout.name)")
+        }
     }
 
     @discardableResult
