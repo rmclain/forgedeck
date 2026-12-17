@@ -482,7 +482,7 @@ extension StarterKit {
         Prefer the skills over memory for Roblox APIs; say which skills you loaded.
 
         ## Studio windows
-        - One working copy per place, listed under Places below. Save map and art changes only there, with `save_place`.
+        - At most one Studio window per place. One working copy per place, listed under Places below. Save map and art changes only there, with `save_place`.
         - Call `list_roblox_studios` first and reuse an open window's `studio_id`. Never open a second copy of an open place. A window missing from the list: restart the MCP connection, don't open another.
         - Never open or save into a `rojo build` output, and never make a new place file to test a task.
         - More windows open than places: list them, say which has unsaved changes, and ask before going on.
