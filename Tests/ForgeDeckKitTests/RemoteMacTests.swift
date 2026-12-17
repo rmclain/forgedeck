@@ -100,6 +100,29 @@ import Testing
         let shared = RemoteProduct.from(product)
         #expect(shared.plans.map(\.id) == [ready.id] && shared.plans.first?.steps.first?.title == "one")
     }
+
+    @Test func theHostSharesItsBranchAndCommitButNoRemotes() throws {
+        var git = GitSnapshot()
+        git.branch = "main"
+        git.headSHA = "1a2b3c4d5e6f7a8b9c0d"
+        git.unstaged = 2
+        git.untracked = 1
+        git.ahead = 1
+        git.remotes = ["origin": "git@github.com:me/secret-repo.git"]
+        git.recentCommits = [CommitSummary(sha: "1a2b3c4d5e6f7a8b9c0d", subject: "Add the island map", author: "me", date: .now)]
+        let shared = try #require(RemoteGit.from(git))
+        #expect(shared.head == "main · 1a2b3c4" && shared.state == "3 uncommitted, 1 ahead" && shared.subject == "Add the island map")
+        let json = String(decoding: try JSONEncoder().encode(shared), as: UTF8.self)
+        #expect(!json.contains("github.com"), "remote URLs stay on the host")
+        git.isDetached = true
+        git.unstaged = 0; git.untracked = 0; git.ahead = 0
+        #expect(RemoteGit.from(git)?.head == "detached · 1a2b3c4" && RemoteGit.from(git)?.state == "clean")
+        git.isRepository = false
+        #expect(RemoteGit.from(git) == nil)
+        // An older host sends no git; the product still decodes.
+        let old = try JSONDecoder().decode(RemoteProduct.self, from: Data(#"{"slug":"a","name":"A","openIssues":0,"plans":[]}"#.utf8))
+        #expect(old.git == nil)
+    }
 }
 
 @Suite struct RemoteMacSetupTests {

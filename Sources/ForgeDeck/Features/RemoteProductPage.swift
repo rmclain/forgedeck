@@ -80,7 +80,10 @@ struct RemoteSidebarSection: View {
             .padding(.leading, Space.xl).padding(.trailing, Space.sm)
         }
         .buttonStyle(RowButtonStyle(selected: selected))
+        .contextMenu { RemoteProductMenu(product: product) }
+        .help(product.git.map { "On \(model.remoteHost?.hostName ?? "the remote Mac"): \($0.head), \($0.state)" } ?? product.name)
         .accessibilityLabel("\(product.name) on \(model.remoteHost?.hostName ?? "the remote Mac"), \(product.status ?? "")"
+                            + (product.git.map { ", \($0.head), \($0.state)" } ?? "")
                             + (active.map { ", plan \($0.progress.done) of \($0.progress.total) done" } ?? ""))
     }
 }
@@ -97,6 +100,26 @@ struct RemoteMonogram: View {
             .frame(width: size, height: size)
             .background(Ink.chip, in: RoundedRectangle(cornerRadius: size * 0.28))
             .accessibilityHidden(true)
+    }
+}
+
+/// The right-click menu of a product on the paired Mac, on its sidebar row and its page header.
+struct RemoteProductMenu: View {
+    @Environment(AppModel.self) private var model
+    let product: RemoteProduct
+
+    var body: some View {
+        Button("Open") { model.openRemote(product.slug) }
+        Divider()
+        if let git = product.git {
+            if let sha = git.sha { Button("Copy Commit ID (\(git.shortSHA ?? ""))") { model.copy(sha, message: "Copied the commit ID") } }
+            if let branch = git.branch { Button("Copy Branch Name") { model.copy(branch, message: "Copied the branch name") } }
+        } else {
+            Text("Commit not shared: update ForgeDeck on \(model.remoteHost?.hostName ?? "the remote Mac")")
+        }
+        Divider()
+        Button("Read Again") { Task { await model.refreshRemote() } }.disabled(model.remoteBusy)
+        SettingsLink { Text("Remote Mac Settings…") }
     }
 }
 
@@ -162,6 +185,7 @@ struct RemoteProductPage: View {
                     if let status = product.status { StatusPill(status, tone: product.tone ?? .muted) }
                     TagBadge("On \(host)")
                 }
+                if let git = product.git { gitLine(git) }
                 Text(readLine).kitType(.meta, Ink.text3)
             }
             Spacer(minLength: Space.sm)
@@ -169,6 +193,22 @@ struct RemoteProductPage: View {
                 .help("Read \(host) again. This page also reads it every few seconds.")
                 .disabled(model.remoteBusy)
         }
+        .contextMenu { RemoteProductMenu(product: product) }
+    }
+
+    /// Branch, commit, and state of the host's checkout. Right-click to copy.
+    private func gitLine(_ git: RemoteGit) -> some View {
+        HStack(spacing: Space.xs) {
+            Icon(.branch, size: 11).foregroundStyle(Ink.text3)
+            Text(git.head).kitType(.monoSmall, Ink.text2).lineLimit(1).textSelection(.enabled)
+            Text("· \(git.state)").kitType(.meta, git.conflicted ?? 0 > 0 ? Ink.warn : Ink.text3).lineLimit(1)
+            if let subject = git.subject {
+                Text("· \(subject)").kitType(.meta, Ink.text3).lineLimit(1).truncationMode(.tail)
+            }
+        }
+        .help(git.committedAt.map { "Last commit \(RelativeTime.short($0, now: model.now)) on \(host)" } ?? "The checkout on \(host)")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("On \(host): \(git.head), \(git.state)" + (git.subject.map { ", last commit: \($0)" } ?? ""))
     }
 
     private var readLine: String {

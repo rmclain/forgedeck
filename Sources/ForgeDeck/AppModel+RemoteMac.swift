@@ -98,6 +98,7 @@ extension AppModel {
                                            tail: Array(tail.suffix(RemotePlan.maxTail)))
             }
             shared.terminals = remoteTerminals(product)
+            shared.git = RemoteGit.from(product.primaryCheckout.flatMap { cache.git[$0.id] })
             return shared
         }
         return RemoteMacSnapshot(hostName: thisMacName, access: mac.level, products: products)

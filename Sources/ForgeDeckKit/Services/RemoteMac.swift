@@ -243,6 +243,8 @@ public struct RemoteProduct: Codable, Hashable, Sendable, Identifiable {
     public var group: String?
     /// The product's terminals on the host, newest first. Filled by remote.snapshot from a host on 0.30 or later.
     public var terminals: [RemoteTerminal]?
+    /// Where the host's checkout stands: branch, commit, and uncommitted changes. nil from a host before 0.30.2.
+    public var git: RemoteGit?
 
     public init(slug: String, name: String, openIssues: Int, plans: [RemotePlan]) {
         self.slug = slug
@@ -260,6 +262,57 @@ public struct RemoteProduct: Codable, Hashable, Sendable, Identifiable {
     public var activePlan: RemotePlan? {
         let running = plans.filter { $0.phase == "executing" }
         return running.first { $0.running == true } ?? running.first
+    }
+}
+
+/// Where a product's checkout on the host stands. Branch, commit, and counts only: no remote URLs and no folder paths.
+public struct RemoteGit: Codable, Hashable, Sendable {
+    public var branch: String?
+    public var detached: Bool?
+    /// The full commit id, for copying.
+    public var sha: String?
+    /// The last commit's subject, masked for anything shaped like a secret.
+    public var subject: String?
+    public var committedAt: Date?
+    public var ahead: Int?
+    public var behind: Int?
+    public var uncommitted: Int
+    public var conflicted: Int?
+    public var observedAt: Date?
+
+    public init(branch: String?, detached: Bool? = nil, sha: String?, subject: String? = nil, committedAt: Date? = nil,
+                ahead: Int? = nil, behind: Int? = nil, uncommitted: Int = 0, conflicted: Int? = nil, observedAt: Date? = nil) {
+        self.branch = branch; self.detached = detached; self.sha = sha; self.subject = subject; self.committedAt = committedAt
+        self.ahead = ahead; self.behind = behind; self.uncommitted = uncommitted; self.conflicted = conflicted; self.observedAt = observedAt
+    }
+
+    /// What the host's Git reading of the primary checkout shares. nil when the folder is missing or not a repository.
+    public static func from(_ git: GitSnapshot?) -> RemoteGit? {
+        guard let git, git.available, git.isRepository else { return nil }
+        let head = git.recentCommits.first { $0.sha == git.headSHA } ?? (git.headSHA == nil ? nil : git.recentCommits.first)
+        let subject = head.map { Redactor().redact(String($0.subject.prefix(120))) }.flatMap { $0.isEmpty ? nil : $0 }
+        return RemoteGit(branch: git.isDetached ? nil : git.branch, detached: git.isDetached ? true : nil, sha: git.headSHA,
+                         subject: subject, committedAt: head?.date, ahead: git.ahead, behind: git.behind,
+                         uncommitted: git.staged + git.unstaged + git.untracked, conflicted: git.conflicted > 0 ? git.conflicted : nil,
+                         observedAt: git.observedAt)
+    }
+
+    public var shortSHA: String? { sha.map { String($0.prefix(7)) } }
+
+    /// "main · 1a2b3c4", or "detached · 1a2b3c4".
+    public var head: String {
+        let name = detached == true ? "detached" : (branch ?? "no branch")
+        return shortSHA.map { "\(name) · \($0)" } ?? name
+    }
+
+    /// Words for the state, like "clean", "3 uncommitted", or "2 ahead, 1 behind".
+    public var state: String {
+        var parts: [String] = []
+        if let conflicted, conflicted > 0 { parts.append("\(conflicted) conflicted") }
+        if uncommitted > 0 { parts.append("\(uncommitted) uncommitted") }
+        if let ahead, ahead > 0 { parts.append("\(ahead) ahead") }
+        if let behind, behind > 0 { parts.append("\(behind) behind") }
+        return parts.isEmpty ? "clean" : parts.joined(separator: ", ")
     }
 }
 

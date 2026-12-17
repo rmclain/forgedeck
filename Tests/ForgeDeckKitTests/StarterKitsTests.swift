@@ -59,6 +59,10 @@ import Testing
         let roblox = StarterKit.find("roblox-game")
         #expect(roblox?.skills.filter { $0.repo == "AshExplained/roblox-skills" }.map(\.name) == ["roblox-game-development-lifecycle"])
         #expect(roblox?.skills.filter { $0.repo == "TabooHarmony/roblox-brain" }.count == 10)
+        // One Studio window per place: reuse an open one, never open a build output, and the rule lands in AGENTS.md.
+        let robloxPrompt = roblox?.prompt ?? ""
+        #expect(robloxPrompt.contains("## Studio windows") && robloxPrompt.contains("list_roblox_studios"))
+        #expect(robloxPrompt.contains("Never open a second copy of an open place") && robloxPrompt.contains("`## Places` list"))
     }
 
     @Test func anIdeaForAnotherPlatformIsCaught() throws {

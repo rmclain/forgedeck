@@ -75,6 +75,8 @@ enum Snapshot {
                     shared.plans = []
                     shared.issues = (product.issues ?? []).filter { !$0.isDone }.prefix(3).map { RemoteIssue(id: $0.id.uuidString, title: $0.title, addedAt: $0.createdAt) }
                     shared.actions = product.recipes.prefix(3).map(\.label)
+                    shared.git = RemoteGit(branch: "main", sha: "9f3c2a1b7e4d5c6a8b0f", subject: "Follow the system color scheme in the embed",
+                                           committedAt: .now.addingTimeInterval(-1800), ahead: 2, uncommitted: 4)
                     return shared
                 }
                 if let first = model.products.first, let plan = (first.plans ?? []).first(where: { $0.steps.count >= 4 }) {

@@ -438,6 +438,25 @@ extension StarterKit {
         `claude mcp add --scope local`); `roblox-studio-mcp` says how to use it to playtest, read the Output, and take \
         screenshots. If it is not connected, say what to playtest and wait for me.
 
+        ## Studio windows
+        Every `.rbxl` you open is another Studio window, and each one saves on its own. A new place file per task \
+        (`Task7Home.rbxl`, `Task7Verify.rbxl`) leaves a stack of windows, some saved and some not, and work lost in \
+        the wrong one. So:
+        - Each place in the experience has ONE working copy: a file in the repository or the published place opened \
+        from Studio. The first task lists them under `## Places` in `AGENTS.md` and `CLAUDE.md`. Map, terrain, and art changes \
+        are saved only there.
+        - Before opening anything, call `list_roblox_studios`. When the place is already open, use that window's \
+        `studio_id`. Never open a second copy of a place that is open. A window opened after the MCP server started \
+        can be missing from the list: restart the MCP connection and list again before opening anything.
+        - Open a working place only when it is not open, once (`open -a RobloxStudio <file>`), then list again to get \
+        its `studio_id`. Code reaches it through `rojo serve` and the Rojo plugin, not by rebuilding the place.
+        - `rojo build -o build/<name>.rbxl` is a build check. Never open its output, save into it, or copy it over a \
+        working place. Don't make a new place file to test a task; playtest in the working place.
+        - Save with `save_place` to the working place, after stopping a playtest you started.
+        - When more windows are open than places, don't guess and don't close them: tell me which windows are open, \
+        which one you used, and which hold unsaved changes, and wait for me.
+        - In your checkpoint, name the window you used and whether you saved it.
+
         ## Roblox skills
         The `roblox-*` skills come from roblox-brain v3 (TabooHarmony/roblox-brain): short files holding only the Roblox \
         facts agents get wrong from memory, checked against the live creator docs. Prefer them over memory for Roblox APIs, \
@@ -450,6 +469,12 @@ extension StarterKit {
         1. Load every `roblox-*` skill that matches the task (for example `roblox-ui` for menus, `roblox-data` for saves, `roblox-networking` for remotes).
         2. Read the whole `SKILL.md`.
         Prefer the skills over memory for Roblox APIs; say which skills you loaded.
+
+        ## Studio windows
+        - One working copy per place, listed under Places below. Save map and art changes only there, with `save_place`.
+        - Call `list_roblox_studios` first and reuse an open window's `studio_id`. Never open a second copy of an open place. A window missing from the list: restart the MCP connection, don't open another.
+        - Never open or save into a `rojo build` output, and never make a new place file to test a task.
+        - More windows open than places: list them, say which has unsaved changes, and ask before going on.
         ```
 
         roblox-brain has more skills for when a slice needs them: `roblox-physics`, `roblox-npc-ai`, `roblox-camera`, \
@@ -466,7 +491,8 @@ extension StarterKit {
         2. Plan in vertical slices: the first slice is the smallest version of the core loop a player can try. Later \
         slices add progression, saving, UI polish, then monetization.
         3. First task: Rokit, the Rojo project, Wally, selene, StyLua, luau-lsp, a test runner, and the Roblox skills note \
-        in `CLAUDE.md` and `AGENTS.md` (`roblox-tooling`, `roblox-debugging`), so every later task can be checked.
+        in `CLAUDE.md` and `AGENTS.md` (`roblox-tooling`, `roblox-debugging`), so every later task can be checked. \
+        Under the note, add a `## Places` list: each place's working copy (file path or place id) and the Rojo project that syncs it.
         4. Build each slice with `roblox-architecture` and `roblox-luau` for code, `roblox-networking` for remotes, \
         `roblox-ui` and `roblox-input` for screens and controls, and `roblox-data` for saving. Check remotes, purchases, \
         and the economy with `roblox-security`.
