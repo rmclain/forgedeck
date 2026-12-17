@@ -22,7 +22,7 @@ public enum AppCategory: String, CaseIterable, Sendable {
 
 /// What kind of product an app's MCP server helps, read from the product's folders and stack.
 public enum AppFit: String, Sendable {
-    case any, web, apple, games, godot, unity, roblox, design
+    case any, web, apple, games, godot, unity, unreal, roblox, design
 }
 
 public struct MCPApp: Sendable, Identifiable, Hashable {
@@ -56,10 +56,6 @@ public enum MCPApps {
     public static let craftApps = ["PhotoCraft", "VectorCraft", "FilmCraft", "LightCraft", "PdfCraft", "EffectCraft", "AniCraft", "DesignCraft",
                                    "FigCraft", "TextureCraft", "MaterialCraft", "SoundCraft", "WordCraft", "DeckCraft", "CADCraft", "GridCraft",
                                    "Craft Anything"]
-
-    /// diivi/aseprite-mcp has no package to install: uv runs its module from a pinned commit, with Aseprite's own binary.
-    static let asepriteServer = "env ASEPRITE_PATH=/Applications/Aseprite.app/Contents/MacOS/aseprite uv run --no-project --python 3.13 "
-        + "--with git+https://github.com/diivi/aseprite-mcp@adf2f276804e1f0e10560f5646ac24fca5d84f7f python -m aseprite_mcp"
 
     public static let catalog: [MCPApp] = [
         MCPApp(id: "claude-desktop", name: "Claude", category: .agents,
@@ -98,14 +94,6 @@ public enum MCPApps {
                                      kind: .command, target: "uvx mcp-for-blender", signsIn: false),
                setup: "Install the add-on once (Set Up MCP), then enable \"Blender MCP\" in Blender's Preferences › Add-ons. It starts with Blender.",
                setupCommand: ["uvx", "mcp-for-blender", "install-addon"], fits: [.games, .design]),
-        MCPApp(id: "aseprite", name: "Aseprite", category: .design,
-               summary: "Pixel art and sprite animation. With the Aseprite MCP server an agent draws sprites, animates them frame by frame, looks at its own work, and exports sprite sheets.",
-               homepage: "https://www.aseprite.org", appNames: ["Aseprite"],
-               download: "https://www.aseprite.org/download/",
-               server: MCPSuggestion(name: "aseprite", title: "Aseprite", why: "Draws and animates pixel-art sprites in Aseprite and exports sprite sheets and GIFs",
-                                     kind: .command, target: asepriteServer, signsIn: false),
-               setup: "Needs uv and Aseprite in Applications (bought from aseprite.org or Steam). The server runs Aseprite in the background; nothing has to be open.",
-               fits: [.games, .design]),
         MCPApp(id: "hi3d", name: "Hi3D", category: .threeD,
                summary: "Text and images to textured 3D models. Its hosted MCP server lets an agent quote, create, and download models (paid per model) for a game or a scene.",
                homepage: "https://hi3d.ai", appNames: ["Hi3D"],
@@ -136,6 +124,13 @@ public enum MCPApps {
                                      kind: .command, target: "unity mcp --tool-groups --cli-tools", signsIn: false),
                setup: "Needs the Unity CLI (`unity`); keep it current with `unity self-update`. Open the project in the editor (Play › Open in Unity) so the server finds it. Added to a project, it reaches the editor that has that project open.",
                fits: [.unity]),
+        MCPApp(id: "unreal", name: "Unreal Engine", category: .games,
+               summary: "Epic's engine for 3D games. Unreal Engine 5.8 and later ship Unreal MCP, so an agent can work in the open editor: levels, actors, assets, Blueprints, and play-in-editor.",
+               homepage: "https://www.unrealengine.com", appNames: ["Epic Games Launcher"], cask: "epic-games",
+               server: MCPSuggestion(name: "unreal-mcp", title: "Unreal Engine", why: "Works in the open Unreal editor: levels, actors, assets, Blueprints, and play-in-editor",
+                                     kind: .url, target: "http://127.0.0.1:8000/mcp", signsIn: false),
+               setup: "Install Unreal Engine 5.8 or later from the Epic Games Launcher. Unreal MCP is Experimental and on by default: in Edit › Plugins check that Unreal MCP and All Toolsets are on, then restart the editor. The server runs only while the editor is open, on this Mac only, with no sign-in; open the project in the editor before starting the agent.",
+               fits: [.unreal]),
         MCPApp(id: "roblox-studio", name: "Roblox Studio", category: .games,
                summary: "Builds Roblox experiences. It ships its own MCP server, so an agent can read and edit the open place.",
                homepage: "https://create.roblox.com", appNames: ["RobloxStudio"], cask: "robloxstudio",
@@ -184,9 +179,10 @@ public enum MCPApps {
             case .any: signals.hasCode
             case .web: signals.web
             case .apple: signals.apple
-            case .games: signals.game || signals.godot || signals.unity || signals.roblox
+            case .games: signals.game || signals.godot || signals.unity || signals.unreal || signals.roblox
             case .godot: signals.godot
             case .unity: signals.unity
+            case .unreal: signals.unreal
             case .roblox: signals.roblox
             case .design: signals.design
             }

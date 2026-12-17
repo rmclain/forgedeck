@@ -18,17 +18,24 @@ import Testing
         #expect(ToolCategory.allCases.last == .usage)
     }
 
-    @Test func asepritesServerIsPinnedAndAddsWithoutLookingLikeASecret() throws {
-        let app = try #require(MCPApps.app("aseprite"))
+    @Test func unrealsOwnMCPServerIsOfferedToUnrealProjects() throws {
+        #expect(MCPApps.app("aseprite") == nil)
+        let app = try #require(MCPApps.app("unreal"))
         let server = try #require(app.server)
-        #expect(app.fits.contains(.games) && app.download != nil)
-        #expect(server.target.contains("aseprite-mcp@") && server.target.contains("ASEPRITE_PATH="), "a pinned commit and Aseprite's own binary")
+        #expect(app.cask == "epic-games" && app.appNames == ["Epic Games Launcher"] && app.fits == [.unreal])
+        #expect(server.kind == .url && server.target == "http://127.0.0.1:8000/mcp" && !server.signsIn, "Epic's loopback address, no sign-in")
         let arguments = try MCPEditor.addArguments(program: "claude", name: server.name, kind: server.kind, target: server.target, scope: .folder)
-        #expect(arguments.suffix(MCPEditor.split(server.target).count) == ArraySlice(MCPEditor.split(server.target)))
-        #expect(arguments.contains("env") && arguments.contains("-m") && arguments.last == "aseprite_mcp")
-        var game = MCPSuggestions.Signals()
-        game.game = true
-        #expect(MCPApps.servers(installed: ["aseprite"], signals: game).map(\.name) == ["aseprite"])
+        #expect(arguments.suffix(3) == ["http", "unreal-mcp", "http://127.0.0.1:8000/mcp"])
+        #expect(try MCPEditor.addArguments(program: "agy", name: server.name, kind: server.kind, target: server.target, scope: .everyProject).last == server.target)
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: "unreal-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data("{}".utf8).write(to: folder.appending(path: "Shooter.uproject"))
+        let unreal = MCPSuggestions.signals(folders: [folder.path], stack: [])
+        #expect(unreal.unreal && unreal.game)
+        #expect(MCPApps.servers(installed: ["unreal", "unity-hub", "godot"], signals: unreal).map(\.name) == ["unreal-mcp"], "not Unity's or Godot's")
+        #expect(MCPSuggestions.signals(folders: [], stack: ["Unreal Engine", "C++"]).unreal)
     }
 
     @Test func aGodotGameHasItsOwnKit() throws {

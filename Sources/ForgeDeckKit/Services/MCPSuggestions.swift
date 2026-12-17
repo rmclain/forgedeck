@@ -45,6 +45,8 @@ public enum MCPSuggestions {
         public var godot = false
         /// A Unity project. Also sets `game`.
         public var unity = false
+        /// An Unreal Engine project (a .uproject file). Also sets `game`.
+        public var unreal = false
         /// Visual or media work: 3D, video, animation, design.
         public var design = false
 
@@ -128,6 +130,7 @@ public enum MCPSuggestions {
         if !words.isDisjoint(with: ["game", "games", "unity", "godot", "phaser", "three.js", "threejs", "bevy", "love2d", "pixi", "babylon", "unreal"]) { signals.game = true }
         if words.contains("godot") { signals.godot = true }
         if words.contains("unity") { signals.unity = true }
+        if !words.isDisjoint(with: ["unreal", "unreal engine", "ue5"]) { signals.unreal = true; signals.game = true }
         if !words.isDisjoint(with: ["design", "3d", "blender", "video", "animation", "media", "figma", "motion"]) { signals.design = true }
         for folder in folders {
             let root = URL(fileURLWithPath: folder)
@@ -141,6 +144,7 @@ public enum MCPSuggestions {
             if exists("vercel.json") || exists(".vercel") { signals.vercel = true }
             if exists("project.godot") { signals.godot = true; signals.game = true }
             if exists("ProjectSettings/ProjectVersion.txt") { signals.unity = true; signals.game = true }
+            if ((try? fm.contentsOfDirectory(atPath: folder)) ?? []).contains(where: { $0.hasSuffix(".uproject") }) { signals.unreal = true; signals.game = true }
             if exists("supabase/config.toml") { signals.supabase = true }
             if exists("wp-content") || exists("style.css") && exists("functions.php") { signals.web = true }
             if let data = fm.contents(atPath: root.appending(path: "package.json").path), data.count < 1_000_000,
