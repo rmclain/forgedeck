@@ -148,6 +148,9 @@ struct MCPTab: View {
                 }
             }
             .card()
+            if let checkout = product.primaryCheckout, !product.isDemo {
+                ProjectServicesCard(product: product, checkoutPath: checkout.path)
+            }
             if supported, product.primaryCheckout != nil {
                 let suggestions = model.mcpSuggestions(product)
                 if !suggestions.isEmpty { suggestedCard(suggestions, program: program, agent: agent) }
