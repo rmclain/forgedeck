@@ -70,8 +70,10 @@ public struct StarterKit: Identifiable, Hashable, Sendable {
     static let platformWords: [String: [String]] = [
         "roblox-game": ["roblox", "luau", "rojo", "obby"],
         "unity-game": ["unity", "c#"],
+        "unreal-game": ["unreal", "unreal engine", "ue5"],
         "godot-game": ["godot", "gdscript"],
         "phaser-game": ["phaser"],
+        "threejs-game": ["three.js", "threejs", "react three fiber"],
         "game-anything": ["game-anything", "game anything"],
         "wordpress-plugin": ["wordpress"],
         "mobile-app": ["react native"],

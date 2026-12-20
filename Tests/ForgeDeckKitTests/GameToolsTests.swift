@@ -50,6 +50,37 @@ import Testing
         #expect(AgentSkills.catalog.contains { $0.id == "htdt/godogen" })
     }
 
+    @Test func anUnrealGameHasItsOwnKit() throws {
+        let kit = try #require(StarterKit.find("unreal-game"))
+        #expect(kit.category == .games && kit.stack.contains("Unreal Engine"))
+        #expect(kit.skills.filter { $0.repo == "gamedev-skills/awesome-gamedev-agent-skills" }.map(\.name).prefix(4)
+            == ["unreal-cpp-gameplay", "unreal-blueprints", "unreal-enhanced-input", "unreal-packaging"])
+        // It plays the slice through Unreal's own MCP server, the one the MCP tab offers Unreal projects.
+        #expect(kit.prompt.contains("Unreal MCP") && kit.prompt.contains("RunUAT BuildCookRun") && kit.prompt.contains("-nullrhi"))
+        #expect(MCPApps.app("unreal")?.server?.name == "unreal-mcp")
+        #expect(StarterKit.find("godot-game")?.platformMismatch(in: "A racing game in Unreal Engine 5")?.id == "unreal-game")
+        #expect(kit.platformMismatch(in: "A UE5 shooter") == nil)
+    }
+
+    @Test func aThreeJSGameHasItsOwnKit() throws {
+        let kit = try #require(StarterKit.find("threejs-game"))
+        #expect(kit.category == .games && kit.stack.contains("three.js"))
+        #expect(kit.skills.contains { $0.repo == "htdt/godogen" && $0.name == "engine-guide" })
+        #expect(kit.skills.filter { $0.repo == "CloudAI-X/threejs-skills" }.count == 7)
+        #expect(kit.skills.contains { $0.plugin == "playwright" })
+        #expect(kit.prompt.contains("camera-controls") && kit.references.contains { $0.repo == "yomotsu/camera-controls" })
+        #expect(StarterKit.find("phaser-game")?.platformMismatch(in: "A 3D kart racer in three.js")?.id == "threejs-game")
+        #expect(kit.platformMismatch(in: "A threejs flight game") == nil)
+    }
+
+    @Test func theEngineKitsOfferProceduralGeneration() {
+        for id in ["unity-game", "unreal-game", "godot-game", "threejs-game"] {
+            let kit = StarterKit.find(id)
+            #expect(kit?.skills.contains { $0.name == "procedural-gen" } == true, "\(id)")
+            #expect(kit?.references.contains { $0.repo == "mxgmn/WaveFunctionCollapse" } == true, "\(id)")
+        }
+    }
+
     @Test func theRobloxKitTestsWithoutStudioAndKeepsAssetsInGit() throws {
         let kit = try #require(StarterKit.find("roblox-game"))
         #expect(kit.prompt.contains("rocale-cli run") && kit.prompt.contains("ROBLOX_API_KEY"))

@@ -4,10 +4,11 @@ import Foundation
 // not guessed; StarterKitsTests checks each entry the way the Skills card does. Versions and conventions as of
 // December 2026. Reviewed against: bama, TabooHarmony/roblox-brain (v3.0.1), AshExplained/roblox-skills, Roblox/roblox-studio-agent-plugin,
 // WordPress/agent-skills, expo/skills, callstackincubator/agent-skills, anthropics/skills, phaserjs/phaser,
-// Unity-Technologies/skills, pbakaus/impeccable, Leonxlnx/taste-skill, Nutlope/hallmark.
+// Unity-Technologies/skills, pbakaus/impeccable, Leonxlnx/taste-skill, Nutlope/hallmark, gamedev-skills/awesome-gamedev-agent-skills,
+// CloudAI-X/threejs-skills, htdt/godogen, yomotsu/camera-controls, mxgmn/WaveFunctionCollapse, tomlooman/ActionRoguelike.
 
 extension StarterKit {
-    public static let all: [StarterKit] = [macApp, mobileApp, webApp, saas, wordpressPlugin, aiAgent, mcpServer, roblox, unity, godot, phaser, gameAnything]
+    public static let all: [StarterKit] = [macApp, mobileApp, webApp, saas, wordpressPlugin, aiAgent, mcpServer, roblox, unity, unreal, godot, phaser, threeJS, gameAnything]
 
     // MARK: Shared pieces
 
@@ -403,6 +404,13 @@ extension StarterKit {
     /// roblox-brain v3: the Roblox facts agents get wrong, checked against the live creator docs.
     static let brain = "TabooHarmony/roblox-brain"
 
+    static let gamedevSkills = "gamedev-skills/awesome-gamedev-agent-skills"
+    /// Offered to the engine kits: seeded levels, wave function collapse, noise terrain, loot tables.
+    static let proceduralGen = ProposedSkill(name: "procedural-gen", repo: gamedevSkills,
+                                             why: "Seeded levels, wave function collapse, and noise terrain, for a game that generates its world")
+    static let waveFunctionCollapse = Reference("mxgmn/WaveFunctionCollapse",
+                                                "Wave function collapse: levels and towns grown from one small example. Only if the game generates its levels")
+
     static let roblox = StarterKit(
         id: "roblox-game", title: "Roblox Game", summary: "Luau game in Git with Rojo and roblox-brain's skills, built in vertical slices and playtested in Studio",
         category: .games, stack: ["Roblox", "Luau", "Rojo"], tools: ["rokit", "rojo", "asphalt", "rocale-cli"],
@@ -599,12 +607,70 @@ extension StarterKit {
                           why: "Game data and events in ScriptableObjects"),
             ProposedSkill(name: "unity-physics", repo: "gamedev-skills/awesome-gamedev-agent-skills", why: "Rigidbodies, colliders, and physics queries"),
             ProposedSkill(name: "unity-build-pipeline", repo: "gamedev-skills/awesome-gamedev-agent-skills", why: "Build profiles and command line builds"),
+            proceduralGen,
         ],
         references: [
             Reference("Unity-Technologies/com.unity.multiplayer.samples.coop", "Boss Room: a complete game with production structure"),
             Reference("Unity-Technologies/game-programming-patterns-demo", "Small examples of the common game programming patterns"),
             Reference("UnityTechnologies/InputSystem_Warriors", "Input System action maps and local multiplayer"),
             Reference("game-ci/unity-builder", "Building and testing Unity in CI"),
+            waveFunctionCollapse,
+        ])
+
+    static let unreal = StarterKit(
+        id: "unreal-game", title: "Unreal Game", summary: "Unreal Engine 5.9 in C++ and Blueprints, driven through Unreal's own MCP server",
+        category: .games, stack: ["Unreal Engine", "C++", "Blueprints"], tools: ["xcodebuild", "git-lfs"],
+        prompt: """
+        # {name}: an Unreal Engine game
+
+        This is an Unreal Engine 5 game. Not Unity, Godot, or Roblox; don't plan or install anything for another engine.
+
+        ## What it is
+        {idea}
+
+        ## How the project works
+        - Unreal Engine 5.9, installed from the Epic Games Launcher (usually under `/Users/Shared/Epic Games/UE_5.9`), \
+        as a C++ project. Xcode builds the C++ on this Mac.
+        - Game rules, components, and the Gameplay Framework classes are C++ (`unreal-cpp-gameplay`): text you can read, \
+        diff, and review. Blueprints (`unreal-blueprints`) subclass them for content, tuning, and wiring only, so logic \
+        doesn't hide in binary assets nobody can diff. Input through Enhanced Input assets (`unreal-enhanced-input`).
+        - Unreal's built-in MCP server (Unreal MCP, in ForgeDeck's MCP tab) works in the open editor: levels, actors, \
+        assets, Blueprints, and play-in-editor. Use it to place things and to play the slice, and read the Output Log \
+        after each play. It runs only while the editor has this project open; reuse that editor, don't open a second one.
+        - Source control: Unreal's `.gitignore` (Binaries, Intermediate, Saved, DerivedDataCache stay out), and Git LFS \
+        for `.uasset`, `.umap`, and other binaries. Name assets with Unreal's prefixes (BP_, IA_, IMC_, M_, SM_, T_).
+        - Automation tests (`IMPLEMENT_SIMPLE_AUTOMATION_TEST`, or Functional Tests for the core loop) for game rules, \
+        runnable from the command line with `-nullrhi` so they don't need a window.
+        - 3D models come in as FBX or glTF: `npx @gltf-transform/cli@4.5.1 inspect <file>` shows what makes one heavy \
+        before it goes in. Assets you can use: made here, or with a license that allows it, listed in `CREDITS.md`.
+        - Do not publish builds, upload to a store, or change Epic or Fab account settings; tell me what to do.
+
+        ## Plan
+        Start with the smallest playable version of the core loop in one level, then add to it in slices that each end \
+        playable. If something important is missing, ask me up to four questions first. The first task sets up the C++ \
+        project, Git LFS, the automation tests, and a command line build, so every later task can be checked.
+
+        {references}
+
+        ## Done means
+        The C++ builds with no new warnings, the automation tests pass from the command line, the project packages with \
+        `RunUAT BuildCookRun` (`unreal-packaging`), and the slice plays in the editor through Unreal MCP with no errors \
+        in the Output Log. \(doneLine)
+        """,
+        skills: [
+            ProposedSkill(name: "unreal-cpp-gameplay", repo: gamedevSkills,
+                          why: "UCLASS and UPROPERTY, the Gameplay Framework, GC-safe pointers, Build.cs, and command line builds"),
+            ProposedSkill(name: "unreal-blueprints", repo: gamedevSkills, why: "Blueprint classes, interfaces, and event dispatchers on top of C++"),
+            ProposedSkill(name: "unreal-enhanced-input", repo: gamedevSkills, why: "Input Actions, Mapping Contexts, and remappable keys"),
+            ProposedSkill(name: "unreal-packaging", repo: gamedevSkills, why: "Cooking and packaging with RunUAT BuildCookRun, and reading its logs"),
+            ProposedSkill(name: "unreal-behavior-trees", repo: gamedevSkills, why: "Enemy and NPC AI with Behavior Trees and Blackboards"),
+            ProposedSkill(name: "unreal-niagara", repo: gamedevSkills, why: "Particle effects with Niagara"),
+            proceduralGen,
+        ],
+        references: [
+            Reference("tomlooman/ActionRoguelike", "A complete co-op UE5 game in C++: project layout, the Gameplay Framework, and C++ with Blueprints on top"),
+            Reference("tranek/GASDocumentation", "The Gameplay Ability System explained, if the game needs abilities, buffs, or cooldowns"),
+            waveFunctionCollapse,
         ])
 
     static let godotPrompter = "jame581/GodotPrompter"
@@ -655,11 +721,13 @@ extension StarterKit {
                           why: "Godot build commands, headless screenshots and video, and the traps that break at runtime"),
             ProposedSkill(name: "asset-gen", repo: "htdt/godogen",
                           why: "Sprites, images, and sound for the game; paid providers only with your yes"),
+            proceduralGen,
         ],
         references: [
             Reference("godotengine/godot-demo-projects", "Godot's official demos, one small project per feature"),
             Reference("bitwes/Gut", "GUT, the GDScript unit testing framework, and its command line runner"),
             Reference(godotPrompter, "The skills themselves, with worked GDScript and C# examples"),
+            waveFunctionCollapse,
         ])
 
     static let phaser = StarterKit(
@@ -703,6 +771,64 @@ extension StarterKit {
             Reference("phaserjs/template-vite-ts", "The official Vite and TypeScript template"),
             Reference("phaserjs/examples", "Hundreds of small, working examples by feature"),
             Reference("phaserjs/phaser-by-example", "Complete small games, explained"),
+        ])
+
+    static let threeJS = StarterKit(
+        id: "threejs-game", title: "3D Web Game", summary: "A 3D browser game with three.js, Vite, and TypeScript, checked in a real browser",
+        category: .games, stack: ["three.js", "TypeScript", "Vite"], tools: ["node", "npm"],
+        prompt: """
+        # {name}: a 3D browser game
+
+        This is a three.js game that runs in the browser. Not Phaser, Unity, Godot, or Unreal; don't plan or install \
+        anything for another engine.
+
+        ## What it is
+        {idea}
+
+        ## How to build it
+        - three.js r187 or later with TypeScript and Vite, scaffolded with `npm create vite@latest . -- --template vanilla-ts`, \
+        with `three` and `@types/three` on the same release. Read `engine-guide` (htdt/godogen) and its three.js guide \
+        before the first task: the project shape, the traps that fail silently, and how to capture the game. three \
+        changes every month: when the console warns about a deprecation, follow it, and read `node_modules/three` \
+        rather than trusting memory.
+        - three is a renderer, not an engine: game rules, physics, input, UI, and audio are yours. Game rules live in \
+        plain TypeScript modules with no three.js imports, so they can be unit tested. Physics with \
+        `@dimforge/rapier3d-compat` when the game needs it.
+        - Cameras: `camera-controls` (yomotsu) for orbit, follow, and smooth moves between views, instead of hand-rolled \
+        lerps. A capture mode (a query flag) stops the loop and steps one fixed frame at a time, so screenshots and \
+        video are steady.
+        - Plays on phones: the canvas fits the screen at a capped pixel ratio, touch works everywhere keyboard and mouse \
+        do, and the game pauses when the tab is hidden. Watch draw calls and texture sizes (`threejs-performance`).
+        - 3D models are GLB: `npx @gltf-transform/cli@4.5.1 inspect <file>` shows what makes one heavy, and \
+        `optimize` shrinks it. Assets you can use: made here, or with a license that allows it, listed in `CREDITS.md`.
+
+        ## Plan
+        Start with the smallest playable version of the core loop in one scene, then add to it in slices that each end \
+        playable. If something important is missing, ask me up to four questions first.
+
+        {references}
+
+        ## Done means
+        `npx tsc --noEmit`, the unit tests, and `npm run build` pass, and a Playwright test loads the game, waits for \
+        the first rendered frame, takes a screenshot that shows the slice working, and finds no console errors. \(doneLine)
+        """,
+        skills: [
+            ProposedSkill(name: "engine-guide", repo: "htdt/godogen",
+                          why: "The three.js project shape, the traps that fail silently, and steady headless screenshots and video"),
+            ProposedSkill(name: "threejs-fundamentals", repo: "CloudAI-X/threejs-skills", why: "Scenes, cameras, the renderer, the loop, and cleanup"),
+            ProposedSkill(name: "threejs-loaders", repo: "CloudAI-X/threejs-skills", why: "Loading GLB models, textures, and environments"),
+            ProposedSkill(name: "threejs-materials", repo: "CloudAI-X/threejs-skills", why: "PBR materials and how they react to light"),
+            ProposedSkill(name: "threejs-lighting", repo: "CloudAI-X/threejs-skills", why: "Physical lights and shadows that cover the play area"),
+            ProposedSkill(name: "threejs-animation", repo: "CloudAI-X/threejs-skills", why: "Skeletal animation, mixers, and blending"),
+            ProposedSkill(name: "threejs-interaction", repo: "CloudAI-X/threejs-skills", why: "Raycasting, pointer and touch input, and controls"),
+            ProposedSkill(name: "threejs-performance", repo: "CloudAI-X/threejs-skills", why: "Draw calls, instancing, and keeping phones at frame rate"),
+            proceduralGen,
+            playwright,
+        ],
+        references: [
+            Reference("mrdoob/three.js", "The examples folder: hundreds of small, working scenes by feature, and their addons"),
+            Reference("yomotsu/camera-controls", "Smooth orbit, follow, and cinematic camera moves; its examples show each one"),
+            waveFunctionCollapse,
         ])
 
     // MARK: Game-Anything
