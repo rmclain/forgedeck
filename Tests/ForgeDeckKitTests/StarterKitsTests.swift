@@ -57,8 +57,10 @@ import Testing
         // The Mac kit asks for updates the way ForgeDeck does them.
         #expect(mac?.prompt.contains("releases/latest") == true && mac?.prompt.contains("TeamIdentifier") == true)
         let roblox = StarterKit.find("roblox-game")
-        #expect(roblox?.skills.filter { $0.repo == "AshExplained/roblox-skills" }.map(\.name) == ["roblox-game-development-lifecycle"])
-        #expect(roblox?.skills.filter { $0.repo == "TabooHarmony/roblox-brain" }.count == 10)
+        // Fun first: design, genre, juice, and playtest skills from AshExplained; correctness from roblox-brain.
+        #expect(roblox?.skills.filter { $0.repo == "AshExplained/roblox-skills" }.map(\.name)
+            == ["roblox-game-ideas", "roblox-genre-patterns", "roblox-animation-audio-feedback", "roblox-playtest-qa"])
+        #expect(roblox?.skills.filter { $0.repo == "TabooHarmony/roblox-brain" }.count == 8)
         // One Studio window per place: reuse an open one, never open a build output, and the rule lands in AGENTS.md.
         let robloxPrompt = roblox?.prompt ?? ""
         #expect(robloxPrompt.contains("## Studio windows") && robloxPrompt.contains("list_roblox_studios"))
@@ -97,6 +99,16 @@ import Testing
         // Every skill the prompt names is in the kit or offered as an add-on.
         for name in ["roblox-architecture", "roblox-networking", "roblox-security", "roblox-input"] { #expect(text.contains("`\(name)`")) }
         #expect(kit.skills.count <= 12, "the skills file holds at most 12")
+    }
+
+    @Test func theRobloxKitFindsTheFunBeforeTheToolchain() throws {
+        let text = try #require(StarterKit.find("roblox-game")).kickoff(name: "Islands", idea: "Islands")
+        // GAME.md and the skills note come first, then a greybox the agent plays and records, then the full toolchain.
+        let design = try #require(text.range(of: "Write `GAME.md`")), greybox = try #require(text.range(of: "Greybox the core loop"))
+        let toolchain = try #require(text.range(of: "the rest of the toolchain"))
+        #expect(design.lowerBound < greybox.lowerBound && greybox.lowerBound < toolchain.lowerBound)
+        #expect(text.contains("wait for my approval of `GAME.md`"))
+        #expect(["character_navigation", "user_keyboard_input", "video_capture", "feel pass"].allSatisfy { text.contains($0) })
     }
 
     @Test func theGameAnythingKitFollowsItsGuidedWorkflow() throws {
