@@ -275,6 +275,17 @@ import Testing
         #expect(prompt.contains("\"prediction\"") && prompt.contains("no one watching") && prompt.contains("0 to 3 questions"))
     }
 
+    @Test func superpowersRulesGoOnlyToThePlanningPhase() {
+        let plan = plan()
+        let product = Product(name: "Acme")
+        let planning = FeaturePlans.planPrompt(plan, issue: nil, product: product)
+        let rules = [FeaturePlans.planningReadRule, FeaturePlans.planningStepRule, FeaturePlans.planningSelfReview]
+        #expect(rules.allSatisfy { planning.contains($0) })
+        #expect(rules.dropFirst().allSatisfy { PlanWorkspace.importInstructions.contains($0) })
+        let executing = FeaturePlans.executePrompt(plan, note: nil, product: product) + FeaturePlans.executeMessage(plan, note: nil)
+        #expect(!rules.contains { executing.contains($0) })
+    }
+
     @Test func plansSavedBeforeQuestionsLoad() throws {
         let data = try JSONEncoder().encode(FeaturePlan.Step(id: "1", title: "a"))
         var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])

@@ -217,6 +217,26 @@ public enum FeaturePlans {
     static let maxFiles = 20
     static let maxNotes = 10
     public static let maxStepQuestions = 3
+
+    // Planning-phase rules, adapted from obra/superpowers (writing-plans, test-driven-development,
+    // verification-before-completion, systematic-debugging). Only planning prompts carry them; task sessions don't.
+
+    /// How the planner reads: only what the plan needs.
+    public static let planningReadRule = "Read only what the plan needs: search for the right files first, then read the parts that matter, not whole folders. "
+        + "For a wide search, use a subagent and keep only its conclusion. "
+        + "For a bug, find its root cause before planning the fix: a fix for the symptom is not a plan."
+    /// How each step is cut and what its detail holds, so its session can start without searching or guessing.
+    public static let planningStepRule = "Map the files first: which ones change or are new, and what each is for; follow the code's existing patterns. "
+        + "Fold setup, config, and docs into the step that needs them; split only where a reviewer could reject one step and accept its neighbor. "
+        + "Each step's session sees only its own step, so its detail names: the exact files and the functions, types, or patterns to reuse; "
+        + "what it uses from earlier steps and what later steps rely on (exact names and signatures, the same in every step); "
+        + "the test to write first and what it asserts, with exact values from the brief; and the command that proves it done, with the result that means it passed. "
+        + "Write decisions, not code bodies. No lines that decide nothing (\u{201C}handle edge cases\u{201D}, \u{201C}add tests\u{201D}, TBD). "
+        + "Say shared constraints once, in summary, with exact values, not in every step."
+    /// The planner's own check before it hands the plan over.
+    public static let planningSelfReview = "Before you hand it over, check it yourself: every requirement in the brief has a step; names and signatures match across steps; "
+        + "no step is vague or holds the code itself; and put in risks the inputs or failures most likely to bite a user that no step's tests cover yet, "
+        + "adding each one's test to the step that owns the code."
     static let maxChoices = 4
     static let maxQuestion = 300
     static let maxAnswer = 300
@@ -604,7 +624,7 @@ public enum FeaturePlans {
         }
         lines += ["Plan ID: \(plan.id.uuidString)",
                   "",
-                  "1. Read the code this touches, and recent commits if they help.",
+                  "1. Read the code this touches, and recent commits if they help. " + planningReadRule,
                   "2. If something important is unclear about the whole feature, ask up to four short numbered questions in one message and wait for the answers. "
                       + "Skip what the code already answers. Questions about a single step go in that step instead (see questions below).",
                   "3. Write `\(relativePath)` in this folder:",
@@ -615,12 +635,13 @@ public enum FeaturePlans {
                   "    \"questions\": [\"Anything still open\"], \"risks\": [\"What could break\"]}",
                   "   Steps go in the order you would do them, usually 3 to 12. Each step is one agent session: one context window, so keep it to one area of the code "
                       + "and a handful of files, finished and tested on its own. Split anything bigger into more steps. Include explicit acceptance criteria and dependencies in each detail. Put essential cross-task constraints in summary. "
-                      + "Ids are \"1\", \"2\", and so on. Files are paths relative to this folder. Mark a step optional when the feature works without it.",
+                      + "Ids are \"1\", \"2\", and so on. Files are paths relative to this folder. Mark a step optional when the feature works without it. " + planningStepRule,
                   "   Each step runs later in its own session with no one watching, so predict for each step the decisions it will have to make on its own: "
                       + "choices the person would likely want a say in (what the user sees, naming, data shape, a library or service, scope, a trade-off). "
                       + "Give each step 0 to \(maxStepQuestions) questions, each with your prediction: the answer you'd go with, picked from the brief and the code. "
                       + "Keep the prediction and choices to a few words each. Add up to \(maxChoices) other choices when there are real alternatives. Ask only what changes what gets built and what the code and brief don't settle; "
                       + "most steps need one or none.",
+                  "   " + planningSelfReview,
                   "   The person reviews it in \(Brand.name): unticks steps they don't want, adds notes, and answers or accepts each prediction. Each task gets the outcome.",
                   "4. Then tell the person, in one line: \u{201C}The plan is ready to review: in \(Brand.name), press Review Plan in the banner at the top of the window (or open \(product.name) › Work › Needs you).\u{201D} and stop. Until \(Brand.name) or the person gives the go-ahead, change no code and no file other than `\(relativePath)`.",
                   "5. Stop after writing the plan. ForgeDeck will save approved task files and dispatch one task at a time with a checkpoint reporting contract. Do not start implementation from this planning session.",

@@ -6,6 +6,8 @@ public enum PlanWorkspace {
     Convert our feature brief into an implementation plan. Return only a JSON object, without Markdown fences:
     {"title":"Feature title","summary":"Short approach and essential constraints","steps":[{"id":"1","title":"Task title","detail":"Scope, dependencies on earlier tasks, and explicit testable acceptance criteria","files":["relative/path.swift"],"optional":false}],"questions":[],"risks":[]}
     Use 1–30 tasks in dependency order, each independently verifiable and small enough for one agent session (one context window): one area of the code and a handful of files. Put cross-task constraints in the summary and task-specific requirements in detail. Title limit 200 characters, summary 2,000, detail 1,500 per task, at most 20 relative files per task. Ask clarifying questions before producing the final plan if necessary. Preserve every requirement; explicitly flag scope that cannot fit. Do not implement code.
+    \(FeaturePlans.planningStepRule)
+    \(FeaturePlans.planningSelfReview)
     """
     public static let root = ".forgedeck/plans"
     public static let maxBriefCharacters = 250_000

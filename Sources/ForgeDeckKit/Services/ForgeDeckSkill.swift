@@ -53,13 +53,13 @@ public enum ForgeDeckSkill {
         When the person says "plan this", "plan that feature out", "make a plan for …", or asks for a plan in \(Brand.name), \
         the plan goes into \(Brand.name)'s Plans, where they review it and approve each task. Plan only: change no code.
 
-        1. Find the product (step 1), unless the session is already on it. Read the code the work touches.
+        1. Find the product (step 1), unless the session is already on it. Read the code the work touches. \(FeaturePlans.planningReadRule)
         2. If something important is unclear, ask up to four short numbered questions in one message and wait. Skip what the code answers.
         3. Write the plan as JSON to a file outside the project (a temporary file), in this form:
            `\(PlanInbox.format.replacingOccurrences(of: "\n", with: " "))`
            Steps go in the order you would do them, usually 3 to 12, ids "1", "2", and so on. Each step is one agent session: one area \
         of the code and a handful of files, finished and tested on its own, with acceptance criteria and dependencies in its detail. \
-        Files are relative to the product's folder. Mark a step optional when the feature works without it. Each step runs later with \
+        Files are relative to the product's folder. Mark a step optional when the feature works without it. \(FeaturePlans.planningStepRule) \(FeaturePlans.planningSelfReview) Each step runs later with \
         no one watching, so give it 0 to \(FeaturePlans.maxStepQuestions) questions it will have to decide, each with your prediction.
         4. Run `\(tool) plan check <slug> <file>` and fix every problem it prints.
         5. Run `\(tool) plan add <slug> <file> --brief "<what the person asked for, in their words>"`.
