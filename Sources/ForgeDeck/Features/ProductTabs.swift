@@ -559,6 +559,7 @@ struct ProductSettingsTab: View {
     @State private var group = ""
     @State private var tags = ""
     @State private var notes = ""
+    @State private var appriseTags = ""
     @State private var linkLabel = ""
     @State private var linkURL = ""
     @State private var editingRepository: UUID?
@@ -586,6 +587,47 @@ struct ProductSettingsTab: View {
                     .labelsHidden().fixedSize().disabled(product.isDemo)
                     if let current, let problem = TaskCheck.problem(current) { Text(problem).kitType(.meta, Ink.warn) }
                     Spacer()
+                }
+            }
+        }
+        .padding(Space.lg).card()
+    }
+
+    /// Per-product Apprise notification routing tags and mute toggle.
+    private var notificationsCard: some View {
+        let preview = AppriseNotifications.resolvedTags(settings: model.appriseSettings, event: .planFinished, product: with(product) {
+            let trimmed = appriseTags.trimmingCharacters(in: .whitespacesAndNewlines)
+            $0.appriseTags = trimmed.isEmpty ? nil : trimmed
+        })
+        return VStack(alignment: .leading, spacing: Space.sm) {
+            CardHeader(title: "Notifications", subtitle: "Apprise routing tags for this product (configured in Settings › Notifications)")
+            HStack(alignment: .bottom, spacing: Space.sm) {
+                LabeledField(label: "Apprise tags", hint: "Comma = OR, space = AND. Combined with global tags in Settings.") {
+                    KitField(placeholder: "client-ops, urgent", text: $appriseTags, monospaced: true)
+                }
+                Button("Save Tags") {
+                    let trimmed = appriseTags.trimmingCharacters(in: .whitespacesAndNewlines)
+                    model.update(product.id) { $0.appriseTags = trimmed.isEmpty ? nil : trimmed }
+                    model.record("product.notifications", product: product, detail: trimmed.isEmpty ? "tags=cleared" : "tags=\(trimmed)")
+                    model.show("Saved Apprise tags")
+                }
+                .buttonStyle(.kit(.secondary))
+                .disabled(product.isDemo || appriseTags.trimmingCharacters(in: .whitespacesAndNewlines) == (product.appriseTags ?? ""))
+            }
+            HStack(spacing: Space.md) {
+                Toggle("Mute Apprise notifications for \(product.name)", isOn: Binding(
+                    get: { product.muteNotifications == true },
+                    set: { muted in
+                        model.update(product.id) { $0.muteNotifications = muted ? true : nil }
+                        model.record("product.notifications", product: product, detail: muted ? "muted=true" : "muted=false")
+                    }
+                ))
+                .toggleStyle(.checkbox)
+                .font(KitType.label.font)
+                .disabled(product.isDemo)
+                Spacer()
+                if let preview {
+                    Text("Plan tag: \(preview)").kitType(.meta, Ink.text3).lineLimit(1)
                 }
             }
         }
@@ -707,6 +749,8 @@ struct ProductSettingsTab: View {
 
             checkCommandCard
 
+            notificationsCard
+
             if !product.repositories.isEmpty { repositoriesCard }
 
             VStack(alignment: .leading, spacing: Space.sm) {
@@ -746,6 +790,7 @@ struct ProductSettingsTab: View {
             group = product.group
             tags = product.tags.joined(separator: ", ")
             notes = product.notes
+            appriseTags = product.appriseTags ?? ""
         }
     }
 

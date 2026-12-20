@@ -72,6 +72,7 @@ The full model is in [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md).
 | [AGENT_CONTEXT](docs/AGENT_CONTEXT.md) | Repo maps and linked context for agents |
 | [TERMINAL](docs/TERMINAL.md) | The built-in terminal and session indicators |
 | [CI_FAILURES](docs/CI_FAILURES.md) | CI logs and fix prompts |
+| [NOTIFICATIONS](docs/NOTIFICATIONS.md) | Apprise API push notifications and tag routing |
 | [AI_USAGE](docs/AI_USAGE.md) | The AI usage panel |
 | [MOBILE_RECIPES](docs/MOBILE_RECIPES.md) | Xcode, simulators, emulators |
 | [INSTALL_LINKS](docs/INSTALL_LINKS.md) | Linking WordPress plugins into local sites |

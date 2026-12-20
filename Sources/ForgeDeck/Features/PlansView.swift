@@ -259,6 +259,10 @@ extension AppModel {
         } else if let current = result.plans.first(where: { $0.phase == .executing }) {
             show("\(current.progress.done) of \(current.progress.total) steps done in \u{201C}\(current.name)\u{201D}.")
         }
+        let latestProduct = self.product(productID) ?? product
+        for finished in result.finished {
+            notifyPlanFinished(finished, in: latestProduct, manual: false)
+        }
         continuePlans(before: plans, after: result.plans, in: productID)
     }
 
@@ -433,7 +437,10 @@ extension AppModel {
         case .failure(let problem): show(problem.message, isError: true)
         case .success(let edited):
             savePlanEdit(edited, in: product, audit: "plan.step.remove")
-            if edited.phase == .done { show("Every remaining step is done, so the plan \u{201C}\(edited.name)\u{201D} moved to Done.") }
+            if current.phase != .done, edited.phase == .done {
+                show("Every remaining step is done, so the plan \u{201C}\(edited.name)\u{201D} moved to Done.")
+                notifyPlanFinished(edited, in: self.product(product.id) ?? product, manual: false)
+            }
         }
     }
 
@@ -601,6 +608,9 @@ extension AppModel {
             }
         }
         record(done ? "plan.done" : "plan.reopen", product: product)
+        if done, plan.phase != .done, let updated = self.plan(plan.id, in: product.id) {
+            notifyPlanFinished(updated, in: self.product(product.id) ?? product, manual: true)
+        }
     }
 
     /// Removes it from this Mac. Work the agent already did stays in the code.

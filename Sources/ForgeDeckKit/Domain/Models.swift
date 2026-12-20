@@ -343,6 +343,10 @@ public struct Product: Codable, Identifiable, Hashable, Sendable {
     /// What kind of product it is, by `ProductKind` raw value, as the person set it. nil: guessed from its stack.
     /// A string, so a kind a newer build adds never stops an older one from loading the portfolio.
     public var productType: String?
+    /// Per-product Apprise routing tag expression (comma = OR, space = AND). Optional so older files load.
+    public var appriseTags: String?
+    /// Silences Apprise push notifications for this product. Optional so older files load.
+    public var muteNotifications: Bool?
 
     public init() {}
 
@@ -595,6 +599,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var pairedMacs: [PairedMac]?
     /// Remote Mac, on the sending Mac: the host it sends work to. Its token is in the Keychain. nil means none.
     public var remoteHost: RemoteHostLink?
+    /// Apprise API push notification routing settings. Config key and optional auth secret live in the Keychain.
+    public var apprise: AppriseSettings?
     public init() {}
 }
 

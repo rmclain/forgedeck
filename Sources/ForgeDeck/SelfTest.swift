@@ -859,8 +859,28 @@ enum SelfTest {
                                             "changedFiles": ["main.swift"], "checks": ["selftest: passed"], "unverified": [], "blockers": [], "nextAction": "Review"]
             let path = folder.appending(path: PlanWorkspace.path(executing) + "/checkpoints/task-1.json")
             try JSONSerialization.data(withJSONObject: checkpoint).write(to: path, options: .atomic)
+
+            // Verify Apprise push fires once on plan completion through the injected mock client.
+            let mockApprise = MockHTTPClient()
+            mockApprise.on("/notify/selftest-key", status: 200, json: "{\"status\":\"ok\"}")
+            model.appriseHTTPClient = mockApprise
+            var apprise = AppriseSettings()
+            apprise.enabled = true
+            apprise.baseURL = "https://apprise.example.test"
+            apprise.defaultTags = "forgedeck"
+            model.appriseSettings = apprise
+            _ = model.saveAppriseConfigKey("selftest-key")
+
             await model.reloadAgentFiles(model.product(product.id) ?? product)
+            try? await Task.sleep(for: .milliseconds(80))
             check("checkpoint completion updates the app's saved plan", model.plan(imported.id, in: product.id)?.phase == .done)
+            check("finishing a plan pushes a stateful Apprise notification with routing tags",
+                  mockApprise.requests.count == 1
+                  && mockApprise.requests.first?.url?.path == "/notify/selftest-key"
+                  && (mockApprise.requests.first?.httpBody.flatMap { try? JSONDecoder().decode(ApprisePayload.self, from: $0) }?.tag?.contains("plan-finished") == true))
+            model.appriseSettings.enabled = false
+            model.clearAppriseConfigKey()
+            model.appriseHTTPClient = nil
             check("checkpoint evidence is available for review", model.planCheckpoints[product.id]?.last?.checkpoint.checks == ["selftest: passed"])
             let saved = try JSONDecoder().decode(FeaturePlan.self, from: Data(contentsOf: folder.appending(path: PlanWorkspace.path(executing) + "/plan.json")))
             check("workspace progress survives reopening", saved.phase == .done && saved.steps.first?.isDone == true)
