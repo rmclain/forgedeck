@@ -24,6 +24,8 @@ public struct ContextLocation: Sendable {
     public func productFolder(_ product: Product) -> URL { root.appending(path: product.slug, directoryHint: .isDirectory) }
     public func contextFile(_ product: Product) -> URL { productFolder(product).appending(path: "CONTEXT.md") }
     public var packsFolder: URL { root.appending(path: "packs", directoryHint: .isDirectory) }
+    /// The shared services.md, beside the context folder in the data folder. See ServicesFile.
+    public var servicesFile: URL { root.deletingLastPathComponent().appending(path: "services.md") }
     public func pack(_ checkout: LocalCheckout) -> URL { packsFolder.appending(path: "\(checkout.id.uuidString).md") }
     public func map(_ checkout: LocalCheckout) -> URL { packsFolder.appending(path: "\(checkout.id.uuidString).map.md") }
     public func packInfo(_ checkout: LocalCheckout) -> URL { packsFolder.appending(path: "\(checkout.id.uuidString).json") }
@@ -486,7 +488,11 @@ public struct AgentContextBundle: Sendable, Equatable {
             + "If the person asks, propose one in `\(EnvironmentProposals.relativePath)` in this folder and run `\(Brand.cliName) env check \(product.slug)`. "
             + "The forgedeck skill has the steps. The person approves it in \(Brand.name); you cannot add it yourself."]
         let memory = product.isDemo ? [] : [ProductMemory.contextSection(product)]
-        let text = Redactor().redact(([header] + memory + sections + variables + production + servers + tools).joined(separator: "\n\n---\n\n")) + "\n"
+        let services = product.isDemo ? [] : ServicesFile.contextSection(
+            global: ServicesFile.read(location.servicesFile),
+            project: primary.flatMap { ServicesFile.read(ServicesFile.productFile(checkoutPath: $0.path)) },
+            product: product).map { [$0] } ?? []
+        let text = Redactor().redact(([header] + memory + sections + variables + services + production + servers + tools).joined(separator: "\n\n---\n\n")) + "\n"
         let folder = location.productFolder(product)
         try location.prepare(folder)
         let file = location.contextFile(product)

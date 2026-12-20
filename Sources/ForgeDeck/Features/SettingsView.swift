@@ -3,13 +3,14 @@ import ForgeDeckKit
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, launching, overseer, remote, remoteMac, data, cli, diagnostics
+    case general, launching, services, overseer, remote, remoteMac, data, cli, diagnostics
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .general: "General"
         case .launching: "Launching"
+        case .services: "Services"
         case .overseer: "Overseer"
         case .remote: "Forge Remote"
         case .remoteMac: "Remote Mac"
@@ -23,6 +24,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape"
         case .launching: "terminal"
+        case .services: "wand.and.stars"
         case .overseer: "person.2.badge.gearshape"
         case .remote: "iphone.radiowaves.left.and.right"
         case .remoteMac: "laptopcomputer.and.arrow.down"
@@ -49,7 +51,7 @@ struct SettingsView: View {
                 page(tab).tabItem { Label(tab.title, systemImage: tab.symbol) }.tag(tab)
             }
         }
-        .frame(width: 600)
+        .frame(width: 700)
         .noInitialFocus()
     }
 
@@ -134,6 +136,12 @@ struct SettingsView: View {
                     }
                 } header: { Text("Code folders") } footer: {
                     Text("A list of the folders you keep projects in, for your own reference. Nothing is scanned until you choose folders in Add Product.")
+                }
+            case .services:
+                Section {
+                    ServicesEditor(url: ServicesFile.globalFile(model.contextLocation), template: ServicesFile.globalTemplate, privateFile: true)
+                } header: { Text("Services for every project") } footer: {
+                    Text("The tools your projects use for audio, video, images, 3D, and more, in plain Markdown. Every agent \(Brand.name) starts reads it, comments left out. Write key names only and store the values in Secrets; a Global secret reaches every project. A project's own services go on its MCP tab.")
                 }
             case .overseer:
                 OverseerSettingsView()
