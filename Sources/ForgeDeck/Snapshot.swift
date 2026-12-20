@@ -865,6 +865,13 @@ enum Snapshot {
                                                       publicKey: NSHomeDirectory() + "/.ssh/id_ed25519.pub", keyChecked: true, hostKeyKnown: false)
                 model.portfolio.settings.pairedMacs = [PairedMac(id: UUID(), name: "MacBook Pro", tokenHash: RemotePairing.hash(RemotePairing.makeToken()),
                                                                  pairedAt: .now.addingTimeInterval(-86_400))]
+                var sampleApprise = AppriseSettings()
+                sampleApprise.enabled = true
+                sampleApprise.baseURL = "https://apprise.tailnet.ts.net"
+                sampleApprise.defaultTags = "forgedeck"
+                model.portfolio.settings.apprise = sampleApprise
+                try? model.keychain.write("demo-apprise-key", locator: AppriseSettings.configKeyLocator)
+                model.appriseSecretVersion += 1
                 let main = NSApp.windows.first { $0.canBecomeMain && !$0.isSheet }
                 openSettings()
                 try? await Task.sleep(for: .seconds(1))

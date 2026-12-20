@@ -513,6 +513,17 @@ final class AppModel {
     @ObservationIgnored var checkResults: [UUID: TaskCheck.Result] = [:]
     /// Set by the self-test to run ForgeMaster without a real agent.
     @ObservationIgnored var forgeMasterRunner: (any ProcessRunning)?
+    /// Optional mock HTTP client for Apprise notification tests; nil uses URLSessionHTTPClient.
+    @ObservationIgnored var appriseHTTPClient: (any HTTPClient)?
+    /// Deduplication keys for sent Apprise notifications during this launch.
+    @ObservationIgnored var notifiedEvents: Set<String> = []
+    /// Plans completed during the active overnight queue run, for the queue-finished notification.
+    @ObservationIgnored var queueCompletedPlans: [(productName: String, planName: String)] = []
+    /// Bumped when Apprise Keychain secrets are saved or removed so Settings refreshes immediately.
+    var appriseSecretVersion = 0
+    var appriseTestBusy = false
+    var appriseTestResult: AppriseSendResult?
+    var appriseLastEvent: (at: Date, summary: String, ok: Bool)?
     /// Local Unix socket IPC server for synchronous CLI & MCP control while the app runs.
     @ObservationIgnored var ipcServer: IPCServer?
     /// When saved terminal logs were last cleaned up (see TerminalLog.prune).

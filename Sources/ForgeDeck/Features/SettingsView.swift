@@ -3,7 +3,7 @@ import ForgeDeckKit
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, launching, services, overseer, remote, remoteMac, data, cli, diagnostics
+    case general, launching, services, overseer, notifications, remote, remoteMac, data, cli, diagnostics
     var id: String { rawValue }
 
     var title: String {
@@ -12,6 +12,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .launching: "Launching"
         case .services: "Services"
         case .overseer: "Overseer"
+        case .notifications: "Notifications"
         case .remote: "Forge Remote"
         case .remoteMac: "Remote Mac"
         case .data: "Privacy & Data"
@@ -26,6 +27,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .launching: "terminal"
         case .services: "wand.and.stars"
         case .overseer: "person.2.badge.gearshape"
+        case .notifications: "bell.badge"
         case .remote: "iphone.radiowaves.left.and.right"
         case .remoteMac: "laptopcomputer.and.arrow.down"
         case .data: "lock.shield"
@@ -145,6 +147,8 @@ struct SettingsView: View {
                 }
             case .overseer:
                 OverseerSettingsView()
+            case .notifications:
+                NotificationsSettingsView()
             case .remote:
                 ForgeRemoteSettingsView()
             case .remoteMac:

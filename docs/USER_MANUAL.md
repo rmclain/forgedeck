@@ -136,7 +136,7 @@ The sentences under the chain compare stages. "Not enough history to count commi
 - On an alert, press "Acknowledge", or snooze it for 1, 8, or 24 hours.
 - Other alerts: failed pipeline on the default branch, GitHub token rejected, failed deployment record, a metrics source that stopped answering for over an hour, production measurably behind staging, a secret that expires within 7 days or whose rotation reminder is due.
 
-ForgeDeck does not post macOS notifications.
+ForgeDeck does not post macOS notifications. To route push notifications when plans finish, an overnight queue completes, or an agent is waiting on you, connect an Apprise API server in **Settings › Notifications** (see [docs/NOTIFICATIONS.md](NOTIFICATIONS.md)).
 
 ## Leads and metrics
 

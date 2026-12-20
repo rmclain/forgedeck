@@ -202,6 +202,12 @@ extension AppModel {
                 agentStates[id] = AgentStatus(state: state, since: now)
                 if state != .working, state != .completed, let product = product(run.productID) {
                     overseerNote("\(AgentCatalog.name(run.program)) on task \(run.stepID) of \(product.name): \(state.title.lowercased()). \(state.detail(now: now)).", product: product)
+                    if case .stopped(let why) = state {
+                        let currentPlan = plan(run.planID, in: product.id)
+                        let currentStep = currentPlan?.steps.first { $0.id == run.stepID }
+                        notifyAgentWaiting(product: product, plan: currentPlan, step: currentStep, program: run.program,
+                                           headline: "Agent stopped without a report", reason: why, dedupeKey: "stopped-\(run.run)")
+                    }
                 }
             }
         }
@@ -228,9 +234,21 @@ extension AppModel {
             if agentStates[id]?.state != state {
                 agentStates[id] = AgentStatus(state: state, since: now)
                 switch state {
-                case .outOfUsage, .waitingOnYou:
+                case .outOfUsage:
+                    let owner = session.productID.flatMap(product)
                     overseerNote("\(AgentCatalog.name(program)) in \u{201C}\(session.title)\u{201D}: \(state.title.lowercased()). \(state.detail(now: now)).",
-                                 product: session.productID.flatMap(product))
+                                 product: owner)
+                    notifyAgentWaiting(product: owner, plan: nil, step: nil, program: program,
+                                       headline: "\(AgentCatalog.name(program)) ran out of usage",
+                                       reason: "\(session.title): \(state.detail(now: now)).", dedupeKey: "session-limit-\(id)")
+                case .waitingOnYou(let question):
+                    let owner = session.productID.flatMap(product)
+                    overseerNote("\(AgentCatalog.name(program)) in \u{201C}\(session.title)\u{201D}: \(state.title.lowercased()). \(state.detail(now: now)).",
+                                 product: owner)
+                    notifyAgentWaiting(product: owner, plan: nil, step: nil, program: program,
+                                       headline: "\(AgentCatalog.name(program)) is waiting on you",
+                                       reason: question.isEmpty ? "\(session.title) is waiting for input." : question,
+                                       dedupeKey: "session-wait-\(id)-\(question.hashValue)")
                 default: break
                 }
             }
@@ -314,6 +332,8 @@ extension AppModel {
             case .ask(let why): why + "."
             }
             show("\(AgentCatalog.name(run.program)) ran out of usage on task \(run.stepID) of \(product.name). \(what)")
+            notifyAgentWaiting(product: product, plan: plan, step: step, program: run.program,
+                               headline: "Agent ran out of usage", reason: what, dedupeKey: "limit-\(run.run)")
         }
     }
 
@@ -336,6 +356,10 @@ extension AppModel {
         case .ask(let why):
             overseerNote("Task \(run.stepID) of \(product.name) waits on you: \(why).", product: product)
             show("\(AgentCatalog.name(run.program)) ran out of usage on task \(run.stepID) of \(product.name). \(why).")
+            let currentPlan = plan(run.planID, in: product.id)
+            let currentStep = currentPlan?.steps.first { $0.id == run.stepID }
+            notifyAgentWaiting(product: product, plan: currentPlan, step: currentStep, program: run.program,
+                               headline: "Agent ran out of usage", reason: why, dedupeKey: "limit-ask-\(run.run)")
         }
     }
 
@@ -445,6 +469,8 @@ extension AppModel {
             return
         }
         overseerNote("ForgeMaster found no earlier decision that answers task \(step.id) of \(product.name). It waits on you.", product: product)
+        notifyAgentWaiting(product: product, plan: plan, step: step, program: run.program,
+                           headline: "Agent is waiting on you", reason: question, dedupeKey: "answer-\(run.run)-\(question.hashValue)")
     }
 
     private func deliverAnswer(_ line: String, to run: TaskRun, plan: FeaturePlan, product: Product) {
@@ -463,6 +489,9 @@ extension AppModel {
         guard !Runtime.isAutomated else { return }
         if let humanReason = AutoHelper.requiresHuman(question) {
             overseerNote("Task \(step.id) of \(product.name) waits on you (\(humanReason)).", product: product)
+            notifyAgentWaiting(product: product, plan: plan, step: step, program: run.program,
+                               headline: "Agent needs you", reason: "\(question)\n\nRequires human action (\(humanReason)).",
+                               dedupeKey: "helper-human-\(run.run)-\(question.hashValue)")
             return
         }
         // Don't start a second helper while one is already active for this task run.
@@ -470,6 +499,10 @@ extension AppModel {
         let used = helperRounds[run.run] ?? 0
         guard used < AutoHelper.maxRoundsPerRun else {
             overseerNote("Task \(step.id) of \(product.name) already used \(used) autonomous helper rounds. It waits on you.", product: product)
+            notifyAgentWaiting(product: product, plan: plan, step: step, program: run.program,
+                               headline: "Agent needs you",
+                               reason: "\(question)\n\nAlready used \(used) autonomous helper rounds.",
+                               dedupeKey: "helper-max-\(run.run)")
             return
         }
         let installed = Set(AgentCatalog.installed().map(\.program))
@@ -479,6 +512,9 @@ extension AppModel {
             ?? (installed.contains(run.program) ? run.program : installed.first)
         guard let helperProgram else {
             overseerNote("No agent available to help task \(step.id) of \(product.name). It waits on you.", product: product)
+            notifyAgentWaiting(product: product, plan: plan, step: step, program: run.program,
+                               headline: "Agent needs you", reason: "\(question)\n\nNo helper agent is available.",
+                               dedupeKey: "helper-none-\(run.run)")
             return
         }
         let round = used + 1
@@ -530,6 +566,10 @@ extension AppModel {
                 let why = (report?.summary.isEmpty == false ? report!.summary : nil) ?? (age > AutoHelper.timeout ? "helper timed out" : "helper exited without an answer")
                 record("overseer.helper.human", product: product, detail: "task=\(helper.stepID) helper=\(helper.helper) round=\(helper.round)")
                 overseerNote("Task \(helper.stepID) of \(product.name) waits on you: \(why).", product: product)
+                let step = plan.steps.first { $0.id == helper.stepID }
+                notifyAgentWaiting(product: product, plan: plan, step: step, program: helper.taskProgram,
+                                   headline: "Agent needs you", reason: "\(helper.question)\n\nHelper stopped: \(why).",
+                                   dedupeKey: "helper-stop-\(helper.taskRun)-\(helper.round)")
             }
         }
     }
@@ -641,7 +681,11 @@ extension AppModel {
         if plan.autoContinue == true || isQueued(plan.id) {
             sendBackFailedCheck(plan, step: step, in: product)
         } else {
-            show("Task \(step.id) of \(product.name) reported done, but \(step.gate?.verifySummary ?? "its check failed"). Send it back from the plan.", isError: true)
+            let reason = step.gate?.verifySummary ?? "its check failed"
+            show("Task \(step.id) of \(product.name) reported done, but \(reason). Send it back from the plan.", isError: true)
+            notifyAgentWaiting(product: product, plan: plan, step: step, program: step.agent ?? portfolio.agentProgram(for: product),
+                               headline: "Task check failed", reason: "Task \(step.id) reported done, but \(reason).",
+                               dedupeKey: "checkfail-\(run)")
         }
     }
 
@@ -651,6 +695,10 @@ extension AppModel {
         let resumes = step.resumes ?? 0
         guard resumes < PlanWorkspace.maxResumes else {
             overseerNote("Task \(step.id) of \(product.name) failed its check \(resumes + 1) times. It waits on you.", product: product)
+            notifyAgentWaiting(product: product, plan: plan, step: step, program: step.agent ?? portfolio.agentProgram(for: product),
+                               headline: "Task check failed repeatedly",
+                               reason: "Task \(step.id) failed its check \(resumes + 1) times and waits on you.",
+                               dedupeKey: "checkmax-\(plan.id)-\(step.id)-\(resumes)")
             return show("Task \(step.id) failed its check again. Look at it yourself, or use Mark Done.", isError: true)
         }
         let result = step.gate.flatMap { checkResults[$0.run] }
@@ -814,6 +862,7 @@ extension AppModel {
     /// Starts the queue now, or at `at`.
     func startQueue(at: Date? = nil) {
         guard !overseerSettings.queue.isEmpty else { return show("The queue is empty. Queue a plan from its Plans tab.", isError: true) }
+        queueCompletedPlans = []
         var settings = overseerSettings
         settings.queueActive = true
         settings.queueStartsAt = at
@@ -837,13 +886,19 @@ extension AppModel {
         let finished = Set(settings.queue.filter { item in plan(item.planID, in: item.productID).map { $0.phase == .done } ?? true }.map(\.planID))
         if !finished.isEmpty {
             for item in settings.queue where finished.contains(item.planID) {
-                overseerNote("Queue: \u{201C}\(plan(item.planID, in: item.productID)?.name ?? "a plan")\u{201D} is done.", product: product(item.productID))
+                let prodName = product(item.productID)?.name ?? "Product"
+                let planName = plan(item.planID, in: item.productID)?.name ?? "a plan"
+                queueCompletedPlans.append((productName: prodName, planName: planName))
+                overseerNote("Queue: \u{201C}\(planName)\u{201D} is done.", product: product(item.productID))
             }
             settings.queue.removeAll { finished.contains($0.planID) }
             if settings.queue.isEmpty {
                 settings.queueActive = false
+                let completed = queueCompletedPlans
+                queueCompletedPlans = []
                 overseerNote("The queue is finished.")
                 show("The queue is finished.")
+                notifyQueueFinished(completed: completed)
             }
             overseerSettings = settings
             if settings.queue.isEmpty { return }

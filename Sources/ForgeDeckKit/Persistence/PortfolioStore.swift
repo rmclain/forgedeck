@@ -293,6 +293,10 @@ public enum PortfolioExporter {
         for connection in copy.connections where connection.credential != nil {
             out.credentialPlaceholders.append("connection:\(connection.displayName)")
         }
+        if let apprise = copy.settings.apprise, apprise.enabled || !apprise.baseURL.isEmpty {
+            out.credentialPlaceholders.append("apprise:config-key")
+            if apprise.authScheme != .none { out.credentialPlaceholders.append("apprise:auth") }
+        }
         out.portfolio = copy
         return try JSONCoding.encoder().encode(out)
     }
