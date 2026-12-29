@@ -84,6 +84,20 @@ import Testing
         }
     }
 
+    @Test func theBloodKitUsesBloodsOwnSkillAndAsksBeforeInstalling() throws {
+        let kit = try #require(StarterKit.find("blood-app"))
+        #expect(kit.category == .apps && kit.skills.map(\.name) == ["blood"] && kit.skills[0].repo == "anomalyco/blood")
+        let text = kit.kickoff(name: "Ledger", idea: "A fast log search tool")
+        #expect(text.contains("ask me before you run its installer") && text.contains("https://blood-lang.org/install.sh"))
+        #expect(text.contains("Load the `blood` skill before writing any Blood") && text.contains("blood pkg search"))
+        #expect(text.contains("`blood test`, `blood check`, and `blood lint` pass"))
+        // A Blood idea that names macOS is still a Blood idea; another kit's idea in Blood is a question.
+        #expect(kit.platformMismatch(in: "A native macOS app in Blood with the ui package") == nil)
+        #expect(StarterKit.find("ai-agent")?.platformMismatch(in: "A coding agent written in Blood")?.id == "blood-app")
+        // An idea that is only about blood, the body fluid, is not taken for the language.
+        #expect(StarterKit.find("mobile-app")?.platformMismatch(in: "A blood pressure tracker") == nil)
+    }
+
     @Test func theRobloxKitIsLuauOnly() throws {
         let kit = try #require(StarterKit.find("roblox-game"))
         let text = kit.kickoff(name: "Islands", idea: "Islands")

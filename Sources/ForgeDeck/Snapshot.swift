@@ -467,6 +467,16 @@ enum Snapshot {
                 model.sheet = nil
                 DispatchQueue.main.async { model.sheet = .newProject }
             },
+            Shot(name: "sheet-new-project-kit-blood") { model in
+                // A language kit among the apps.
+                NewProjectSheet.presetIdea = "A log search tool that finds error bursts in large server logs faster than grep."
+                NewProjectSheet.preset = .agent
+                NewProjectSheet.presetKit = "blood-app"
+                NewProjectSheet.presetDesign = nil
+                NewProjectSheet.presetCategory = .apps
+                model.sheet = nil
+                DispatchQueue.main.async { model.sheet = .newProject }
+            },
             Shot(name: "product-setup") { model in
                 guard let orbit = model.products.first(where: { $0.slug == "orbit-crm" }) else { return }
                 model.update(orbit.id) { $0.genesis = DemoFixtures.genesis() }

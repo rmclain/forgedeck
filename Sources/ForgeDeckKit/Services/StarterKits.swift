@@ -78,6 +78,7 @@ public struct StarterKit: Identifiable, Hashable, Sendable {
         "wordpress-plugin": ["wordpress"],
         "mobile-app": ["react native"],
         "mac-app": ["macos", "mac app", "menu bar app", "swiftui"],
+        "blood-app": ["blood-lang", "blood language", "blood-lang.org", "package.blood", "in blood", "using blood"],
     ]
 
     /// The kit the text names when it is not this one: an idea that says "for Roblox" with the Unity kit picked.

@@ -5,10 +5,11 @@ import Foundation
 // December 2026. Reviewed against: bama, TabooHarmony/roblox-brain (v3.0.1), AshExplained/roblox-skills, Roblox/roblox-studio-agent-plugin,
 // WordPress/agent-skills, expo/skills, callstackincubator/agent-skills, anthropics/skills, phaserjs/phaser,
 // Unity-Technologies/skills, pbakaus/impeccable, Leonxlnx/taste-skill, Nutlope/hallmark, gamedev-skills/awesome-gamedev-agent-skills,
-// CloudAI-X/threejs-skills, htdt/godogen, yomotsu/camera-controls, mxgmn/WaveFunctionCollapse, tomlooman/ActionRoguelike.
+// CloudAI-X/threejs-skills, htdt/godogen, yomotsu/camera-controls, mxgmn/WaveFunctionCollapse, tomlooman/ActionRoguelike,
+// anomalyco/blood (v0.0.26, skills/blood/SKILL.md).
 
 extension StarterKit {
-    public static let all: [StarterKit] = [macApp, mobileApp, webApp, saas, wordpressPlugin, aiAgent, mcpServer, roblox, unity, unreal, godot, phaser, threeJS, gameAnything]
+    public static let all: [StarterKit] = [macApp, mobileApp, webApp, saas, wordpressPlugin, aiAgent, mcpServer, blood, roblox, unity, unreal, godot, phaser, threeJS, gameAnything]
 
     // MARK: Shared pieces
 
@@ -397,6 +398,71 @@ extension StarterKit {
             Reference("modelcontextprotocol/typescript-sdk", "examples/: the v2 server patterns, stdio and Streamable HTTP"),
             Reference("github/github-mcp-server", "Toolsets, a read-only mode, and tool naming in a widely used server"),
             Reference("cloudflare/mcp-server-cloudflare", "Remote MCP servers with OAuth"),
+        ])
+
+    // MARK: Languages
+
+    /// Blood (blood-lang.org): pre-alpha, so its own skill, not memory, decides the syntax.
+    static let blood = StarterKit(
+        id: "blood-app", title: "Blood", summary: "A fast native or WebAssembly program in the Blood language, tested with swapped-in services",
+        category: .apps, stack: ["Blood", "native code", "WebAssembly"], tools: ["blood", "clang"],
+        prompt: """
+        # {name}: a program in Blood
+
+        ## What it is
+        {idea}
+
+        ## Blood
+        Blood (https://blood-lang.org) is a general-purpose language that compiles to native code and WebAssembly, \
+        checks ownership at compile time without a garbage collector, and makes functions name the services they use \
+        (`needs { std.sys.Fs }`), so tests can swap them. It is early pre-alpha (v0.0.26 in December 2026) with no \
+        backward compatibility before 1.0, so what you remember about it is probably out of date.
+
+        ## Set up
+        1. Check `blood --version` (it installs to `~/.blood/bin`). Blood on macOS needs macOS 15 or later on Apple \
+        Silicon and the Xcode Command Line Tools (`xcode-select -p`). On another Mac, stop and tell me.
+        2. If it is missing, ask me before you run its installer: `curl -fsSL https://blood-lang.org/install.sh | sh`, \
+        then put `~/.blood/bin` on PATH. `blood update` moves to a newer release; a project pins its compiler version.
+        3. Load the `blood` skill before writing any Blood, and follow its "Write this" table over anything you remember. \
+        Blood looks like Rust and is not: no `let mut`, `needs` and `fails` go after the return type, `.Some(x)` and \
+        `.Err(e)`, closures are `{ x => ... }`, no trailing semicolons. `blood guide`, `blood guide std`, and \
+        `blood guide packages|effects|ffi` print the current rules. Note in `CLAUDE.md` and `AGENTS.md` that every \
+        Blood task loads the `blood` skill first.
+
+        ## How to build it
+        - Make this folder the package root (`package.blood`): run `blood new` for a package named after the project, \
+        in a temporary folder if it will not write into this one, and move its files here.
+        - Before writing any helper, even a small one, look for it: `blood pkg search <keyword>` and \
+        `blood map --sig 'std.*<keyword>*'`. Preview a package with `blood pkg add <name> --dry-run` before adding it. \
+        HTTP, SQL, JSON, CLI parsing (`@derive(cli.Command)`), logging, and native UI (`ui`) already exist.
+        - Every function that touches the file system, clock, network, or processes says so with `needs`, and its \
+        failures with `fails`. Tests swap those services with `provide { std.sys.MemFs }`, `std.sys.Clock.Fixed`, or \
+        `std.tasks.Tasks.Deterministic`, so they never touch the real disk or wait on real time.
+        - Tests are `test "name" { ... }` blocks with `assert`. Write a property test \
+        (`test "name" (seed: u64, mut random: std.Tape)`) for anything with a rule that must always hold, and keep the \
+        printed `--replay` command of any failure as a regular test.
+        - A window or app uses the `ui` package (native on macOS and Linux, and in the browser). A WebAssembly build \
+        uses `--target` (see the repository's docs/targets.md) and needs `wasm-ld`.
+        - Pre-alpha limits: Blood's cryptography and TLS are unaudited. If the idea needs either for real users \
+        (passwords, payments, a public HTTPS server), tell me before you plan and suggest how to keep that part out of Blood.
+
+        ## Plan
+        Start with the smallest version that does the main job end to end on one real input, with its tests, then \
+        grow it. If something important is missing, ask me up to four questions first.
+
+        {references}
+
+        ## Done means
+        `blood test`, `blood check`, and `blood lint` pass, and `blood build` makes a program that runs on a real \
+        input. \(doneLine)
+        """,
+        skills: [
+            ProposedSkill(name: "blood", repo: "anomalyco/blood",
+                          why: "Blood's own rules: current syntax, the std signatures, packages that already exist, and the test and check loop"),
+        ],
+        references: [
+            Reference("anomalyco/blood", "examples/ and pkg/ui/examples/: how real Blood projects are laid out and tested"),
+            Reference("anomalyco/blood-benchmarks", "The same programs in Blood and other languages: fast Blood code, side by side"),
         ])
 
     // MARK: Games
