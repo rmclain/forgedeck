@@ -401,10 +401,62 @@ extension AppModel {
                 _ = applyImport([ImportProposal(project: project, action: .addCheckout(productID: product.id))], group: product.group)
             }
             record("repository.clone", product: product, detail: "repo=\(repository.fullName)")
-            show("Cloned \(repository.name) into \(abbreviate(destination.path))")
+            if GitService.usesLargeFiles(path: destination.path) {
+                if await getLargeFilesNow(at: destination.path, name: repository.name, product: product) {
+                    show("Cloned \(repository.name) and its large files into \(abbreviate(destination.path))")
+                }
+            } else {
+                show("Cloned \(repository.name) into \(abbreviate(destination.path))")
+            }
             if let current = self.product(product.id) { await refresh(current, announce: false) }
         } catch {
             show(String(describing: error), isError: true)
+        }
+    }
+
+    // MARK: Git LFS
+
+    /// The product's checkouts whose Git LFS files are still pointer files, or that need Git LFS installed first.
+    func checkoutsNeedingLargeFiles(_ product: Product) -> [LocalCheckout] {
+        product.isDemo ? [] : product.checkouts.filter { cache.git[$0.id]?.largeFiles?.needsFetch == true }
+    }
+
+    /// Downloads the large files of one checkout, or of every checkout of the product that needs them.
+    func getLargeFiles(_ product: Product, checkout: LocalCheckout? = nil) {
+        guard !product.isDemo else { return }
+        let targets = checkout.map { [$0] } ?? checkoutsNeedingLargeFiles(product)
+        guard !targets.isEmpty else { return show("\(product.name) has no large files to download.") }
+        Task {
+            var done = 0
+            for target in targets where await getLargeFilesNow(at: target.path, name: target.name, product: product) { done += 1 }
+            if done == targets.count { show("Downloaded the large files for \(targets.count == 1 ? targets[0].name : product.name)") }
+            if let current = self.product(product.id) { await refresh(current, announce: false) }
+        }
+    }
+
+    /// Installs Git LFS with Homebrew when it is missing, sets it up, and runs git lfs pull. False after a failure, which it shows.
+    @discardableResult
+    func getLargeFilesNow(at path: String, name: String, product: Product) async -> Bool {
+        if !engine.git.lfsInstalled {
+            guard Homebrew.isInstalled, let spec = Toolbox.spec("git-lfs") else {
+                show("\(name) keeps large files in Git LFS. Install Homebrew from the Toolbox, then Get Large Files again.", isError: true)
+                return false
+            }
+            show("\(name) keeps large files in Git LFS. Installing Git LFS…")
+            guard await installNow(spec, quiet: true) else {
+                show("Git LFS did not install, so \(name) has pointer files in place of its large files. The output is under Terminals & Actions.", isError: true)
+                return false
+            }
+        }
+        show("Downloading the large files for \(name)…")
+        do {
+            try await engine.git.getLargeFiles(path: path)
+            record("repository.large-files", product: product, detail: "checkout=\(name)")
+            return true
+        } catch {
+            record("repository.large-files", product: product, detail: "checkout=\(name)", outcome: "failed")
+            show(String(describing: error), isError: true)
+            return false
         }
     }
 

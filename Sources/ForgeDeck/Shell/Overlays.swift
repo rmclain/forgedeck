@@ -143,6 +143,10 @@ extension AppModel {
                 if product.hasLocal {
                     commands.append(PaletteCommand(id: "run-setup-\(product.id)", label: "Set Up Run with \(AgentCatalog.name(portfolio.agentProgram(for: product))) · \(product.name)",
                                                    group: "Play", icon: .play) { self.paletteOpen = false; self.setUpRun(product) })
+                    if !checkoutsNeedingLargeFiles(product).isEmpty {
+                        commands.append(PaletteCommand(id: "large-files-\(product.id)", label: "Get Large Files (Git LFS) · \(product.name)",
+                                                       group: "Git", icon: .download) { self.paletteOpen = false; self.getLargeFiles(product) })
+                    }
                     commands.append(PaletteCommand(id: "skills-suggest-\(product.id)", label: "Suggest Skills with \(AgentCatalog.name(portfolio.agentProgram(for: product))) · \(product.name)",
                                                    group: "Agent", icon: .sparkle) { self.paletteOpen = false; self.suggestSkills(product) })
                     if !staleAgentSessions(product).isEmpty {

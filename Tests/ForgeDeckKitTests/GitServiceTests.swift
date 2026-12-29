@@ -366,6 +366,92 @@ import Testing
         #expect(runner.requests.first?.environment?["GIT_TERMINAL_PROMPT"] == "0")
     }
 
+    @Test func cloneCanFindHomebrewHelpersAndHasTimeForLargeFiles() async throws {
+        let root = try makeTempDir("clone")
+        defer { removeTemp(root) }
+        let runner = FakeRunner(result: ProcessResult(exitCode: 0))
+        let spied = GitService(runner: runner, git: URL(fileURLWithPath: "/usr/bin/git"))
+        _ = try await spied.clone(url: "https://github.com/acme/widget.git", into: root, name: "widget")
+        let request = try #require(runner.requests.first)
+        let path = (request.environment?["PATH"] ?? "").split(separator: ":").map(String.init)
+        #expect(path.contains("/opt/homebrew/bin"))
+        #expect(path.contains("/usr/local/bin"))
+        #expect(Set(path).count == path.count)
+        #expect(request.timeout == 7200)
+    }
+
+    @Test func aCloneWithoutGitLFSSaysSo() async throws {
+        let root = try makeTempDir("clone")
+        defer { removeTemp(root) }
+        let stderr = "git-lfs filter-process: git-lfs: command not found\nfatal: the remote end hung up unexpectedly\nwarning: Clone succeeded, but checkout failed.\n"
+        let spied = GitService(runner: FakeRunner(result: ProcessResult(exitCode: 128, stderr: stderr)), git: URL(fileURLWithPath: "/usr/bin/git"))
+        await #expect(throws: GitService.CloneError.needsLFS(root.appending(path: "widget").path)) {
+            _ = try await spied.clone(url: "https://github.com/acme/widget.git", into: root, name: "widget")
+        }
+    }
+
+    @Test func aCloneLeavesLargeFilesForLaterSoItCannotFailOnThem() async throws {
+        let root = try makeTempDir("clone")
+        defer { removeTemp(root) }
+        let with = FakeRunner(result: ProcessResult(exitCode: 0))
+        _ = try await GitService(runner: with, git: URL(fileURLWithPath: "/usr/bin/git"), lfsInstalled: true)
+            .clone(url: "https://github.com/acme/widget.git", into: root, name: "widget")
+        let request = try #require(with.requests.first)
+        #expect(request.environment?["GIT_LFS_SKIP_SMUDGE"] == "1")
+        #expect(request.arguments.first == "clone")
+        let without = FakeRunner(result: ProcessResult(exitCode: 0))
+        _ = try await GitService(runner: without, git: URL(fileURLWithPath: "/usr/bin/git"), lfsInstalled: false)
+            .clone(url: "https://github.com/acme/widget.git", into: root, name: "other")
+        #expect(without.requests.first?.arguments.prefix(2) == ["-c", "filter.lfs.required=false"])
+    }
+
+    @Test func largeFilesAreCountedFromLFSListing() async throws {
+        let root = try makeTempDir("lfs")
+        defer { removeTemp(root) }
+        let git = URL(fileURLWithPath: "/usr/bin/git")
+        let listing = "4d7a2146 * Content/Hero.uasset\n9f86d081 - Content/Map.umap\n3c59dc04 - Audio/theme.wav\n"
+        let runner = FakeRunner { request in
+            request.arguments == ["lfs", "ls-files"] ? ProcessResult(exitCode: 0, stdout: listing) : ProcessResult(exitCode: 1)
+        }
+        // Not an LFS repository: nothing to report, and git is not asked.
+        #expect(await GitService(runner: runner, git: git, lfsInstalled: true).largeFiles(path: root.path) == nil)
+        #expect(runner.requests.isEmpty)
+        try write("*.uasset filter=lfs diff=lfs merge=lfs -text\n", to: root.appending(path: ".gitattributes"))
+        let found = try #require(await GitService(runner: runner, git: git, lfsInstalled: true).largeFiles(path: root.path))
+        #expect(found == LargeFiles(toolInstalled: true, total: 3, missing: 2))
+        #expect(found.needsFetch && found.summary == "2 large files not downloaded")
+        let noTool = try #require(await GitService(runner: runner, git: git, lfsInstalled: false).largeFiles(path: root.path))
+        #expect(noTool.needsFetch && noTool.summary == "Uses Git LFS, which is not installed")
+        #expect(LargeFiles(toolInstalled: true, total: 3, missing: 0).needsFetch == false)
+        #expect(LargeFiles(toolInstalled: true, total: 3, missing: 3).summary == "Large files not downloaded")
+    }
+
+    @Test func gettingLargeFilesSetsUpLFSThenPullsAndKeepsExistingHooks() async throws {
+        let root = try makeTempDir("lfs")
+        defer { removeTemp(root) }
+        let runner = FakeRunner(result: ProcessResult(exitCode: 0))
+        try await GitService(runner: runner, git: URL(fileURLWithPath: "/usr/bin/git"), lfsInstalled: true).getLargeFiles(path: root.path)
+        #expect(runner.requests.map(\.arguments) == [["lfs", "install", "--skip-repo"], ["lfs", "pull"], ["lfs", "update"]])
+        #expect(runner.requests[1].timeout == 7200)
+        #expect(runner.requests[1].workingDirectory?.path == root.path)
+        await #expect(throws: GitService.LargeFilesError.notInstalled) {
+            try await GitService(runner: runner, git: URL(fileURLWithPath: "/usr/bin/git"), lfsInstalled: false).getLargeFiles(path: root.path)
+        }
+    }
+
+    @Test func aFailedLargeFileDownloadSaysWhy() async throws {
+        let root = try makeTempDir("lfs")
+        defer { removeTemp(root) }
+        let stderr = "batch response: This repository is over its data quota. Account responsible for LFS bandwidth should purchase more data packs to restore access.\n"
+        let runner = FakeRunner { request in
+            request.arguments == ["lfs", "pull"] ? ProcessResult(exitCode: 2, stderr: stderr) : ProcessResult(exitCode: 0)
+        }
+        await #expect(throws: GitService.LargeFilesError.failed("batch response: This repository is over its data quota. Account responsible for LFS bandwidth should purchase more data packs to restore access.")) {
+            try await GitService(runner: runner, git: URL(fileURLWithPath: "/usr/bin/git"), lfsInstalled: true).getLargeFiles(path: root.path)
+        }
+        #expect(!runner.requests.contains { $0.arguments == ["lfs", "update"] })
+    }
+
     @Test func aFailedCloneReportsARedactedReason() async throws {
         let root = try makeTempDir("clone")
         defer { removeTemp(root) }

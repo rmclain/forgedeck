@@ -843,6 +843,16 @@ struct DevelopmentTab: View {
                                 fact("Last fetch", git.lastFetch.map { RelativeTime.short($0, now: model.now) } ?? "never")
                                 if git.isShallow { fact("History", "shallow", tone: .warn) }
                             }
+                            if let large = git.largeFiles, large.needsFetch {
+                                HStack(spacing: Space.sm) {
+                                    StatusPill("Large files missing", tone: .warn)
+                                    Text(large.toolInstalled ? "\(large.summary): Git LFS has pointer files in their place."
+                                         : "\(large.summary). Its large files are pointer files until it is.").kitType(.label, Ink.text2)
+                                    Spacer(minLength: Space.sm)
+                                    Button(large.toolInstalled ? "Get Large Files" : "Install Git LFS and Get Files") { model.getLargeFiles(product, checkout: checkout) }
+                                        .buttonStyle(.kit(.secondary)).disabled(product.isDemo)
+                                }
+                            }
                         }
                     } else {
                         Text("Not inspected yet. Press ⌘R.").kitType(.label, Ink.text3)

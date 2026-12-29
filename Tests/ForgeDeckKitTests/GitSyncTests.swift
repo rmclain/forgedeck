@@ -90,6 +90,10 @@ struct GitSyncTests {
         #expect(prompt.contains("NEVER force-push"))
         #expect(prompt.contains("leave stashes untouched"))
         #expect(prompt.contains(runID.uuidString))
+        #expect(!prompt.contains("git lfs pull"))
+        var lfs = target
+        lfs.usesLargeFiles = true
+        #expect(GitSync.prompt(for: lfs, run: runID).contains("after pulling, run `git lfs pull`"))
 
         let report = GitSync.Report(run: runID, status: .synced, summary: "Committed 2 files and pushed to origin/main", commit: "abc1234", pushed: true, warnings: ["1 stash left untouched"])
         let data = try JSONCoding.encoder(pretty: true).encode(report)

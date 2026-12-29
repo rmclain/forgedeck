@@ -387,6 +387,9 @@ struct ProductMenu: View {
             .disabled(product.isDemo || !product.hasLocal)
         Button("Open in Editor") { model.openEditor(product) }.disabled(product.isDemo || !product.hasLocal)
         Button("Reveal in Finder") { model.reveal(product) }.disabled(product.isDemo || !product.hasLocal)
+        if !model.checkoutsNeedingLargeFiles(product).isEmpty {
+            Button("Get Large Files") { model.getLargeFiles(product) }
+        }
         if let repo = product.repositories.first, !product.isDemo {
             Button("Open on GitHub") { model.openLink(repo.webURL) }
         }

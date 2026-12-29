@@ -104,6 +104,31 @@ public struct CommitSummary: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// A checkout that keeps files in Git LFS: whether they were downloaded or are still small pointer files.
+public struct LargeFiles: Codable, Hashable, Sendable {
+    /// Git LFS is on this Mac. Without it the count of missing files is unknown.
+    public var toolInstalled: Bool
+    public var total: Int?
+    /// Files that are still pointers: their content was never downloaded.
+    public var missing: Int?
+
+    public init(toolInstalled: Bool, total: Int? = nil, missing: Int? = nil) {
+        self.toolInstalled = toolInstalled
+        self.total = total
+        self.missing = missing
+    }
+
+    /// True when the large files need fetching, or Git LFS needs installing first.
+    public var needsFetch: Bool { !toolInstalled || (missing ?? 0) > 0 }
+
+    /// One short line, like "12 large files not downloaded".
+    public var summary: String {
+        guard toolInstalled else { return "Uses Git LFS, which is not installed" }
+        guard let missing, missing > 0 else { return "Large files downloaded" }
+        return missing == total ? "Large files not downloaded" : "\(missing) large file\(missing == 1 ? "" : "s") not downloaded"
+    }
+}
+
 public struct GitSnapshot: Codable, Hashable, Sendable {
     public var available = true
     public var problem: String?
@@ -125,6 +150,8 @@ public struct GitSnapshot: Codable, Hashable, Sendable {
     public var remotes: [String: String] = [:]
     public var lastFetch: Date?
     public var recentCommits: [CommitSummary] = []
+    /// Nil when the checkout does not use Git LFS.
+    public var largeFiles: LargeFiles?
     public var observedAt = Date.now
     public init() {}
 

@@ -168,6 +168,13 @@ enum Snapshot {
             for tab in ProductTab.allCases {
                 shots.append(Shot(name: "product-\(tab.rawValue.lowercased())") { $0.route = .product(product.id); $0.productTab = tab })
             }
+            shots.append(Shot(name: "product-development-large-files") { model in
+                model.route = .product(product.id)
+                model.productTab = .development
+                if let checkout = product.checkouts.first {
+                    model.cache.git[checkout.id]?.largeFiles = LargeFiles(toolInstalled: true, total: 214, missing: 214)
+                }
+            })
             shots.append(Shot(name: "product-issues-selected") { model in
                 model.route = .product(product.id)
                 model.productTab = .issues

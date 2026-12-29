@@ -82,6 +82,8 @@ extension AppModel {
                 runLogs[index].isRunning = false
             }
             if code == 0 {
+                // Homebrew's git-lfs asks for git lfs install, which points git's LFS filter at it.
+                if spec.id == "git-lfs" { _ = await engine.git.setUpLargeFiles() }
                 if !quiet { show("Installed \(spec.name).") }
             } else if !quiet {
                 show("\(spec.name) did not install. The output is open.", isError: true)

@@ -228,7 +228,7 @@ public enum Toolbox {
                   "`pdftotext` and `pdftoppm` (Poppler) are installed for reading PDFs."),
         essential("git-lfs", "Git LFS", "git-lfs", "Stores large files such as images, models, and game assets outside Git's history.",
                   "Without it, a clone of a repository that uses LFS has pointer files instead of its assets.", "https://git-lfs.com",
-                  nil),
+                  "`git lfs` is installed: after a pull in a repository that uses Git LFS, run `git lfs pull` so its large files are not left as pointers."),
     ]
 
     private static func essential(_ id: String, _ name: String, _ executable: String, _ summary: String, _ why: String,

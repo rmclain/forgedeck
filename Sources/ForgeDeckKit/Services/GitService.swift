@@ -4,10 +4,13 @@ import Foundation
 public struct GitService: Sendable {
     public let runner: any ProcessRunning
     public let git: URL
+    private let lfsOverride: Bool?
 
-    public init(runner: any ProcessRunning = SystemProcessRunner(), git: URL? = nil) {
+    /// `lfsInstalled` stands in for looking for git-lfs on this Mac, for tests.
+    public init(runner: any ProcessRunning = SystemProcessRunner(), git: URL? = nil, lfsInstalled: Bool? = nil) {
         self.runner = runner
         self.git = git ?? ExecutableLocator.find("git") ?? URL(fileURLWithPath: "/usr/bin/git")
+        self.lfsOverride = lfsInstalled
     }
 
     /// No prompts, no pager, no optional locks: inspection must never hang or write.
@@ -17,6 +20,11 @@ public struct GitService: Sendable {
         env["GIT_OPTIONAL_LOCKS"] = "0"
         env["GIT_PAGER"] = "cat"
         env["LC_ALL"] = "C"
+        // An app opened from the Finder has only the system folders on PATH. Git finds its helpers there (git-lfs,
+        // credential helpers), and Homebrew's are elsewhere.
+        var seen = Set<String>()
+        env["PATH"] = ((env["PATH"] ?? "").split(separator: ":").map(String.init) + ExecutableLocator.searchPaths)
+            .filter { seen.insert($0).inserted }.joined(separator: ":")
         return env
     }
 
@@ -70,6 +78,7 @@ public struct GitService: Sendable {
            let log = await run(["log", "-n", String(commitLimit), "--format=%H%x1f%an%x1f%aI%x1f%s"], in: directory), log.ok {
             snapshot.recentCommits = Self.parseLog(log.stdout)
         }
+        snapshot.largeFiles = await largeFiles(path: path)
         return snapshot
     }
 
@@ -174,16 +183,23 @@ public struct GitService: Sendable {
     public enum CloneError: Error, CustomStringConvertible, Equatable {
         case destinationExists(String)
         case invalidURL
+        case needsLFS(String)
+        case timedOut(String)
         case failed(String)
 
         public var description: String {
             switch self {
             case .destinationExists(let path): "\(path) already exists. Choose another folder: nothing was overwritten."
             case .invalidURL: "That is not a repository URL."
+            case .needsLFS(let path): "This repository keeps large files in Git LFS, which was not found. Install it (brew install git-lfs), remove the unfinished copy at \(path), and clone again."
+            case .timedOut(let path): "The clone took too long and was stopped. Remove the unfinished copy at \(path), then clone it in a terminal."
             case .failed(let why): "Clone failed: \(why)"
             }
         }
     }
+
+    /// Long enough for a repository with many gigabytes of LFS files.
+    static let cloneTimeout: TimeInterval = 2 * 60 * 60
 
     /// Clones into `parent/name`. Refuses when anything is already there.
     public func clone(url: String, into parent: URL, name: String) async throws -> URL {
@@ -192,10 +208,93 @@ public struct GitService: Sendable {
         guard !FileManager.default.fileExists(atPath: destination.path) else {
             throw CloneError.destinationExists(destination.path)
         }
-        let result = try await runner.run(ProcessRequest(executable: git, arguments: ["clone", "--", url, destination.path],
-                                                         workingDirectory: parent, environment: environment, timeout: 600))
+        // The large files come afterwards with getLargeFiles, so a missing Git LFS or a used-up LFS quota
+        // still leaves a working clone instead of a failed checkout.
+        var environment = environment
+        environment["GIT_LFS_SKIP_SMUDGE"] = "1"
+        // Without git-lfs, a filter left in ~/.gitconfig would fail the checkout: let it fall back to the pointers.
+        let options = lfsInstalled ? [] : ["-c", "filter.lfs.required=false"]
+        let result = try await runner.run(ProcessRequest(executable: git, arguments: options + ["clone", "--", url, destination.path],
+                                                         workingDirectory: parent, environment: environment, timeout: Self.cloneTimeout))
+        if result.timedOut { throw CloneError.timedOut(destination.path) }
+        if !result.ok, result.stderr.contains("git-lfs: command not found") || result.stderr.contains("'lfs' is not a git command") {
+            throw CloneError.needsLFS(destination.path)
+        }
         guard result.ok else { throw CloneError.failed(Redactor().redact(result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))) }
         return destination
+    }
+
+    // MARK: Git LFS
+
+    /// True when the checkout's `.gitattributes` sends files through the LFS filter.
+    public static func usesLargeFiles(path: String) -> Bool {
+        let attributes = URL(fileURLWithPath: path, isDirectory: true).appending(path: ".gitattributes")
+        return (try? String(contentsOf: attributes, encoding: .utf8))?.contains("filter=lfs") == true
+    }
+
+    /// Whether the checkout's LFS files were downloaded. Nil when it does not use Git LFS.
+    public func largeFiles(path: String) async -> LargeFiles? {
+        guard Self.usesLargeFiles(path: path) else { return nil }
+        guard lfsInstalled else { return LargeFiles(toolInstalled: false) }
+        guard let listed = await run(["lfs", "ls-files"], in: URL(fileURLWithPath: path, isDirectory: true)), listed.ok else {
+            return LargeFiles(toolInstalled: true)
+        }
+        let (total, missing) = Self.parseLFSFiles(listed.stdout)
+        return LargeFiles(toolInstalled: true, total: total, missing: missing)
+    }
+
+    /// `git lfs ls-files` prints `<oid> * <path>` for a downloaded file and `<oid> - <path>` for a pointer.
+    static func parseLFSFiles(_ text: String) -> (total: Int, missing: Int) {
+        var total = 0, missing = 0
+        for line in text.split(separator: "\n") {
+            let fields = line.split(separator: " ", maxSplits: 2)
+            guard fields.count == 3, fields[1] == "*" || fields[1] == "-" else { continue }
+            total += 1
+            if fields[1] == "-" { missing += 1 }
+        }
+        return (total, missing)
+    }
+
+    /// Git LFS is installed where git can find it.
+    public var lfsInstalled: Bool { lfsOverride ?? (ExecutableLocator.find("git-lfs") != nil) }
+
+    /// `git lfs install --skip-repo`: points git's LFS filter at git-lfs for every repository of this user.
+    /// Homebrew's git-lfs asks for this step after it installs.
+    public func setUpLargeFiles() async -> ProcessResult? {
+        await run(["lfs", "install", "--skip-repo"], in: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
+    }
+
+    public enum LargeFilesError: Error, CustomStringConvertible, Equatable {
+        case notInstalled
+        case failed(String)
+
+        public var description: String {
+            switch self {
+            case .notInstalled: "Git LFS is not installed. Install it from the Toolbox (Agent essentials)."
+            case .failed(let why): "The large files did not download: \(why)"
+            }
+        }
+    }
+
+    /// Long enough for many gigabytes of LFS files.
+    static let largeFilesTimeout: TimeInterval = 2 * 60 * 60
+
+    /// Sets up Git LFS and downloads a checkout's large files in place of their pointers (`git lfs pull`).
+    /// It also adds LFS's hooks to the repository where none are in the way, so a push uploads the large files too.
+    public func getLargeFiles(path: String) async throws {
+        guard lfsInstalled else { throw LargeFilesError.notInstalled }
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        _ = await setUpLargeFiles()
+        guard let pulled = await run(["lfs", "pull"], in: directory, timeout: Self.largeFilesTimeout) else {
+            throw LargeFilesError.failed("git could not run")
+        }
+        guard pulled.ok, !pulled.timedOut else {
+            let why = pulled.timedOut ? "it took more than two hours and was stopped"
+                : pulled.stderr.split(separator: "\n").last.map(String.init) ?? "git lfs pull failed"
+            throw LargeFilesError.failed(Redactor().redact(why.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        // Leaves existing hooks alone: a repository with its own pre-push hook keeps it.
+        _ = await run(["lfs", "update"], in: directory)
     }
 }
 

@@ -19,6 +19,8 @@ public struct GitSyncTarget: Identifiable, Hashable, Sendable {
     public var stashes: Int
     public var hasUpstream: Bool
     public var ciFailing: Bool
+    /// The checkout keeps files in Git LFS.
+    public var usesLargeFiles = false
 
     public init(productID: UUID, productName: String, productSlug: String, checkoutID: UUID, checkoutName: String,
                 checkoutPath: String, branch: String, dirtyCount: Int, ahead: Int, behind: Int, stashes: Int,
@@ -85,7 +87,7 @@ public enum GitSync {
         guard !branch.isEmpty else { return nil }
         let remote = checkout.repositoryID.flatMap { cache.remotes[$0] }
         let ciFailing = remote?.defaultBranchRun?.failed == true
-        return GitSyncTarget(
+        var target = GitSyncTarget(
             productID: product.id,
             productName: product.name,
             productSlug: product.slug,
@@ -100,6 +102,8 @@ public enum GitSync {
             hasUpstream: git.upstream != nil,
             ciFailing: ciFailing
         )
+        target.usesLargeFiles = git.largeFiles != nil
+        return target
     }
 
     /// All real Git checkouts across active products that currently need syncing (dirty, ahead, or behind).
@@ -151,7 +155,7 @@ public enum GitSync {
            - Stage and commit legitimate uncommitted code/doc changes with a clear, concise commit message summarizing what changed.
         3. \(upstreamNote)
            - If `git pull --rebase` hits a merge conflict, run `git rebase --abort` so the working tree stays clean, do NOT push, and write status `"conflict"` explaining which files conflicted.
-           - **NEVER force-push** (`--force` or `--force-with-lease`) on `main` or `master`.
+           - **NEVER force-push** (`--force` or `--force-with-lease`) on `main` or `master`.\(target.usesLargeFiles ? "\n   - This repository keeps large files in Git LFS: after pulling, run `git lfs pull` so they are downloaded and not left as pointer files. If `git lfs` is missing or the download fails, say so in `warnings`." : "")
         4. \(stashNote)
         5. Write `\(reportRelativePath)` (create `.forgedeck/` if needed, and NEVER git-add `\(reportRelativePath)`) with this exact JSON shape:
            `{"run": "\(run.uuidString)", "status": "synced", "summary": "One concise sentence of what happened", "commit": "short-sha-or-null", "pushed": true, "warnings": []}`

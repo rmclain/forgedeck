@@ -175,6 +175,8 @@ struct AppCommands: Commands {
                 .disabled(model.currentProduct.map { $0.isDemo || !$0.hasLocal } ?? true)
             Button("Reveal in Finder") { if let product = model.currentProduct { model.reveal(product) } }
                 .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(model.currentProduct == nil)
+            Button("Get Large Files") { if let product = model.currentProduct { model.getLargeFiles(product) } }
+                .disabled(model.currentProduct.map { model.checkoutsNeedingLargeFiles($0).isEmpty } ?? true)
         }
         CommandGroup(after: .toolbar) {
             Button("Command Palette…") { model.paletteOpen.toggle() }.keyboardShortcut("k")
