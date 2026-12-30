@@ -175,10 +175,11 @@ section { position: relative; }
 /* rotating word */
 .rotator { display: inline-grid; vertical-align: bottom; text-align: left; transition: width .7s var(--ease); }
 .rotator > span { white-space: nowrap; width: max-content; }
-.rotator > span { grid-area: 1 / 1; transition: transform .7s var(--ease), opacity .5s, filter .6s; }
-.rotator > span:not(.is-on) { opacity: 0; transform: translateY(.45em) rotateX(-50deg); filter: blur(8px); }
+.rotator > span { grid-area: 1 / 1; filter: blur(0px); transition: transform .7s var(--ease), opacity .5s, filter .6s; }
+.rotator > span:not(.is-on) { opacity: 0; transform: translateY(.45em) rotateX(-50deg); filter: blur(8px); pointer-events: none; }
 .rotator > span.is-off { transform: translateY(-.45em) rotateX(50deg); }
-.rotator .molten { filter: drop-shadow(0 0 22px rgb(255 120 30 / .45)); padding-right: .04em; }
+.rotator .molten { font-style: normal; padding-right: .04em; }
+.rotator > span.is-on { filter: none; }
 
 /* hero window, tilted back until you scroll */
 .hero__show { position: relative; margin-top: clamp(48px, 6vw, 72px); perspective: 1800px; padding-bottom: clamp(40px, 6vw, 80px); }
