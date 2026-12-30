@@ -1,534 +1,495 @@
 <!doctype html>
-<html lang="en" data-type="software" data-radius="sharp" data-buttons="arrow" data-motion>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>ForgeDeck: a Mac app for developers who run several products</title>
-<meta name="description" content="Free macOS app that shows each product's repo, environments, CI runs and AI coding agents side by side, and runs feature plans one agent session at a time.">
+<title>ForgeDeck: one Mac window for every product and AI agent you run</title>
+<meta name="description" content="ForgeDeck is a free, native Mac app for developers with more than one product. Each product's code, environments, CI and AI coding agents side by side, and feature plans that run one agent session at a time, even overnight.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="ForgeDeck: a Mac app for developers who run several products">
-<meta property="og:description" content="Repos, environments, CI and AI coding agents for every product, in one native Mac window. Free.">
-<meta property="og:image" content="share.jpg">
+<meta property="og:title" content="ForgeDeck: one Mac window for every product and AI agent you run">
+<meta property="og:description" content="Repos, environments, CI, deploys and AI coding agents for every product, in one native Mac window. Free.">
+<meta property="og:image" content="https://rmclain.github.io/forgedeck/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="img/favicon-64.png" type="image/png" sizes="64x64">
 <link rel="icon" href="img/icon.png" type="image/png" sizes="256x256">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
-<meta name="theme-color" content="#0d0a08">
+<meta name="theme-color" content="#0b0806">
 <link rel="canonical" href="https://rmclain.github.io/forgedeck/">
-<meta name="site-kind" content="software">
-<meta name="page-type" content="software">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400..700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/system.css">
-<link rel="stylesheet" href="assets/ui/cards.css">
-<link rel="stylesheet" href="assets/motion/motion.css">
-<link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
-<link rel="stylesheet" href="assets/layout/layout.css">
-<link rel="stylesheet" href="assets/icons/icon.css">
-<style>
-:root {
-  --p-bg: #0d0a08; --p-surface: #18120e; --p-ink: #f4eee7; --p-muted: #8a857f;
-  --p-accent: #ff7a1f; --p-accent-ink: #0d0a08; --p-action: #ff7a1f; --p-action-ink: #0d0a08;
-  --p-inv-bg: #f4eee7; --p-inv-surface: #e1dbd5; --p-inv-ink: #0d0a08; --p-inv-muted: #5a5551;
-  --p-inv-accent: #0d0a08; --p-inv-accent-ink: #f4eee7; --p-inv-action: #0d0a08; --p-inv-action-ink: #f4eee7;
-  --font-display: "Urbanist", system-ui, sans-serif;
-  --font-text: "Urbanist", system-ui, sans-serif;
-  --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  --display-weight: 500;
-  --display-tracking: -0.03em;
-  --display-tracking-xl: -0.04em;
-  --ly-scale: 0.97;
-}
-</style>
-<link rel="stylesheet" href="assets/ui/base.css">
-<link rel="stylesheet" href="assets/ui/window/fragment.css">
-<link rel="stylesheet" href="assets/ui/terminal-run/fragment.css">
-<link rel="stylesheet" href="assets/ui/chat/fragment.css">
-<link rel="stylesheet" href="assets/ui/checklist/fragment.css">
-<link rel="stylesheet" href="assets/ui/notify/fragment.css">
-<link rel="stylesheet" href="assets/scrollcraft/forge.css">
-<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
-<script src="assets/backgrounds/backgrounds.js"></script>
-<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
-<link rel="modulepreload" href="assets/moments/moments.js">
-<link rel="modulepreload" href="assets/moments/lib.js">
-<link rel="modulepreload" href="assets/moments/line-carries-colour/moment.js">
-<link rel="modulepreload" href="assets/moments/liquid-type/moment.js">
-<style>
-  /* the hero collage: real app screens and three small cards drawn from the app's own views */
-  .ly-collage { container-type: inline-size; }
-  .ly-collage .ly-piece { box-shadow: 0 1px 2px rgb(0 0 0 / .3), 0 24px 48px -24px rgb(0 0 0 / .7); border: 1px solid var(--line); }
-  .ly-collage .ly-piece > img { object-position: 0 0; }
-  .pc-card { background: var(--surface); color: var(--ink); padding: 3cqw 3.4cqw; display: grid; gap: 1.6cqw; align-content: start;
-             font: 400 max(13px, 2cqw)/1.4 var(--font-text); }
-  .pc-card .lbl { font: 500 max(13px, 1.8cqw)/1.2 var(--font-text); color: var(--muted); }
-  .pc-mono { font-family: var(--font-mono); font-size: max(12px, 1.8cqw); line-height: 1.5; }
-  .pc-mono .cmd { color: var(--muted); }
-  .pc-mono .on { color: var(--accent); }
-  .pc-row { display: flex; justify-content: space-between; gap: 2cqw; border-top: 1px solid var(--line); padding-top: 1.4cqw; }
-  .pc-row em { font-style: normal; color: var(--muted); }
-  .pc-row b { font-weight: 500; }
-  .pc-row .is-now { color: var(--accent); }
-  .pc-bar { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
-  .pc-bar i { display: block; height: 100%; width: calc(var(--k) * 100%); background: var(--accent); }
-  @media (max-width: 639px) { .pc-card .pc-row:nth-of-type(n+4) { display: none; } }
-
-  .hero--centred .hero__window { background: #0d0a08; }
-  /* the page's one coloured word: the headline's last word, hot from the forge */
-  .molten { background: linear-gradient(180deg, #ffd27a 0%, #ff8a2a 48%, #e0461a 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
-    filter: drop-shadow(0 0 18px rgb(255 120 30 / .45)); }
-  /* the hero's centrepiece: the app icon's anvil and deck, set large and hot from the forge */
-  .hero--centred .hero__window { position: relative; }
-  .anvil { position: absolute; z-index: 1; inset: var(--s-4) 7% var(--s-3); width: 86%; height: calc(100% - var(--s-4) - var(--s-3)); overflow: visible;
-    filter: drop-shadow(0 0 28px rgb(255 110 20 / .55)) drop-shadow(0 24px 60px rgb(255 80 10 / .35)); }
-  .anvil__deck { fill: #ffb347; }
-  .anvil__body, .anvil__base { stroke: #ffa04a; stroke-width: 4; stroke-opacity: .85; }
-  .anvil__sparks circle { fill: #ffd27a; opacity: 0; }
-  @media (prefers-reduced-motion: no-preference) {
-    .anvil__sparks circle { animation: spark 1.6s cubic-bezier(.22,1,.36,1) .5s 1 both; }
-    .anvil__sparks circle:nth-child(2n) { animation-delay: .62s; } .anvil__sparks circle:nth-child(3n) { animation-delay: .74s; }
-    .anvil__sparks circle:nth-child(1) { --dx: -40px; --dy: -150px; } .anvil__sparks circle:nth-child(2) { --dx: 60px; --dy: -130px; }
-    .anvil__sparks circle:nth-child(3) { --dx: -90px; --dy: -110px; } .anvil__sparks circle:nth-child(4) { --dx: 110px; --dy: -160px; }
-    .anvil__sparks circle:nth-child(5) { --dx: -130px; --dy: -90px; } .anvil__sparks circle:nth-child(6) { --dx: 20px; --dy: -190px; }
-    .anvil__sparks circle:nth-child(7) { --dx: 150px; --dy: -100px; } .anvil__sparks circle:nth-child(8) { --dx: -170px; --dy: -140px; }
-    @keyframes spark { 0% { opacity: 0; transform: translate(0, 0); } 15% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx), var(--dy)); } }
-  }
-  #hero-h { max-width: 18ch; }
-  /* deploys mirrors the guide beside it: screen left, words right */
-  @media (min-width: 1024px) { #deploys .grid > .span-5 { grid-column: 8 / span 5; grid-row: 1; } #deploys .grid > .frame { grid-column: 1 / span 6; grid-row: 1; } }
-  .plans__done { position: absolute; z-index: 2; right: max(24px, 50% - 560px); top: 120px; width: min(460px, 44%); }
-  @media (max-width: 1023px) { .plans__done { display: none; } }
-  .guide__panel p { font-size: var(--t-lead); line-height: 1.5; }
-  /* the plans app window */
-  #plans .app.ui { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); margin-top: var(--s-7); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow); }
-  .app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-  .app > .app__pane + .app__pane { border-left: 1px solid var(--u-line); }
-  .app > .app__pane > .ui-panel { width: 100%; border: 0; border-radius: 0; box-shadow: none; }
-  .app > .app__pane::after { content: ""; position: absolute; inset: auto 0 0 0; height: 64px; background: linear-gradient(transparent, var(--u-bg)); pointer-events: none; }
-  @media (min-width: 1024px) and (max-width: 1279px) { #plans .app.ui { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); } }
-  @media (max-width: 1023px) {
-    #plans .app.ui { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-    .app > .app__pane--list { max-height: 252px; }
-    .app > .app__pane--list::after { display: none; }
-    .app .ui-win__side { display: none; }
-    .app .ui-win__body { grid-template-columns: minmax(0, 1fr); }
-    .app > .app__pane + .app__pane { border-left: 0; border-top: 1px solid var(--u-line); }
-  }
-  @media (max-width: 639px) {
-    #plans .app.ui { grid-template-rows: minmax(0, 1fr); }
-    .app > .app__pane--list { display: none; }
-    .app > .app__pane + .app__pane { border-top: 0; }
-  }
-
-  #top-features .panel, #more-features .panel { --p-h: 300px; }
-  @media (min-width: 640px) and (max-width: 1279px) { #more-features { --h: 2 } #more-features .panel { --p-h: 260px; } #top-features .panel { --p-h: 220px; } }
-  @media (min-width: 1024px) and (max-width: 1279px) { #top-features { --h: 2 } }
-  .local__frame, .reveal__frame, .plans__frame { margin-top: var(--s-7); }
-  @media (max-width: 639px) { #more-features { --hm: 2 } #more-features .panel { --p-h: 200px; } #top-features .panel { --p-h: 150px; } #top-features h2 .muted { display: none; } #top-features .ui-chat__day { display: none; } #top-features .stage, #more-features .stage { --fade-h: 40px; } }
-
-  .faq__icon { display: block; width: 192px; height: auto; margin-top: var(--s-7); }
-  @media (max-width: 639px) { .faq__icon { width: 96px; margin-top: var(--s-5); } }
-  .kits__grid { margin-top: var(--s-7); }
-</style>
+<link rel="preload" as="image" href="img/app/overview.webp" fetchpriority="high">
+<link rel="stylesheet" href="assets/forge/forge.css">
+<script>if(!matchMedia('(prefers-reduced-motion: reduce)').matches)document.documentElement.classList.add('js-motion')</script>
+<script src="assets/forge/forge.js" defer></script>
 </head>
 <body>
-<!-- type: software (a developer tool: a Mac app for people who run several software products)
-     deal: hero triptych, nav nav-cards, close close-type, footer footer-dark, rhythm surface-pairs, buttons arrow,
-           mark: the client's own app icon, palette: the client's own forge colours through start.mjs brand (soot #0d0a08, molten orange #ff7a1f),
-           asked for by the client: the name is a forge, type urbanist (epilogue failed hero-lines), radius sharp, ground sand
-     hero: centred (asked for: the forge glow under the app window); effect film-light-leak from the bottom edge;
-           card grounds grain-gradient (same family), still
-     moments: line-carries-colour on #plans; tabs-tour guide on #guide (real screens), liquid-type on #local -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-arrow" viewBox="0 0 16 16"><path d="M3 8h9M8.5 4 12.5 8l-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="m4 8.4 2.6 2.6L12 5.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 20 20"><path d="M4 7h11l-3-3M16 13H5l3 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 20 20"><path d="M10 2.5 4 5v4.6c0 3.7 2.6 6.6 6 7.9 3.4-1.3 6-4.2 6-7.9V5l-6-2.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m7.4 10 1.9 1.9 3.4-3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-plan" viewBox="0 0 20 20"><path d="M3.5 5.5 5 7l2.5-2.5M3.5 12.5 5 14l2.5-2.5M10 6h6.5M10 13h6.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-mac" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 20h8M12 16v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2.5 18.5h19" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 9.4 4.3 4.3 0 0 0 7 18Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m4 4 16 16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-touch" viewBox="0 0 24 24"><path d="M8 11.5a4 4 0 0 1 8 0v1.5M12 11.5V17M5.5 9.5a7 7 0 0 1 13 0M8 15.5v1a4 4 0 0 0 1.2 2.9M16 16.5a4 4 0 0 1-.8 2.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-file" viewBox="0 0 20 20"><path d="M5 2.5h6.5L15 6v11.5H5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M11.5 2.5V6H15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+  <symbol id="k-apple" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 17h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="k-phone" viewBox="0 0 20 20"><rect x="6" y="2.5" width="8" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9 15h2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="k-web" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 10h14M10 3c2.2 2.4 2.2 11.6 0 14M10 3c-2.2 2.4-2.2 11.6 0 14" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+  <symbol id="k-card" viewBox="0 0 20 20"><rect x="2.5" y="5" width="15" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2.5 8.5h15M5.5 12h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="k-spark" viewBox="0 0 20 20"><path d="M10 2.5v4M10 13.5v4M2.5 10h4M13.5 10h4M5 5l2.5 2.5M12.5 12.5 15 15M15 5l-2.5 2.5M7.5 12.5 5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="k-plug" viewBox="0 0 20 20"><path d="M7 2.5v4M13 2.5v4M5 6.5h10v3a5 5 0 0 1-10 0zM10 14.5v3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="k-drop" viewBox="0 0 20 20"><path d="M10 2.5S4.5 8.6 4.5 12a5.5 5.5 0 0 0 11 0C15.5 8.6 10 2.5 10 2.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  <symbol id="k-pad" viewBox="0 0 20 20"><path d="M6 6.5h8a4 4 0 0 1 4 4V12a2.5 2.5 0 0 1-4.6 1.4L12.5 12h-5l-.9 1.4A2.5 2.5 0 0 1 2 12v-1.5a4 4 0 0 1 4-4Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M6.5 8.5v3M5 10h3M13.5 9.5h.01M15 11h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="k-cube" viewBox="0 0 20 20"><path d="M10 2.5 16.5 6v8L10 17.5 3.5 14V6z M3.5 6 10 9.5 16.5 6M10 9.5v8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+  <symbol id="k-book" viewBox="0 0 20 20"><path d="M3 4.5c2.5-1 5-1 7 .5 2-1.5 4.5-1.5 7-.5v11c-2.5-1-5-1-7 .5-2-1.5-4.5-1.5-7-.5z M10 5v11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+</svg>
+
+<a class="skip" href="#top">Skip to content</a>
 
 <header class="nav">
   <div class="wrap nav__bar">
-    <a class="skip-link" href="#top">Skip to content</a>
-    <a class="nav__logo" href="#top"><img src="img/icon.png" alt="" width="28" height="28">ForgeDeck</a>
+    <a class="nav__logo" href="#top"><img src="img/icon.png" alt="" width="30" height="30">ForgeDeck</a>
     <nav class="nav__links" aria-label="Main">
-      <div class="nav__item"><a class="nav__link" href="#plans">Plans</a></div>
-      <div class="nav__item">
-        <a class="nav__link" href="#top-features">Features <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-        <div class="nav__menu">
-          <div class="wrap grid">
-            <a class="menu-card span-4" href="#deploys">
-              <div class="panel"><img class="frame__img" src="img/deploy-main.webp" alt="The deployments table with the local, GitHub and production version of each product" loading="lazy"></div>
-              <span class="t-card">Deployments</span>
-              <span class="t-small muted">Each version with where the fact came from</span>
-            </a>
-            <a class="menu-card span-4" href="#top-features">
-              <div class="panel"><img class="frame__img" src="img/agents.webp" alt="The agents list on the overview, five agent sessions with their state" loading="lazy"></div>
-              <span class="t-card">Agents</span>
-              <span class="t-small muted">Every running agent and what it waits for</span>
-            </a>
-            <a class="menu-card span-4" href="#kits">
-              <div class="panel"><img class="frame__img" src="img/kits.webp" alt="New Project with the ten starter kits" loading="lazy"></div>
-              <span class="t-card">Starter kits</span>
-              <span class="t-small muted">Ten kits for a new project</span>
-            </a>
-          </div>
-        </div>
-      </div>
-      <div class="nav__item"><a class="nav__link" href="#deploys">Deploys</a></div>
-      <div class="nav__item"><a class="nav__link" href="#kits">Kits</a></div>
-      <div class="nav__item"><a class="nav__link" href="guide.html">Start Guide</a></div>
-      <div class="nav__item"><a class="nav__link" href="#questions">Questions</a></div>
+      <a href="#agents">Agents</a>
+      <a href="#plans">Plans</a>
+      <a href="#deploys">Deploys</a>
+      <a href="#features">Features</a>
+      <a href="#kits">Kits</a>
+      <a href="guide.html">Guide</a>
     </nav>
-    <div class="nav__actions">
-      <a class="btn btn--primary" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck</a>
-    </div>
+    <a class="btn btn--hot btn--sm nav__cta" href="https://github.com/rmclain/forgedeck/releases/latest">Download</a>
     <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
     </button>
   </div>
+  <div class="nav__progress" aria-hidden="true"></div>
 </header>
 
 <main id="top">
-  <div class="forge-act" id="forge">
-  <section class="hero hero--centred bg-topglow" data-enter data-sc-stage data-sc-spotlight aria-labelledby="hero-h">
-    <div class="forge-heat" aria-hidden="true"></div>
-    <div class="wrap"><div class="hero-text">
-      <div class="hero__c">
-        <a class="pill" href="#remote"><span>New in 0.30</span><span class="muted">Offload work to any of your Macs</span></a>
-        <h1 id="hero-h">The Mac app for running many <span class="molten">products</span></h1>
-        <p class="hero__lead">ForgeDeck puts each product's repo, environments, CI and AI agents side by side in one native window, and runs feature plans one agent session at a time. Free, for macOS 26.</p>
-        <div class="btn-row"><a class="btn btn--primary" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a><a class="btn btn--secondary" href="https://github.com/rmclain/forgedeck">See the source</a></div>
-      </div>
-      <div class="hero__window" data-fx="film-light-leak" data-fx-seed="11" data-fx-palette='{"bg":"#0d0a08","surface":"#3a1405","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff7a1f"}' data-fx-params='{"edge": 3, "intensity": 1.5, "spread": 1, "halation": 0.9, "breathe": 9, "calm": 0.2}' role="img" aria-label="ForgeDeck's anvil mark, glowing hot in the forge">
-        <svg class="anvil" viewBox="150 250 680 500" aria-hidden="true" data-sc-tilt="5">
-          <defs>
-            <linearGradient id="hot" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stop-color="#fff3c9"/><stop offset=".2" stop-color="#ffb347"/><stop offset=".42" stop-color="#ff6a1a"/>
-              <stop offset=".62" stop-color="#b8400f"/><stop offset="1" stop-color="#5a1f0a"/>
-            </linearGradient>
-            <linearGradient id="iron" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e0561a"/><stop offset=".3" stop-color="#7a2a0c"/><stop offset="1" stop-color="#3a160a"/></linearGradient>
-            <filter id="glow" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="10" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-          </defs>
-          <g class="anvil__deck" filter="url(#glow)">
-            <rect x="352" y="296" width="150" height="44" rx="22"/><rect x="526" y="296" width="96" height="44" rx="22"/><circle cx="668" cy="318" r="22"/>
-          </g>
-          <path class="anvil__body" fill="url(#hot)" d="M344 404 H770 a22 22 0 0 1 22 22 V470 a22 22 0 0 1 -22 22 H690 C664 492 650 512 646 540 L636 604 H388 L378 540 C374 512 360 492 334 492 C268 488 214 462 190 424 a12 12 0 0 1 10 -20 Z"/>
-          <rect class="anvil__base" x="322" y="628" width="380" height="84" rx="24" fill="url(#iron)"/>
-          <g class="anvil__sparks"><circle cx="560" cy="398" r="4"/><circle cx="600" cy="400" r="3"/><circle cx="520" cy="402" r="3"/><circle cx="640" cy="398" r="2.5"/><circle cx="480" cy="400" r="2.5"/><circle cx="580" cy="396" r="2"/><circle cx="700" cy="402" r="2"/><circle cx="440" cy="402" r="2"/></g>
-        </svg>
-      </div>
-    </div></div>
-    <div class="forge-flash" aria-hidden="true"></div>
-    <canvas class="forge-embers" aria-hidden="true"></canvas>
-    <p class="forge-beat" data-sc-cue="0.42 1.6" aria-hidden="true">Repos, CI, deploys and agents, <span class="molten">hot off the anvil</span></p>
-  </section>
-  </div>
 
-  <section class="section" id="overview" aria-labelledby="overview-h">
-    <div class="wrap">
-      <div class="grid">
-        <h2 class="span-5" id="overview-h">Every product in one window</h2>
-        <p class="span-6 start-7">The overview opens on what needs you: failing CI, production behind staging, agents waiting on an answer. Each product card has its terminal, editor and agent one click away.</p>
+  <!-- HERO -->
+  <section class="hero" aria-labelledby="hero-h">
+    <div class="hero__sky" aria-hidden="true"></div>
+    <div class="hero__grid" aria-hidden="true"></div>
+    <canvas class="embers" aria-hidden="true"></canvas>
+    <div class="wrap hero__copy">
+      <a class="pill" href="#new" data-enter style="--i:0"><b>0.30.6</b>Git LFS repositories just work, and a Blood starter kit</a>
+      <h1 id="hero-h" data-enter style="--i:1">One window for every
+        <span class="rotator" aria-hidden="true"><span class="molten is-on">product</span><span class="molten">agent</span><span class="molten">plan</span><span class="molten">deploy</span></span><span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">product</span>
+        you run</h1>
+      <p class="lead" data-enter style="--i:2">ForgeDeck is a free, native Mac app for developers with more than one product. Each product's code, environments, CI and AI coding agents sit side by side, and feature plans run one agent session at a time, even overnight.</p>
+      <div class="btns" data-enter style="--i:3">
+        <a class="btn btn--hot btn--xl" href="https://github.com/rmclain/forgedeck/releases/latest">Download for Mac<svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <a class="btn btn--ghost btn--xl" href="https://github.com/rmclain/forgedeck">See the source</a>
       </div>
-      <div class="frame frame--hero fill reveal__frame">
-        <div class="stage stage--fade-b"><div class="at-rise to-edge" style="--ax:max(24px, 50% - 600px);--ay:48px;--ay-sm:24px">
-          <img src="img/overview.webp" alt="ForgeDeck's overview with demo products: stat tiles, the agents at work, what needs attention, and a paired Mac's products in the sidebar" width="1728" height="1004" style="display:block;width:min(1200px, 100%);height:auto;border-radius:var(--r-md);border:1px solid color-mix(in oklab, var(--accent) 40%, transparent);box-shadow:0 30px 80px -24px rgb(255 110 20 / .4)">
-        </div></div>
+      <div class="meta" data-enter style="--i:4"><span>Free</span><span>macOS 26 or later</span><span>Signed and notarized by Apple</span><span>No account</span></div>
+    </div>
+    <div class="wrap hero__show">
+      <div class="hero__window" data-enter style="--i:5">
+        <div class="hero__heat" aria-hidden="true"></div>
+        <div class="screen screen--glow">
+          <img src="img/app/overview.webp" width="2400" height="1500" alt="ForgeDeck's overview with demo products: active products, healthy environments, failing pipelines, what needs attention, and product cards with their local, GitHub and production versions" fetchpriority="high">
+        </div>
+        <div class="chip chip--a" aria-hidden="true"><span class="chip__icon"><svg><use href="#i-swap"/></svg></span><span>Codex ran out of usage<small>Antigravity continued the task</small></span></div>
+        <div class="chip chip--b chip--ok" aria-hidden="true"><span class="chip__icon"><svg><use href="#i-shield"/></svg></span><span>Production v2.14.0 verified<small>Lumen · from its version URL</small></span></div>
+        <div class="chip chip--c" aria-hidden="true"><span class="chip__icon"><svg><use href="#i-plan"/></svg></span><span>Task 3 of 5 · Claude Code<small>Dark mode for the embed widget</small></span></div>
       </div>
     </div>
   </section>
 
-  <section class="section" id="top-features" aria-labelledby="features-h">
+  <!-- AGENTS ROW -->
+  <section class="agents-row" aria-label="Coding agents ForgeDeck works with">
+    <p>Works with the coding agents you already use</p>
+    <div class="marquee">
+      <div class="marquee__track">
+        <span class="marquee__item"><i></i>Claude Code</span><span class="marquee__item"><i></i>Codex</span><span class="marquee__item"><i></i>Gemini CLI</span><span class="marquee__item"><i></i>OpenCode</span><span class="marquee__item"><i></i>Antigravity</span><span class="marquee__item"><i></i>GitHub</span><span class="marquee__item"><i></i>Docker</span><span class="marquee__item"><i></i>SSH</span><span class="marquee__item"><i></i>MCP</span>
+      </div>
+      <div class="marquee__track" aria-hidden="true">
+        <span class="marquee__item"><i></i>Claude Code</span><span class="marquee__item"><i></i>Codex</span><span class="marquee__item"><i></i>Gemini CLI</span><span class="marquee__item"><i></i>OpenCode</span><span class="marquee__item"><i></i>Antigravity</span><span class="marquee__item"><i></i>GitHub</span><span class="marquee__item"><i></i>Docker</span><span class="marquee__item"><i></i>SSH</span><span class="marquee__item"><i></i>MCP</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section--tight">
     <div class="wrap">
-      <div>
-        <div class="section-head">
-          <h2 id="features-h">Top features. <span class="muted">What you would otherwise check in ten tabs.</span></h2>
+      <div class="stats" data-reveal>
+        <div class="stat"><b><span data-count="15">15</span></b><span>starter kits for a new project</span></div>
+        <div class="stat"><b><span data-count="5">5</span></b><span>coding agents, each with its own model</span></div>
+        <div class="stat"><b class="molten"><span data-count="37">37</span></b><span>MCP tools so agents can drive it</span></div>
+        <div class="stat"><b>0</b><span>accounts, servers or telemetry</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FORGEMASTER -->
+  <section class="section" id="agents" aria-labelledby="agents-h">
+    <div class="wrap split">
+      <div class="stack" data-reveal>
+        <span class="eyebrow">ForgeMaster</span>
+        <h2 id="agents-h">Agents that keep working while you sleep</h2>
+        <p class="lead">ForgeMaster watches every agent in ForgeDeck's terminals by reading the terminal itself, so no agent has to report in.</p>
+        <ul class="ticks">
+          <li><b>Hands a task to another agent</b> when one runs out of usage, from a work-in-progress commit</li>
+          <li><b>Checks and reviews finished tasks</b> before the next one starts</li>
+          <li><b>Answers questions</b> from what you already decided, and asks you the rest</li>
+          <li><b>Runs queued plans overnight</b>, and never deploys, pushes or reads a secret</li>
+        </ul>
+      </div>
+      <div class="combo" data-reveal="scale">
+        <div class="stage__glow" aria-hidden="true"></div>
+        <div class="screen screen--glow">
+          <img src="img/app/forgemaster.webp" width="2400" height="1500" loading="lazy" alt="ForgeMaster: two agents working and two waiting on you, a queued plan that starts at 11 PM, and usage left for Claude Code, Codex and Antigravity in failover order">
         </div>
-        <div class="grid">
-          <article class="card card--row card--open span-8 m-nolift">
-            <h3>Shows what every agent is doing</h3>
-            <p>The overview lists each agent session with its task, its state and what it waits for. When one runs out of usage, another agent picks the task up.</p>
-            <div class="panel" data-fx="grain-gradient" data-fx-seed="21" data-fx-palette='{"bg":"#2a0f04","surface":"#6b2a09","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff8a2a"}'>
-              <div class="stage stage--fade-br"><div class="at-corner" style="--ax:40px;--ay:48px">
-                <img src="img/agents.webp" alt="The agents list: five sessions with their product, task, state and usage left" width="1460" height="410" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)">
-              </div></div>
-            </div>
-          </article>
-          <article class="card card--row card--open span-4 m-nolift">
-            <h3>Reports plans to your phone</h3>
-            <p>forgedeck status prints each plan as Task 3/8 with its agent and state.</p>
-            <div class="panel" data-fx="grain-gradient" data-fx-seed="34" data-fx-palette='{"bg":"#2a0f04","surface":"#6b2a09","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff8a2a"}'>
-              <div class="stage stage--fade-b"><div class="at-rise fit to-edge" style="--fit-max:400px;--ax:max(24px, 50% - 200px);--ay:40px;--ay-sm:16px" data-ui-loop>
-                <div class="ui ui-panel ui-chat" data-ui="chat">
-                  <div class="ui-head"><span class="ui-agent" aria-hidden="true"></span><div class="ui-title">Claude Code</div><span class="ui-chat__online">Remote</span><span class="ui-spacer"></span></div>
-                  <div class="ui-chat__body">
-                    <div class="ui-chat__day">Today, 21:14</div>
-                    <div class="ui-msg ui-msg--me" data-chat-q><span class="ui-msg__text">How far is the search plan?</span></div>
-                    <div class="ui-msg ui-msg--bot" data-chat-a>
-                      <span class="ui-agent ui-msg__av" aria-hidden="true"></span>
-                      <span class="ui-msg__col">
-                        <span class="ui-chat__typing" aria-hidden="true"><i></i><i></i><i></i></span>
-                        <span class="ui-chat__answer">Parcelwise is on <b>Task 3/8</b>, the search endpoint. Claude Code has worked on it for 4 minutes; 2 tasks are done.</span>
-                        <span class="ui-chat__srcs"><span class="ui-chat__src"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 4.5 6 8l-3 3.5M8 12h5"/></svg>forgedeck status</span></span>
-                      </span>
-                    </div>
-                  </div>
-                  <div class="ui-chat__input"><span class="ui-chat__ph">Write a message</span><span class="ui-chat__send" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
-                </div>
-              </div></div>
-            </div>
-          </article>
+        <div class="combo__over term" data-term style="--term-h: 236px" role="img" aria-label="A terminal: Codex runs out of usage on task 2, ForgeMaster makes a work-in-progress commit and Antigravity continues the task">
+          <div class="term__bar"><i></i><i></i><i></i><span>Lumen · Task 2 · Theme tokens</span></div>
+          <div class="term__body"></div>
+          <script type="application/json">[
+            {"html":"<span class='d'>codex ›</span> Updating tokens in packages/ui/theme.ts","wait":500},
+            {"html":"<span class='y'>! Usage limit reached. Resets in 2h.</span>","wait":700},
+            {"html":"<span class='h'>ForgeMaster</span> <span class='d'>committed work in progress</span> <span class='w'>a91c0e2</span>","wait":600},
+            {"html":"<span class='h'>ForgeMaster</span> <span class='d'>next agent in failover order:</span> <span class='w'>Antigravity</span>","wait":700},
+            {"html":"<span class='d'>agy ›</span> Picking up Task 2 from a91c0e2","wait":600},
+            {"html":"<span class='d'>agy ›</span> Ran npm test: <span class='g'>118 passed</span>","wait":500},
+            {"html":"<span class='g'>✓ Task 2 checked.</span> <span class='d'>Starting Task 3.</span>","wait":400}
+          ]</script>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="section" id="more-features" aria-labelledby="more-h">
+  <!-- PLANS -->
+  <section class="section" id="plans" aria-labelledby="plans-h" style="background: linear-gradient(180deg, transparent, var(--bg-2) 20%, var(--bg-2) 80%, transparent)">
     <div class="wrap">
-      <div class="section-head">
-        <h2 id="more-h">Notes, Play and handoffs. <span class="muted">The jobs between two releases.</span></h2>
+      <div class="head head--center" data-reveal>
+        <span class="eyebrow">Feature plans</span>
+        <h2 id="plans-h">From a brief to merged work, <span class="molten">one task per session</span></h2>
+        <p class="lead">Paste a brief or pick an issue. Your agent splits it into small tasks with the files each one touches, and predicts the decisions it would make on its own. You change what you care about; the rest goes ahead.</p>
       </div>
-      <div class="grid">
-          <article class="card card--row card--open span-4 m-nolift">
-            <h3>Takes notes over any app</h3>
-            <p>⌃⌥⌘I opens a floating panel. Each line becomes an issue for that product.</p>
-            <div class="panel" data-fx="grain-gradient" data-fx-seed="47" data-fx-palette='{"bg":"#2a0f04","surface":"#6b2a09","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff8a2a"}'><div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:300px;--ax:max(24px, 50% - 150px);--ay:40px;--ay-sm:16px"><img src="img/notes.webp" alt="The floating Issue Notes panel with two notes added to a product" width="340" height="380" style="display:block;width:100%;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div></div></div>
-          </article>
-          <article class="card card--row card--open span-4 m-nolift">
-            <h3>Play starts any project</h3>
-            <p>A dev server, the iPhone simulator, a Mac app or Docker, from one button.</p>
-            <div class="panel" data-fx="grain-gradient" data-fx-seed="58" data-fx-palette='{"bg":"#2a0f04","surface":"#6b2a09","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff8a2a"}'>
-              <div class="stage stage--fade-br"><div class="at-corner" style="--ax:24px;--ay:40px">
-                <div class="ui ui-notify" data-ui="notify">
-                  <ul class="ui-notify__list" data-notify-list>
-                    <li class="ui-note"><span class="ui-agent ui-note__av" aria-hidden="true"></span><span class="ui-note__text"><span class="ui-note__title">Parcelwise is running<time>now</time></span><span class="ui-note__body">npm run dev answered on localhost:5173</span></span><span class="ui-btn ui-btn--sm ui-note__btn">Open</span></li>
-                    <li class="ui-note"><span class="ui-avatar ui-note__av" data-tone="4">Qn</span><span class="ui-note__text"><span class="ui-note__title">Quillnote is on the simulator<time>2m</time></span><span class="ui-note__body">iPhone 17, built with Xcode</span></span></li>
-                    <li class="ui-note"><span class="ui-avatar ui-note__av" data-tone="5">Bc</span><span class="ui-note__text"><span class="ui-note__title">Beacon containers are up<time>9m</time></span><span class="ui-note__body">3 of 3 from docker compose</span></span></li>
-                  </ul>
-                </div>
-              </div></div>
-            </div>
-          </article>
-          <article class="card card--row card--open span-4 m-nolift">
-            <h3>Hands issues to your agent</h3>
-            <p>The agent opens in that folder and asks its questions before it changes code.</p>
-            <div class="panel" data-fx="grain-gradient" data-fx-seed="69" data-fx-palette='{"bg":"#2a0f04","surface":"#6b2a09","ink":"#ffe4c8","muted":"#c98a5c","accent":"#ff8a2a"}'>
-              <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:300px;--ax:max(24px, 50% - 150px);--ay:40px;--ay-sm:16px">
-                <div class="ui ui-panel ui-checks" data-ui="checklist">
-                  <div class="ui-checks__head"><div class="ui-title">Parcelwise issues</div><span class="ui-spacer"></span><div class="ui-meta" data-checks-count>2 of 5</div></div>
-                  <div class="ui-checks__bar"><i data-checks-bar style="--k:0.4"></i></div>
-                  <ul class="ui-checks__list">
-                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">CSV export drops the last row</span></li>
-                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Label PDF cuts off long names</span></li>
-                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Save button covers the footer</span></li>
-                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Search keeps the old query</span></li>
-                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">Webhook retries twice</span></li>
-                  </ul>
-                </div>
-              </div></div>
-            </div>
-          </article>
+      <div class="flow" data-flow>
+        <div class="flow__step"><span class="flow__num">1</span><b>Brief</b><span>A sentence, an issue, or a kickoff prompt</span></div>
+        <div class="flow__step"><span class="flow__num">2</span><b>Plan</b><span>Small tasks with the files they change</span></div>
+        <div class="flow__step"><span class="flow__num">3</span><b>Audit</b><span>Another agent reviews UI, security or practices</span></div>
+        <div class="flow__step"><span class="flow__num">4</span><b>Approve</b><span>Nothing changes until you say so</span></div>
+        <div class="flow__step"><span class="flow__num">5</span><b>Run</b><span>Each task in a fresh session, then the next</span></div>
       </div>
-    </div>
-  </section>
-
-  <section class="section ground-surface" id="plans" aria-labelledby="plans-h" data-moment="line-carries-colour" data-moment-opts='{"from": "base"}'>
-    <div class="wrap">
-      <div class="grid">
-        <h2 class="span-5" id="plans-h">Feature plans, one task per session</h2>
-        <p class="span-6 start-7">Paste a brief and your agent splits it into small tasks with the files each one touches. Add or move steps, let another agent audit it, then approve: each task runs in a fresh session and starts the next. <a class="link" href="https://github.com/rmclain/forgedeck/blob/main/docs/FEATURE_PLANS.md">Read how plans run</a></p>
-      </div>
-      <div class="frame frame--hero fill plans__frame" role="img" aria-label="Reviewing a feature plan in ForgeDeck: six steps with the files each one changes, a step added by you, the plan audit and Approve and Start Next Task; a finished plan beside it">
-        <div class="stage stage--fade-b">
-          <div class="at-rise to-edge" style="--ax:max(24px, 50% - 520px);--ay:48px;--ay-sm:24px">
-            <img src="img/p-review.webp" alt="" width="780" height="780" style="display:block;width:min(640px, 100%);height:auto;border-radius:var(--r-md);border:1px solid var(--line)">
+      <div class="split" style="margin-top: 72px">
+        <div class="plan" data-plan data-reveal="left" role="img" aria-label="A running plan for dark mode in the embed widget: five tasks completing one by one, with Codex taking over when Claude Code runs out of usage">
+          <div class="plan__top">
+            <span class="plan__icon"><svg><use href="#i-plan"/></svg></span>
+            <div><div class="plan__title">Dark mode for the embed widget</div><div class="plan__sub">Lumen · from the issue "dark mode for the embed"</div></div>
+            <span class="plan__count">0 of 5 done</span>
           </div>
-          <div class="plans__done at-over">
-            <img src="img/p-done.webp" alt="" width="780" height="450" style="display:block;width:100%;height:auto;border-radius:var(--r-md);border:1px solid color-mix(in oklab, var(--accent) 45%, transparent);box-shadow:0 24px 60px -20px rgb(0 0 0 / .8)">
+          <div class="plan__bar"><i></i></div>
+          <ol class="plan__steps">
+            <li class="step"><span class="step__dot"><svg><use href="#i-check"/></svg></span><span class="step__name">Move widget colors to CSS variables<small>packages/embed/src/widget.css</small></span><span class="step__state">Not started</span></li>
+            <li class="step"><span class="step__dot"><svg><use href="#i-check"/></svg></span><span class="step__name">Add the dark palette<small>packages/embed/src/theme.css</small></span><span class="step__state">Not started</span></li>
+            <li class="step"><span class="step__dot"><svg><use href="#i-check"/></svg></span><span class="step__name">Support data-theme="light|dark|auto"<small>packages/embed/src/mount.ts</small></span><span class="step__state">Not started</span></li>
+            <li class="step"><span class="step__dot"><svg><use href="#i-check"/></svg></span><span class="step__name">Theme switcher in embed settings<small>apps/web/app/settings/embed/page.tsx</small></span><span class="step__state">Not started</span></li>
+            <li class="step"><span class="step__dot"><svg><use href="#i-check"/></svg></span><span class="step__name">Visual tests for both themes<small>packages/embed/test/theme.spec.ts</small></span><span class="step__state">Not started</span></li>
+          </ol>
+          <div class="plan__foot"><span class="agent"><i></i><b>Claude Code</b></span><span style="margin-left:auto">Auto-continue on</span></div>
+        </div>
+        <div class="stage" data-reveal="right">
+          <div class="stage__glow" aria-hidden="true"></div>
+          <div class="screen screen--glow">
+            <img src="img/app/plan-review.webp" width="1440" height="1480" loading="lazy" alt="Reviewing a plan in ForgeDeck: the summary, a plan audit by Codex, and steps with the files each one changes and a predicted answer to an open question">
           </div>
         </div>
       </div>
+      <p style="text-align:center;margin-top:40px"><a class="link" href="https://github.com/rmclain/forgedeck/blob/main/docs/FEATURE_PLANS.md">Read how plans run</a></p>
     </div>
   </section>
 
-
-
-  <section class="section" id="guide" aria-labelledby="guide-h">
-    <div class="wrap">
-      <div class="grid">
-        <div class="span-5 stack-6">
-          <div class="section-head"><h2 id="guide-h">The ForgeDeck guide, in six steps</h2><p>From the first product to a plan that runs overnight.</p></div>
-          <div class="tabs" role="tablist" aria-label="Guide steps">
-            <button class="tab" type="button" role="tab" id="guide-tab-1" aria-selected="true" aria-controls="guide-1 guide-screen-1">1 · Add a product</button>
-            <button class="tab" type="button" role="tab" id="guide-tab-2" aria-selected="false" aria-controls="guide-2 guide-screen-2">2 · Press Play</button>
-            <button class="tab" type="button" role="tab" id="guide-tab-3" aria-selected="false" aria-controls="guide-3 guide-screen-3">3 · Hand off issues</button>
-            <button class="tab" type="button" role="tab" id="guide-tab-4" aria-selected="false" aria-controls="guide-4 guide-screen-4">4 · Give agents memory</button>
-            <button class="tab" type="button" role="tab" id="guide-tab-5" aria-selected="false" aria-controls="guide-5 guide-screen-5">5 · Start a project</button>
-            <button class="tab" type="button" role="tab" id="guide-tab-6" aria-selected="false" aria-controls="guide-6 guide-screen-6">6 · Watch usage</button>
-          </div>
-          <div class="guide__panel" role="tabpanel" id="guide-1" aria-labelledby="guide-tab-1"><p>Add Product takes a folder, a GitHub repository, an SSH host or just a name. Nothing is saved until you press Add, and repositories propose their environments for you to approve.</p></div>
-          <div class="guide__panel" role="tabpanel" id="guide-2" aria-labelledby="guide-tab-2" hidden><p>Set Up Run has your agent work out how the project runs. Approve its recipes once, and Play starts the dev server, simulator or Docker from then on.</p></div>
-          <div class="guide__panel" role="tabpanel" id="guide-3" aria-labelledby="guide-tab-3" hidden><p>Jot a note per bug or idea in the Work tab's backlog. Select several and press Implement: the agent asks about all of them, then works through them with tests after each.</p></div>
-          <div class="guide__panel" role="tabpanel" id="guide-4" aria-labelledby="guide-tab-4" hidden><p>Memory holds the rules and facts every agent session reads first. Agents add what they learn, and you edit or remove anything.</p></div>
-          <div class="guide__panel" role="tabpanel" id="guide-5" aria-labelledby="guide-tab-5" hidden><p>Describe the idea or pick one of ten kits. Your agent proposes a stack in a blueprint, and builds it only after you approve.</p></div>
-          <div class="guide__panel" role="tabpanel" id="guide-6" aria-labelledby="guide-tab-6" hidden><p>The AI Usage panel shows each agent's 5-hour and weekly limits, read from local logs. When one runs out, another agent can continue the task.</p></div>
-          <a class="link" href="https://github.com/rmclain/forgedeck/blob/main/docs/USER_MANUAL.md">Read the full manual</a>
-        </div>
-        <div class="frame frame--split span-6 start-7">
-          <div class="stage stage--fade-br">
-            <div class="at-corner to-edge" id="guide-screen-1" style="--ax:48px;--ay:48px;--w:900px"><img src="img/g-add.webp" alt="The Add Product sheet with Local Folder, GitHub Repository, Server and Manual" width="780" height="550" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
-            <div class="at-corner to-edge" id="guide-screen-2" style="--ax:48px;--ay:48px;--w:900px" hidden><img src="img/g-play.webp" alt="A product's action recipes: run tests, start the dev server, build for the iPhone simulator, migrate the database" width="900" height="575" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
-            <div class="at-corner to-edge" id="guide-screen-3" style="--ax:48px;--ay:48px;--w:900px" hidden><img src="img/g-issues.webp" alt="A product's Work tab: the running plan task by task, then the backlog with three selected issues" width="900" height="575" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
-            <div class="at-corner to-edge" id="guide-screen-4" style="--ax:48px;--ay:48px;--w:900px" hidden><img src="img/g-memory.webp" alt="A product's Memory tab with rules and notes from you and from agents" width="900" height="450" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
-            <div class="at-corner to-edge" id="guide-screen-5" style="--ax:48px;--ay:48px;--w:900px" hidden><img src="img/g-new.webp" alt="The New Project sheet with an idea, attached files and the folder it will live in" width="780" height="800" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
-            <div class="at-corner to-edge" id="guide-screen-6" style="--ax:48px;--ay:48px;--w:300px" hidden><img src="img/g-usage.webp" alt="The AI Usage panel with Claude Code, Codex and Antigravity limits" width="320" height="950" loading="lazy" style="display:block;width:300px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)"></div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="remote" aria-labelledby="remote-h">
-    <div class="wrap">
-      <div class="grid">
-        <div class="span-5 stack-6">
-          <h2 id="remote-h">Offload work to any of your Macs</h2>
-          <p class="t-lead">Pair two Macs with a one-time code and let either one do the work. The Mac doing it shows up above Products on the other, with each product's plan progress, its terminals and what is waiting on you.</p>
-          <ul class="stack-3">
-            <li>Transfer a project there from its right-click menu: code, history and plans</li>
-            <li>Prompt its agents, or have one write a plan and run it unattended</li>
-            <li>See every terminal and what the agents print, and answer them</li>
-            <li>The host picks each Mac's access: See only, Add work or Run plans</li>
-          </ul>
-          <a class="link" href="https://github.com/rmclain/forgedeck/blob/main/docs/USER_MANUAL.md#remote-mac-run-plans-on-another-mac">Read how to pair two Macs</a>
-        </div>
-        <div class="frame frame--split span-6 start-7">
-          <div class="stage stage--fade-br"><div class="at-corner to-edge" style="--ax:56px;--ay:56px;--w:900px">
-            <img src="img/remote.webp" alt="A product on a paired Mac, opened from another Mac: the task the agent is on with its last lines and an answer field, a Prompt card that writes a plan and runs it unattended, and the terminals running there" width="1464" height="720" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)">
-          </div></div>
-        </div>
-      </div>
-      <div class="frame fill" style="margin-top:48px" role="img" aria-label="A product page while a plan runs: Work is the first tab with 2 of 5 done, and a strip under the header shows the current task and its progress with View Work">
-        <img src="img/work-strip.webp" alt="" width="1464" height="140" loading="lazy" style="display:block;width:100%;height:auto;border-radius:var(--r-md);border:1px solid var(--line)">
-      </div>
-    </div>
-  </section>
-
+  <!-- DEPLOYS -->
   <section class="section" id="deploys" aria-labelledby="deploys-h">
     <div class="wrap">
-      <div class="grid">
-        <div class="span-5 stack-6">
-          <h2 id="deploys-h">ForgeDeck knows which version is live</h2>
-          <p class="t-lead">ForgeDeck never assumes production from a main branch, a green CI run or a release tag. Each stage says how it is known: verified, reported, stale or unknown.</p>
-          <ul class="stack-3">
-            <li>Version URLs and status endpoints</li>
-            <li>GitHub deployments and read-only SSH checks</li>
+      <div class="split">
+        <div class="stack" data-reveal>
+          <span class="eyebrow">Source of truth</span>
+          <h2 id="deploys-h">Know which version is really live</h2>
+          <p class="lead">ForgeDeck never assumes production from a main branch, a green CI run or a release tag. Every stage says how it is known, and where the fact came from.</p>
+          <ul class="ticks">
+            <li>Version URLs and status endpoints you point it at</li>
+            <li>GitHub deployments, CI runs and read-only SSH checks</li>
             <li>Releases on WordPress.org, npm and PyPI</li>
           </ul>
           <a class="link" href="https://github.com/rmclain/forgedeck/blob/main/docs/INTEGRATIONS.md">See every source it reads</a>
         </div>
-        <div class="frame frame--split span-6 start-7">
-          <div class="stage stage--fade-br"><div class="at-corner to-edge" style="--ax:56px;--ay:56px;--w:900px">
-            <img src="img/deploy-main.webp" alt="The Deployments page: drift between stages, then each product's local, GitHub and production version with its evidence" width="1450" height="750" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)">
-          </div></div>
+        <div data-reveal="right">
+          <div class="pipe" style="margin-top:0">
+            <div class="pipe__wire" aria-hidden="true"></div>
+            <div class="stagecard"><span class="stagecard__k">Local</span><span class="stagecard__v">a324b43</span><span class="badge badge--ok">Verified</span><span class="stagecard__s">main · clean</span></div>
+            <div class="stagecard"><span class="stagecard__k">GitHub</span><span class="stagecard__v">a324b43</span><span class="badge badge--ok">Verified</span><span class="stagecard__s">CI passed</span></div>
+            <div class="stagecard"><span class="stagecard__k">Staging</span><span class="stagecard__v">v2.15.0</span><span class="badge badge--rep">Reported</span><span class="stagecard__s">by a deploy record</span></div>
+            <div class="stagecard stagecard--prod"><span class="stagecard__k">Production</span><span class="stagecard__v">v2.14.0</span><span class="badge badge--ok">Verified</span><span class="stagecard__s">14 commits behind</span></div>
+          </div>
+          <div class="legend"><span class="badge badge--ok">Verified</span><span class="badge badge--rep">Reported</span><span class="badge badge--warn">Stale</span><span class="badge badge--unk">Unknown, with the reason</span></div>
+          <div class="screen screen--fade" style="margin-top:28px">
+            <img src="img/app/deployments.webp" width="1800" height="1215" loading="lazy" alt="The Deployments page: drift between stages, then each product's local, GitHub and production version with its evidence">
+          </div>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="section ground-inverse" id="local" aria-labelledby="local-h">
+  <!-- BENTO -->
+  <section class="section" id="features" aria-labelledby="features-h">
     <div class="wrap">
-      <div data-moment="liquid-type" class="section-head" style="max-width:none">
-        <h2 class="mo-lt__type t-display" id="local-h">Your code stays on your Mac</h2>
-        <p class="t-lead measure">No account, no server and no telemetry. Secrets live in the Keychain, a command gets only the variables you allow, and production asks for Touch ID.</p>
+      <div class="head" data-reveal>
+        <span class="eyebrow">Everything between two releases</span>
+        <h2 id="features-h">The jobs you'd otherwise <span class="muted">check in ten tabs</span></h2>
       </div>
-      <div class="frame frame--hero fill local__frame">
-        <div class="stage stage--fade-b"><div class="at-rise to-edge" style="--w:1100px;--ax:max(24px, 50% - 550px);--ay:48px;--ay-sm:24px">
-          <img src="img/secrets-main.webp" alt="The Secrets Vault: variables per product and environment, each value kept in the macOS Keychain" width="1450" height="380" loading="lazy" style="display:block;width:min(1100px, 100%);height:auto;border-radius:var(--r-md);border:1px solid var(--line)">
-        </div></div>
+      <div class="bento">
+        <article class="tile tile--wide" data-reveal style="--i:0">
+          <div class="tile__text"><h3>A Work tab for every product</h3><p>The running plan task by task, then a backlog. Select a few issues and press Implement: the agent asks about all of them first, then works through them with tests after each.</p></div>
+          <div class="tile__art tile__art--fade"><img src="img/app/work-now.webp" width="1800" height="678" loading="lazy" alt="A product's Work tab with the current plan's tasks and the backlog" style="left:26px;top:0;width:calc(100% - 26px);max-width:none;border-top-right-radius:0;border-bottom-right-radius:0"></div>
+        </article>
+        <article class="tile" data-reveal style="--i:1">
+          <div class="tile__text"><h3>Notes over any app</h3><p><kbd>⌃⌥⌘I</kbd> opens a floating panel. Each line becomes an issue for that product.</p></div>
+          <div class="tile__art tile__art--fade"><img src="img/app/notes.webp" width="680" height="760" loading="lazy" alt="The floating Issue Notes panel with two notes added to Lumen" style="left:50%;top:0;width:76%;transform:translateX(-50%)"></div>
+        </article>
+        <article class="tile" data-reveal style="--i:0">
+          <div class="tile__text"><h3>Play starts anything</h3><p>Your agent works out how a project runs. Approve its recipes once, and Play starts the dev server, the simulator or Docker.</p></div>
+          <div class="tile__art">
+            <div class="mini">
+              <div class="mini__row"><span class="mini__av" style="background:#d9822b">Pw</span>Parcelwise is running<small>localhost:5173</small></div>
+              <div class="mini__row"><span class="mini__av" style="background:#7c5cd6">Qn</span>Quillnote on the iPhone simulator<small>2m</small></div>
+              <div class="mini__row"><span class="mini__av" style="background:#3b9a6b">Bc</span>Beacon containers up, 3 of 3<small>9m</small></div>
+            </div>
+          </div>
+        </article>
+        <article class="tile" data-reveal style="--i:1">
+          <div class="tile__text"><h3>Memory agents read first</h3><p>Rules and facts every session starts with. Agents add what they learn; you edit or remove anything.</p></div>
+          <div class="tile__art tile__art--fade"><img src="img/app/memory.webp" width="1800" height="514" loading="lazy" alt="A product's Memory tab with rules and notes from you and from agents" style="left:26px;top:0;width:220%;max-width:none"></div>
+        </article>
+        <article class="tile" data-reveal style="--i:2">
+          <div class="tile__text"><h3>Everything is one <kbd>⌘K</kbd> away</h3><p>Open a product, start an agent for a group, or run an action. Secrets never appear in it.</p></div>
+          <div class="tile__art tile__art--fade"><img src="img/app/palette.webp" width="1310" height="920" loading="lazy" alt="The command palette with agents for each sidebar group and products to open" style="left:26px;top:0;width:150%;max-width:none"></div>
+        </article>
+        <article class="tile tile--half" data-reveal style="--i:0">
+          <div class="tile__text"><h3>A Toolbox of apps agents can drive</h3><p>Blender, Figma, Chrome, Godot, Unity, Unreal, Roblox Studio and Docker, with their MCP servers wired to the products they fit. Installed only when you ask.</p></div>
+          <div class="tile__art tile__art--fade"><img src="img/app/toolbox.webp" width="1800" height="1215" loading="lazy" alt="The Toolbox: apps for agents with their MCP servers and install buttons" style="left:26px;top:0;width:130%;max-width:none"></div>
+        </article>
+        <article class="tile tile--half" data-reveal style="--i:1">
+          <div class="tile__text"><h3>Large files, handled</h3><p>A clone gets its Git LFS files, installing Git LFS if it is missing. A checkout with pointer files shows Get Large Files, and sync agents run <code>git lfs pull</code> after pulling.</p></div>
+          <div class="tile__art">
+            <div class="mini lfs" data-in>
+              <div class="mini__row" style="display:grid;gap:12px">
+                <div class="lfs__file" style="--i:0"><svg><use href="#i-file"/></svg>Content/Maps/Island.umap<small class="muted">412 MB</small><span class="lfs__bar"><i></i></span></div>
+                <div class="lfs__file" style="--i:1"><svg><use href="#i-file"/></svg>Content/Hero/Hero_Mesh.uasset<small class="muted">96 MB</small><span class="lfs__bar"><i></i></span></div>
+                <div class="lfs__file" style="--i:2"><svg><use href="#i-file"/></svg>Audio/Theme_Loop.wav<small class="muted">58 MB</small><span class="lfs__bar"><i></i></span></div>
+              </div>
+            </div>
+          </div>
+        </article>
+        <article class="tile tile--half" data-reveal style="--i:0">
+          <div class="tile__text"><h3>Watch every agent's limits</h3><p>Five-hour and weekly windows for Claude Code, Codex and Antigravity, read from local logs, with a nudge to use what's about to reset.</p></div>
+          <div class="tile__art tile__art--fade"><img src="img/app/usage.webp" width="576" height="1800" loading="lazy" alt="The AI Usage panel with Claude Code and Codex limits" style="left:50%;top:0;width:58%;transform:translateX(-50%)"></div>
+        </article>
+        <article class="tile tile--half" data-reveal style="--i:1">
+          <div class="tile__text"><h3>A terminal that knows the product</h3><p>Every agent starts in the right folder with a pointer to a context file of related repositories, read only when the work crosses them.</p></div>
+          <div class="tile__art tile__art--fade"><img src="img/app/terminal.webp" width="1800" height="453" loading="lazy" alt="The terminal dock with Claude Code started for Beacon and its context" style="left:26px;top:10px;width:180%;max-width:none"></div>
+        </article>
       </div>
     </div>
   </section>
 
-  <section class="section" id="kits" style="--hm: 2" aria-labelledby="kits-h">
-    <div class="wrap">
-      <div class="grid">
-        <h2 class="span-5" id="kits-h">10 starter kits for new projects</h2>
-        <p class="span-6 start-7">Mac, mobile, web, SaaS, WordPress, AI agent, MCP server, Roblox, Unity or a web game. Your agent gets a kickoff prompt, skills from the makers of its tools and projects to learn from.</p>
+  <!-- REMOTE -->
+  <section class="section" id="remote" aria-labelledby="remote-h">
+    <div class="wrap split split--flip">
+      <div class="stack" data-reveal>
+        <span class="eyebrow">Remote Mac</span>
+        <h2 id="remote-h">Offload work to any of your Macs</h2>
+        <p class="lead">Pair two Macs with a one-time code. The Mac doing the work shows up in the other's sidebar, with each product's plan progress, its terminals and what is waiting on you.</p>
+        <ul class="ticks">
+          <li>Transfer a project from its right-click menu: code, history and plans</li>
+          <li>Prompt its agents, or have one write a plan and run it unattended</li>
+          <li>Read every terminal and answer agents from your laptop</li>
+        </ul>
+        <div class="access"><span>See only</span><span>Add work</span><span>Run plans</span></div>
+        <a class="link" href="https://github.com/rmclain/forgedeck/blob/main/docs/USER_MANUAL.md#remote-mac-run-plans-on-another-mac">Read how to pair two Macs</a>
       </div>
-      <div class="grid kits__grid">
-        <div class="ic-grid ic-grid--mosaic ic-grid--cols-2 span-6">
-            <div class="ic-cell"><span class="ic-tile ic-tile--40"><img class="ic ic-40" src="assets/icons/swift.svg" alt="" width="40" height="40"></span><div><div class="ic-cell__name">Swift</div><div class="ic-cell__meta">Mac App kit</div></div></div>
-            <div class="ic-cell"><span class="ic-tile ic-tile--40"><img class="ic ic-40 ic-ink" src="assets/icons/expo.svg" alt="" width="40" height="36"></span><div><div class="ic-cell__name">Expo</div><div class="ic-cell__meta">Mobile App kit</div></div></div>
-            <div class="ic-cell"><span class="ic-tile ic-tile--40"><img class="ic ic-40" src="assets/icons/nextjs.svg" alt="" width="40" height="40"></span><div><div class="ic-cell__name">Next.js</div><div class="ic-cell__meta">Web App and SaaS kits</div></div></div>
-            <div class="ic-cell"><span class="ic-tile ic-tile--40"><img class="ic ic-40" src="assets/icons/supabase.svg" alt="" width="39" height="40"></span><div><div class="ic-cell__name">Supabase</div><div class="ic-cell__meta">SaaS kit</div></div></div>
-            <div class="ic-cell"><span class="ic-tile ic-tile--40"><img class="ic ic-40 ic-ink" src="assets/icons/wordpress.svg" alt="" width="40" height="40"></span><div><div class="ic-cell__name">WordPress</div><div class="ic-cell__meta">WordPress Plugin kit</div></div></div>
-            <div class="ic-cell"><span class="ic-tile ic-tile--40"><img class="ic ic-40 ic-land" src="assets/icons/claude-code.svg" alt="" width="40" height="25"></span><div><div class="ic-cell__name">Claude Code</div><div class="ic-cell__meta">AI Agent and MCP Server kits</div></div></div>
-            <div class="ic-cell"><span class="ic-tile ic-tile--40"><img class="ic ic-40 ic-ink" src="assets/icons/unity.svg" alt="" width="39" height="40"></span><div><div class="ic-cell__name">Unity</div><div class="ic-cell__meta">Unity Game kit</div></div></div>
-            <div class="ic-cell"><span class="ic-tile ic-tile--40"><img class="ic ic-40 ic-ink" src="assets/icons/roblox.svg" alt="" width="40" height="40"></span><div><div class="ic-cell__name">Roblox</div><div class="ic-cell__meta">Roblox Game kit</div></div></div>
+      <div data-reveal="left">
+        <div class="macs" aria-hidden="true">
+          <div class="mac"><svg><use href="#i-laptop"/></svg><b>MacBook Pro</b><span>You, on the couch</span></div>
+          <div class="beam"><i></i><i></i><i></i></div>
+          <div class="mac"><svg><use href="#i-mac"/></svg><b>Studio Mac</b><span>Running 3 plans</span></div>
         </div>
-        <div class="frame frame--split span-6 start-7">
-          <div class="stage stage--fade-br"><div class="at-corner to-edge" style="--ax:48px;--ay:48px;--w:900px">
-            <img src="img/kits.webp" alt="New Project in ForgeDeck with the ten starter kits to pick from" width="1728" height="1006" loading="lazy" style="display:block;width:900px;max-width:none;height:auto;border-radius:var(--r-md);border:1px solid var(--line)">
-          </div></div>
+        <div class="screen screen--glow">
+          <img src="img/app/remote.webp" width="1800" height="1239" loading="lazy" alt="A product on a paired Mac, opened from another Mac: the task the agent is on with its last lines and an answer field, a Prompt card, and the terminals running there">
         </div>
       </div>
     </div>
   </section>
 
-  <section class="section" id="questions" aria-labelledby="questions-h">
+  <!-- CLI + MCP -->
+  <section class="section" id="cli" aria-labelledby="cli-h">
+    <div class="wrap split">
+      <div class="stack" data-reveal>
+        <span class="eyebrow">Command line and MCP</span>
+        <h2 id="cli-h">Your agents can drive ForgeDeck too</h2>
+        <p class="lead">The app is also the <code>forgedeck</code> command and an MCP server. An agent can check what's running, add a project, submit a plan or answer another agent, and it sees secret names, never values.</p>
+        <div class="tools">
+          <code>get_work_status</code><code>add_product</code><code>submit_plan</code><code>control_queue</code><code>read_terminal</code><code>reply_to_agent</code><code>manage_memory</code><code>get_usage</code><code>remote_prompt</code>
+        </div>
+      </div>
+      <div class="term" data-term data-reveal="right" style="--term-h: 330px" role="img" aria-label="A terminal: forgedeck status shows each running plan, forgedeck status lumen shows each stage's version and evidence, and forgedeck product add adds a folder">
+        <div class="term__bar"><i></i><i></i><i></i><span>~/code — zsh</span></div>
+        <div class="term__body"></div>
+        <script type="application/json">[
+          {"html":"<span class='p'>~ % </span>forgedeck status","type":"forgedeck status"},
+          {"html":"<span class='w'>Lumen</span>      Task 3/5  Claude Code  <span class='g'>working</span>","wait":120},
+          {"html":"<span class='w'>Parcelwise</span> Task 1/4  Codex        <span class='y'>waiting on you</span>","wait":120},
+          {"html":"<span class='d'>Queue: Subscription Desk starts 11:00 PM</span>","wait":500},
+          {"html":"<span class='p'>~ % </span>forgedeck status lumen","type":"forgedeck status lumen"},
+          {"html":"<span class='w'>Lumen</span> — Healthy","wait":100},
+          {"html":"  LOCAL      a324b43        <span class='g'>verified</span> <span class='d'>(git, seen 2m)</span>","wait":100},
+          {"html":"  STAGING    v2.15.0-rc.2   <span class='g'>verified</span> <span class='d'>(status endpoint)</span>","wait":100},
+          {"html":"  PRODUCTION v2.14.0        <span class='g'>verified</span> <span class='d'>(version URL, seen 18m)</span>","wait":500},
+          {"html":"<span class='p'>~ % </span>forgedeck product add ~/code/atlas --group Games","type":"forgedeck product add ~/code/atlas --group Games"},
+          {"html":"<span class='g'>Added Atlas (atlas) from /Users/you/code/atlas.</span>","wait":300}
+        ]</script>
+      </div>
+    </div>
+  </section>
+
+  <!-- KITS -->
+  <section class="section" id="kits" aria-labelledby="kits-h" style="background: linear-gradient(180deg, transparent, var(--bg-2) 25%, var(--bg-2) 75%, transparent)">
     <div class="wrap">
-      <div class="grid">
-        <div class="span-5 stack-4">
-          <h2 id="questions-h">Questions</h2>
-          <p>Something missing or broken? Issues on GitHub are read.</p>
-          <a class="link" href="https://github.com/rmclain/forgedeck/issues">Open an issue on GitHub</a>
-          <img class="faq__icon" src="img/icon-512.webp" alt="The ForgeDeck app icon" width="192" height="192" loading="lazy">
-        </div>
-        <div class="faq span-6 start-7">
-          <div class="faq__item"><h3>What does ForgeDeck cost?</h3><p>Nothing. It is free, and its source is on GitHub.</p></div>
-          <div class="faq__item"><h3>Which Macs does it run on?</h3><p>macOS 26 or later, on Apple silicon and Intel.</p></div>
-          <div class="faq__item"><h3>Which AI agents does it work with?</h3><p>Claude Code, Codex, Gemini CLI, OpenCode and Antigravity. Each product can use its own agent and model.</p></div>
-          <div class="faq__item"><h3>Does ForgeDeck send data anywhere?</h3><p>No. The one automatic request is a daily check for a new release on GitHub, and you can turn it off.</p></div>
-          <div class="faq__item"><h3>Is it notarized by Apple?</h3><p>Yes. Releases are signed with a Developer ID, notarized by Apple, and stapled, so macOS opens them cleanly without warnings.</p></div>
-        </div>
+      <div class="head" data-reveal style="max-width:880px">
+          <span class="eyebrow">New project</span>
+          <h2 id="kits-h"><span data-count="15">15</span> starter kits, from a Mac app to an Unreal game</h2>
+        <p class="lead" style="max-width:720px">Describe the idea or pick a kit. Your agent gets a kickoff prompt, skills from the makers of its tools and real projects to learn from, proposes a stack, and builds it as a plan only after you approve.</p>
+      </div>
+      <div class="filters" role="group" aria-label="Filter kits">
+        <button class="filter" type="button" data-cat="all" aria-pressed="true">All<em>15</em></button>
+        <button class="filter" type="button" data-cat="apps" aria-pressed="false">Apps<em>3</em></button>
+        <button class="filter" type="button" data-cat="web" aria-pressed="false">Web<em>3</em></button>
+        <button class="filter" type="button" data-cat="ai" aria-pressed="false">AI<em>2</em></button>
+        <button class="filter" type="button" data-cat="games" aria-pressed="false">Games<em>7</em></button>
+      </div>
+      <div class="kits" data-reveal>
+        <div class="kit" data-cat="apps"><div class="kit__top"><span class="kit__icon"><img src="assets/icons/swift.svg" alt=""></span><b>Mac App</b><span class="kit__cat">Apps</span></div><p>Native SwiftUI with the bama skills, a self-test, and updates from GitHub releases.</p></div>
+        <div class="kit" data-cat="apps"><div class="kit__top"><span class="kit__icon"><img class="ink" src="assets/icons/expo.svg" alt=""></span><b>Mobile App</b><span class="kit__cat">Apps</span></div><p>iOS and Android from one codebase with Expo, Expo Router and EAS builds.</p></div>
+        <div class="kit" data-cat="apps"><div class="kit__top"><span class="kit__icon"><svg><use href="#k-drop"/></svg></span><b>Blood</b><span class="kit__cat">Apps · New</span></div><p>A fast native or WebAssembly program in the Blood language, tested with swapped-in services.</p></div>
+        <div class="kit" data-cat="web"><div class="kit__top"><span class="kit__icon"><img src="assets/icons/nextjs.svg" alt=""></span><b>Web App</b><span class="kit__cat">Web</span></div><p>Next.js and TypeScript with your choice of design skill, tested in a real browser.</p></div>
+        <div class="kit" data-cat="web"><div class="kit__top"><span class="kit__icon"><img src="assets/icons/supabase.svg" alt=""></span><b>SaaS</b><span class="kit__cat">Web</span></div><p>Accounts, teams and subscriptions with Next.js, Supabase and Stripe.</p></div>
+        <div class="kit" data-cat="web"><div class="kit__top"><span class="kit__icon"><img class="ink" src="assets/icons/wordpress.svg" alt=""></span><b>WordPress Plugin</b><span class="kit__cat">Web</span></div><p>A secure, tested plugin with WordPress's own agent skills and Plugin Check.</p></div>
+        <div class="kit" data-cat="ai"><div class="kit__top"><span class="kit__icon"><svg><use href="#k-spark"/></svg></span><b>AI Agent</b><span class="kit__cat">AI</span></div><p>An agent or AI feature built on Claude with the Agent SDK, tools and evals.</p></div>
+        <div class="kit" data-cat="ai"><div class="kit__top"><span class="kit__icon"><svg><use href="#k-plug"/></svg></span><b>MCP Server</b><span class="kit__cat">AI</span></div><p>Give agents a new tool: a TypeScript MCP server tested with the Inspector.</p></div>
+        <div class="kit" data-cat="games"><div class="kit__top"><span class="kit__icon"><img class="ink" src="assets/icons/roblox.svg" alt=""></span><b>Roblox Game</b><span class="kit__cat">Games</span></div><p>Luau in Git with Rojo, built in vertical slices and playtested in Studio.</p></div>
+        <div class="kit" data-cat="games"><div class="kit__top"><span class="kit__icon"><img class="ink" src="assets/icons/unity.svg" alt=""></span><b>Unity Game</b><span class="kit__cat">Games</span></div><p>Unity 6.3 LTS in C#, with the Input System, tests and command line builds.</p></div>
+        <div class="kit" data-cat="games"><div class="kit__top"><span class="kit__icon"><svg><use href="#k-cube"/></svg></span><b>Unreal Game</b><span class="kit__cat">Games</span></div><p>Unreal Engine 5.9 in C++ and Blueprints, driven through Unreal's own MCP server.</p></div>
+        <div class="kit" data-cat="games"><div class="kit__top"><span class="kit__icon"><svg><use href="#k-pad"/></svg></span><b>Godot Game</b><span class="kit__cat">Games</span></div><p>Godot 4 in GDScript, with GUT tests and headless builds and screenshots.</p></div>
+        <div class="kit" data-cat="games"><div class="kit__top"><span class="kit__icon"><svg><use href="#k-web"/></svg></span><b>Web Game</b><span class="kit__cat">Games</span></div><p>A browser game with Phaser 4, Vite and TypeScript, playable on phones.</p></div>
+        <div class="kit" data-cat="games"><div class="kit__top"><span class="kit__icon"><svg><use href="#k-cube"/></svg></span><b>3D Web Game</b><span class="kit__cat">Games</span></div><p>A 3D browser game with three.js, Vite and TypeScript, checked in a real browser.</p></div>
+        <div class="kit" data-cat="games"><div class="kit__top"><span class="kit__icon"><svg><use href="#k-book"/></svg></span><b>Learning Game</b><span class="kit__cat">Games</span></div><p>A browser game that teaches a topic through its rules, made with Game-Anything.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- LOCAL FIRST -->
+  <section class="section sand" id="local" aria-labelledby="local-h">
+    <div class="wrap">
+      <span class="eyebrow" data-reveal>Local first</span>
+      <h2 class="giant" id="local-h" style="margin-top:22px"><span class="burn">Your code</span> <span class="burn">stays on</span> <span class="burn">your Mac.</span></h2>
+      <p class="lead" style="max-width:640px;margin-top:28px" data-reveal>No account, no server and no telemetry. The one automatic request is a daily check for a new release, and you can turn it off.</p>
+      <div class="facts">
+        <div class="fact" data-reveal style="--i:0"><svg><use href="#i-lock"/></svg><b>Secrets in the Keychain</b><p>ForgeDeck stores only names and scopes. Values stay hidden until you ask.</p></div>
+        <div class="fact" data-reveal style="--i:1"><svg><use href="#i-touch"/></svg><b>Touch ID for production</b><p>A command gets only the variables you allow, and production values ask first.</p></div>
+        <div class="fact" data-reveal style="--i:2"><svg><use href="#i-cloud-off"/></svg><b>Nothing leaves this Mac</b><p>Your portfolio is JSON files in one folder, readable and exportable.</p></div>
+      </div>
+      <div class="screen" style="margin-top:40px" data-reveal="scale">
+        <img src="img/app/secrets.webp" width="1800" height="952" loading="lazy" alt="The Secrets Vault: secrets per scope and environment, each value kept in the macOS Keychain, and what a process would receive">
+      </div>
+    </div>
+  </section>
+
+  <!-- WHAT'S NEW -->
+  <section class="section" id="new" aria-labelledby="new-h">
+    <div class="wrap split" style="align-items:start">
+      <div class="stack" data-reveal>
+        <span class="eyebrow">Recently forged</span>
+        <h2 id="new-h">A new release most weeks</h2>
+        <p class="lead">Copies already installed update themselves from GitHub releases, signed and notarized.</p>
+        <a class="link" href="https://github.com/rmclain/forgedeck/releases">Every release</a>
+      </div>
+      <ol class="log" data-reveal="right">
+        <li><time>0.30.6</time><p>Repositories with Git LFS files just work, a Blood starter kit, and adding project folders from an agent or the command line.</p></li>
+        <li><time>0.30.5</time><p>Unreal, three.js and Roblox starter kits, a Services file for the tools every project uses, and sharper plans.</p></li>
+        <li><time>0.30.4</time><p>See which Mac has the newest version of a project.</p></li>
+        <li><time>0.30.3</time><p>Open one agent for a whole sidebar group, and connect Unreal projects to Epic's Unreal MCP.</p></li>
+        <li><time>0.30.0</time><p>Offload work to any of your Macs, and transfer a project to another Mac.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section class="section" id="questions" aria-labelledby="questions-h" style="padding-top:0">
+    <div class="wrap split" style="align-items:start">
+      <div class="stack" data-reveal>
+        <span class="eyebrow">Questions</span>
+        <h2 id="questions-h">Asked before</h2>
+        <p class="muted">Something missing or broken? Issues on GitHub are read.</p>
+        <a class="link" href="https://github.com/rmclain/forgedeck/issues">Open an issue</a>
+      </div>
+      <div class="faq" data-reveal="right">
+        <details><summary>What does ForgeDeck cost?</summary><div class="a"><p>Nothing. It is free, and its source is on GitHub.</p></div></details>
+        <details><summary>Which Macs does it run on?</summary><div class="a"><p>macOS 26 or later, on Apple silicon and Intel. It ships as one universal app.</p></div></details>
+        <details><summary>Which AI agents does it work with?</summary><div class="a"><p>Claude Code, Codex, Gemini CLI, OpenCode and Antigravity. Each product can use its own agent and model, and ForgeMaster can move a task from one to another when usage runs out.</p></div></details>
+        <details><summary>Does ForgeDeck send my code or data anywhere?</summary><div class="a"><p>No. Your agents talk to their own providers as they always do. ForgeDeck's only automatic request is a daily check for a new release on GitHub, and you can turn it off.</p></div></details>
+        <details><summary>Is it notarized by Apple?</summary><div class="a"><p>Yes. Releases are signed with a Developer ID, notarized by Apple and stapled, so macOS opens them without warnings.</p></div></details>
+        <details><summary>Do I need several products to use it?</summary><div class="a"><p>No. One product gets plans, agents, memory and deploy evidence too. ForgeDeck just keeps paying off as you add more.</p></div></details>
+      </div>
+    </div>
+  </section>
+
+  <!-- CLOSE -->
+  <section class="close" data-in aria-labelledby="close-h">
+    <div class="wrap">
+      <svg class="close__anvil" viewBox="150 250 680 500" aria-hidden="true">
+        <defs>
+          <linearGradient id="hot" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3c9"/><stop offset=".2" stop-color="#ffb347"/><stop offset=".42" stop-color="#ff6a1a"/><stop offset=".62" stop-color="#b8400f"/><stop offset="1" stop-color="#5a1f0a"/></linearGradient>
+          <linearGradient id="iron" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e0561a"/><stop offset=".3" stop-color="#7a2a0c"/><stop offset="1" stop-color="#3a160a"/></linearGradient>
+          <filter id="glow" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="10" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        </defs>
+        <g class="deck" filter="url(#glow)"><rect x="352" y="296" width="150" height="44" rx="22"/><rect x="526" y="296" width="96" height="44" rx="22"/><circle cx="668" cy="318" r="22"/></g>
+        <path fill="url(#hot)" stroke="#ffa04a" stroke-width="4" stroke-opacity=".85" d="M344 404 H770 a22 22 0 0 1 22 22 V470 a22 22 0 0 1 -22 22 H690 C664 492 650 512 646 540 L636 604 H388 L378 540 C374 512 360 492 334 492 C268 488 214 462 190 424 a12 12 0 0 1 10 -20 Z"/>
+        <rect x="322" y="628" width="380" height="84" rx="24" fill="url(#iron)" stroke="#ffa04a" stroke-width="4" stroke-opacity=".85"/>
+        <g>
+          <circle class="spark" cx="560" cy="398" r="5" style="--x:-60px;--y:-170px;--d:0"/><circle class="spark" cx="600" cy="400" r="4" style="--x:80px;--y:-150px;--d:.15"/>
+          <circle class="spark" cx="520" cy="402" r="4" style="--x:-120px;--y:-120px;--d:.3"/><circle class="spark" cx="640" cy="398" r="3" style="--x:140px;--y:-180px;--d:.45"/>
+          <circle class="spark" cx="480" cy="400" r="3" style="--x:-170px;--y:-90px;--d:.6"/><circle class="spark" cx="580" cy="396" r="3" style="--x:30px;--y:-210px;--d:.75"/>
+          <circle class="spark" cx="700" cy="402" r="3" style="--x:180px;--y:-110px;--d:.9"/><circle class="spark" cx="440" cy="402" r="3" style="--x:-200px;--y:-160px;--d:1.05"/>
+        </g>
+      </svg>
+      <h2 id="close-h">Strike while the <span class="molten">build is hot</span></h2>
+      <p class="lead">ForgeDeck 0.30.6 is free for macOS 26 or later, signed and notarized, from GitHub releases.</p>
+      <div class="btns">
+        <a class="btn btn--hot btn--xl" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck<svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <a class="btn btn--ghost btn--xl" href="guide.html">Read the start guide</a>
       </div>
     </div>
   </section>
 </main>
 
-<footer class="footer closing footer--dark ground-inverse" id="contact" aria-labelledby="close-h">
+<footer>
   <div class="wrap">
-    <div class="closing__cta close--type">
-      <div class="section-head">
-        <h2 id="close-h">Strike while the build is hot</h2>
-        <p>ForgeDeck 0.30.6 is free for macOS 26 or later, signed and notarized as a universal zip from GitHub releases. <a href="guide.html" style="color: var(--p-accent); text-decoration: underline;">Read the Startup &amp; Onboarding Guide →</a></p>
+    <div class="foot">
+      <div class="stack" style="gap:14px">
+        <a class="nav__logo" href="#top"><img src="img/icon.png" alt="" width="30" height="30">ForgeDeck</a>
+        <p>A Mac app for every product you run.</p>
       </div>
-      <a class="btn btn--primary btn--xl btn--wide" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+      <div><h3>Product</h3><ul><li><a href="#agents">ForgeMaster</a></li><li><a href="#plans">Feature plans</a></li><li><a href="#deploys">Deployments</a></li><li><a href="#remote">Remote Mac</a></li></ul></div>
+      <div><h3>Start</h3><ul><li><a href="https://github.com/rmclain/forgedeck/releases/latest">Download</a></li><li><a href="guide.html">Start guide</a></li><li><a href="#kits">Starter kits</a></li><li><a href="https://github.com/rmclain/forgedeck/blob/main/docs/USER_MANUAL.md">Manual</a></li></ul></div>
+      <div><h3>Project</h3><ul><li><a href="https://github.com/rmclain/forgedeck">Source</a></li><li><a href="https://github.com/rmclain/forgedeck/releases">Releases</a></li><li><a href="https://github.com/rmclain/forgedeck/issues">Issues</a></li><li><a href="#local">Privacy</a></li></ul></div>
     </div>
-    <div class="closing__links">
-      <div class="grid">
-        <div class="span-4 stack-4">
-          <a class="nav__logo" href="#top"><img src="img/icon.png" alt="" width="28" height="28">ForgeDeck</a>
-          <p class="footer__lede">A Mac app for every product you run.</p>
-        </div>
-        <div class="span-2 footer__col"><h3>Plans</h3><ul><li><a href="#plans">Feature plans</a></li><li><a href="#top-features">Features</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Deploys</h3><ul><li><a href="#deploys">Evidence</a></li><li><a href="#local">Privacy</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Kits</h3><ul><li><a href="#kits">Starter kits</a></li><li><a href="guide.html">Start Guide</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Questions</h3><ul><li><a href="#questions">Questions</a></li><li><a href="https://github.com/rmclain/forgedeck/issues">Issues</a></li></ul></div>
-      </div>
-      <div class="footer__legal">
-        <span>&copy; 2026 ForgeDeck</span>
-        <div class="socials"></div>
-        <span class="credits">Product names and logos are trademarks of their owners.</span>
-      </div>
-    </div>
+    <div class="foot__legal"><span>&copy; 2026 ForgeDeck</span><span>Screens show demo data. Product names and logos are trademarks of their owners.</span></div>
   </div>
 </footer>
-
-<nav class="actionbar" aria-label="Quick actions">
-  <a class="btn btn--primary" href="https://github.com/rmclain/forgedeck/releases/latest">Download ForgeDeck</a>
-</nav>
-
-<script src="assets/scrollcraft/scrollcraft.js" defer></script>
-<script src="assets/scrollcraft/forge.js" defer></script>
-<script type="module" src="assets/system.js"></script>
-<script type="module" src="assets/motion/motion.js"></script>
-<script type="module" src="assets/layout/layout.js"></script>
 </body>
 </html>
