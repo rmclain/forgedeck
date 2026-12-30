@@ -52,6 +52,9 @@ extension AppModel {
                 "terminals": .int(terminals.sessions.count),
             ]))
 
+        case FolderImport.ipcMethod:
+            return addProductFolder(p, source: source, from: from)
+
         // MARK: Terminals
 
         case "terminal.list":
@@ -997,5 +1000,50 @@ extension AppModel {
         return .failure(ReplyTargetError(description: running.isEmpty
             ? "\(product.name) has no running terminal."
             : "No terminal of \(product.name) is waiting on you. Run `\(Brand.cliName) terminal list \(product.slug)` and reply by id."))
+    }
+}
+
+// MARK: Add a product from away
+
+extension AppModel {
+    /// Adds one folder as a product, as Add Product › Local Folder does, when an agent or the command line asks.
+    func addProductFolder(_ p: [String: JSONValue], source: String, from: String) -> IPCResponse {
+        do {
+            let name = try FolderImport.label(p["name"]?.stringValue, what: "name")
+            let group = try FolderImport.label(p["group"]?.stringValue, what: "group")
+            let proposal = try FolderImport.plan(path: p["path"]?.stringValue ?? "", portfolio: portfolio, dataFolder: store.location.directory)
+            let isNew = proposal.action == .createProduct
+            guard let id = applyImport([proposal], group: group ?? "").first, product(id) != nil else {
+                return .failure("\(proposal.project.path) was not added.")
+            }
+            if isNew, let name {
+                let slug = Slug.unique(name, taken: Set(portfolio.products.filter { $0.id != id }.map(\.slug)))
+                update(id) { $0.name = name; $0.slug = slug }
+            }
+            guard let product = product(id) else { return .failure("\(proposal.project.path) was not added.") }
+            let message: String
+            let result: String
+            switch proposal.action {
+            case .refresh:
+                result = "already_added"
+                message = "\(product.name) already has \(proposal.project.path). Its details were read again."
+            case .addCheckout:
+                result = "added_folder"
+                message = "Added \(proposal.project.path) to \(product.name), which has the same repository."
+            case .createProduct, .partOf:
+                result = "added"
+                message = "Added \(product.name) (\(product.slug)) from \(proposal.project.path)."
+            }
+            record("product.add", product: product, detail: "kind=folder result=\(result) source=\(source)")
+            if result != "already_added" { overseerNote("\(message) Asked by \(from).", product: product) }
+            return .success(message, data: .object([
+                "result": .string(result), "message": .string(message), "slug": .string(product.slug), "name": .string(product.name),
+                "group": .string(product.group), "path": .string(proposal.project.path),
+            ]))
+        } catch let refused as FolderImport.Refused {
+            return .failure(refused.message)
+        } catch {
+            return .failure(error.localizedDescription)
+        }
     }
 }

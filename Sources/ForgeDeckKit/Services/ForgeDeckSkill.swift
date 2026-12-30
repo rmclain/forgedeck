@@ -26,13 +26,14 @@ public enum ForgeDeckSkill {
 
         # ForgeDeck
 
-        ForgeDeck tracks the products on this Mac. `\(tool)` is its command line. Every command below only reads, except `secret put`, \
-        which stores a value, and `secret run` and `exec`, which run one program with secrets. Read only what the task needs, when it needs it.
+        ForgeDeck tracks the products on this Mac. `\(tool)` is its command line. Every command below only reads, except `product add`, \
+        which adds a folder, `secret put`, which stores a value, and `secret run` and `exec`, which run one program with secrets. Read only what the task needs, when it needs it.
 
         ## 1. Find the product
 
         Run `\(tool) find <the person's words>` (a number from `\(tool) find` works too). Exit 0 names one product and its folder. \
         Exit 2 lists the products that fit: ask which one. Exit 1: nothing fits; show `\(tool) find` and ask. Never guess between two.
+        When the person asks to add a project folder to ForgeDeck, run `\(tool) product add <folder> [--name <name>] [--group <group>]`. It prints the product's slug.
         If the session is already on a product (the person used /product), the person means that one unless they name another.
 
         ## 2. Read what the task needs

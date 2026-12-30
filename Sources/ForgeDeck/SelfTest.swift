@@ -646,6 +646,22 @@ enum SelfTest {
               let plan = model.beginPlan("dark mode", issue: nil, in: product) else {
             return check("a product for the plan editing checks", false)
         }
+        // Add Product from away: a folder becomes a product once, with the name and group asked for.
+        let away = root.appending(path: "selftest-add-away")
+        try? FileManager.default.createDirectory(at: away, withIntermediateDirectories: true)
+        let addAway = IPCRequest(method: FolderImport.ipcMethod, params: ["path": .string(away.path), "name": .string("Selftest Added Away"), "group": .string("Selftest")])
+        let before = model.products.count
+        let added = model.dispatchIPC(addAway)
+        let addedProduct = added.data?["slug"]?.stringValue.flatMap { model.portfolio.product(slug: $0) }
+        check("a folder added from away is a product with its name, slug and group", added.ok && addedProduct?.name == "Selftest Added Away"
+              && addedProduct?.slug == "selftest-added-away" && addedProduct?.group == "Selftest" && addedProduct?.checkouts.count == 1, added.message ?? added.error ?? "")
+        let repeated = model.dispatchIPC(addAway)
+        check("adding the same folder again adds nothing", repeated.ok && repeated.data?["result"]?.stringValue == "already_added"
+              && model.products.count == before + 1, repeated.message ?? repeated.error ?? "")
+        let missing = model.dispatchIPC(IPCRequest(method: FolderImport.ipcMethod, params: ["path": .string(root.path + "/none")]))
+        check("a folder that is not there is refused", !missing.ok && model.products.count == before + 1, missing.error ?? "")
+        if let addedProduct { model.remove(addedProduct) }
+
         let planFile = folder.appending(path: FeaturePlans.relativePath)
         try? FileManager.default.createDirectory(at: planFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? Data(#"{"plan": "\#(plan.id.uuidString)", "title": "Dark mode", "steps": [{"id": "1", "title": "Variables"}, {"id": "2", "title": "Palette"}, {"id": "3", "title": "Switcher"}, {"id": "4", "title": "Docs"}]}"#.utf8).write(to: planFile)

@@ -348,6 +348,14 @@ public struct ForgeDeckMCPServer: Sendable {
                 "ids": .object(["type": .string("array"), "items": .object(["type": .string("string")]), "description": .string("Issue ID prefixes (for done/reopen/plan)")]),
              ], required: ["product", "action"]),
              readOnly: false),
+        tool(name: "add_product",
+             description: "Add a project folder on this Mac to ForgeDeck as a product, so it can have plans, agents, and memory. Only when the user asked to add it. Reads project metadata only and changes nothing in the folder. A folder already added keeps its product; one whose Git repository belongs to a product joins that product. Returns the slug to use with the other tools. ForgeDeck must be open.",
+             inputSchema: schema(properties: [
+                "path": prop("string", "Full path of the project's folder, starting with / or ~/"),
+                "name": prop("string", "Optional product name (default: the plugin, theme, repository, or folder name). Used only for a new product."),
+                "group": prop("string", "Optional sidebar group (default Products). Used only for a new product."),
+             ], required: ["path"]),
+             readOnly: false, idempotent: true),
         tool(name: "submit_plan",
              description: "Validate and submit a structured feature plan (JSON) to a product's Plans tab, ready for review.",
              inputSchema: schema(properties: [
@@ -736,6 +744,13 @@ public struct ForgeDeckMCPServer: Sendable {
             var params: [String: JSONValue] = ["product": .string(slug), "ids": .array(ids.map(JSONValue.string))]
             if action != "plan" { params["done"] = .bool(action == "done") }
             return toolFromIPC(callIPC(method, params: params))
+
+        case "add_product":
+            guard let path = args["path"]?.stringValue else { return toolError("Missing path") }
+            var params: [String: JSONValue] = ["path": .string(path)]
+            if let name = args["name"]?.stringValue { params["name"] = .string(name) }
+            if let group = args["group"]?.stringValue { params["group"] = .string(group) }
+            return toolFromIPC(callIPC(FolderImport.ipcMethod, params: params))
 
         case "submit_plan":
             guard let slug = args["product"]?.stringValue, let rawJSON = args["plan_json"]?.stringValue else {

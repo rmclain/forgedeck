@@ -48,7 +48,7 @@ public enum CLIExit {
 
 public struct CLI: Sendable {
     public static let version = "0.30.5"
-    public static let commands = ["list", "find", "status", "open", "doctor", "env", "run", "blueprint", "skills", "leads", "actions", "exec", "secret", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "terminal", "alerts", "attention", "reply", "git", "mcp", "releases", "audit", "refresh", "notes", "mcp-server", "remote", "help", "version"]
+    public static let commands = ["list", "find", "status", "open", "doctor", "env", "product", "run", "blueprint", "skills", "leads", "actions", "exec", "secret", "context", "pack", "agent", "links", "link", "memory", "issue", "plan", "ci", "usage", "agents", "request", "terminal", "alerts", "attention", "reply", "git", "mcp", "releases", "audit", "refresh", "notes", "mcp-server", "remote", "help", "version"]
 
     public var store: PortfolioStore
     public var io: CLIOutput
@@ -90,6 +90,7 @@ public struct CLI: Sendable {
       \(Brand.cliName) open <product> [--checkout <name>] [--terminal <name>] [--editor]
       \(Brand.cliName) doctor [--product <product>] [--ssh <host-alias>] [--json]
       \(Brand.cliName) env list <product> --environment <name> [--profile <name>] [--json]
+      \(Brand.cliName) product add <folder> [--name <name>] [--group <group>] [--json]  (add a project folder as a product; the app must be open)
       \(Brand.cliName) env check <product>        (checks .forgedeck/environments.json, changes nothing)
       \(Brand.cliName) run check <product>        (checks .forgedeck/run.json, changes nothing)
       \(Brand.cliName) blueprint check <product>  (checks .forgedeck/blueprint.json, changes nothing)
@@ -318,7 +319,7 @@ public struct CLI: Sendable {
             return CLIExit.ok
         }
         let args = Arguments(Array(arguments.dropFirst()),
-                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief", "lines", "hours", "limit", "skip", "focus", "note", "phase", "title", "detail", "on-limit", "offset", "answer", "timeout", "after", "before", "at", "to", "env"])
+                             valueFlags: ["product", "environment", "profile", "checkout", "terminal", "ssh", "agent", "site", "run", "model", "notes", "kind", "into", "from", "brief", "lines", "hours", "limit", "skip", "focus", "note", "phase", "title", "detail", "on-limit", "offset", "answer", "timeout", "after", "before", "at", "to", "env", "name", "group"])
         switch command {
         case "help", "--help", "-h":
             io.out(Self.help)
@@ -333,6 +334,7 @@ public struct CLI: Sendable {
         case "doctor": return await runDoctor(args)
         case "env": return env(args)
         case "run": return runCheck(args)
+        case "product": return productAdd(args)
         case "blueprint": return blueprintCheck(args)
         case "leads": return leads(args)
         case "skills": return skills(args)

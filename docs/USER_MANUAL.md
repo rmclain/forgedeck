@@ -53,6 +53,7 @@ Notes:
 - Add Product > GitHub Repository clones as you add: "Clone to this Mac" is on, and **Into** shows the folder (the last one you used, else your usual code folder) and the repository's local folder inside it. Press **Add Repository and Clone**. The clone uses your own Git sign-in and becomes the product's local folder. A folder that already exists is never overwritten. Turn the box off to add the repository only.
 - To clone a GitHub-only product later: Development tab > Repositories > "Clone…", then choose the parent folder.
 - To attach more folders to a product: Development tab > "Link Folder…".
+- From a terminal or an agent: `forgedeck product add <folder> [--name <name>] [--group <group>]`, or the MCP tool `add_product`. ForgeDeck must be open. It follows the same rules as the sheet, adds one folder at a time, and refuses your home folder, system folders, and a folder that holds other products. A paired Mac cannot use it.
 
 ## Start a new project
 

@@ -1199,6 +1199,24 @@ extension CLI {
 
     // MARK: refresh & notes
 
+    /// `product add <folder>`: the app checks the folder and adds it, as Add Product does.
+    func productAdd(_ args: Arguments) -> Int32 {
+        guard args.positional.first == "add", args.positional.count == 2 else {
+            io.err("usage: \(Brand.cliName) product add <folder> [--name <name>] [--group <group>] [--json]")
+            return CLIExit.usage
+        }
+        // A shell user may type a path relative to where they are; the app needs the full one.
+        let typed = args.positional[1]
+        let path = typed.hasPrefix("/") || typed.hasPrefix("~") ? typed
+            : URL(fileURLWithPath: typed, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)).standardizedFileURL.path
+        var params: [String: JSONValue] = ["path": .string(path)]
+        if let name = args.flags["name"] { params["name"] = .string(name) }
+        if let group = args.flags["group"] { params["group"] = .string(group) }
+        let source = args.flags["from"] == "remote" ? "remote" : "cli"
+        guard let response = requireApp(FolderImport.ipcMethod, params: params, source: source) else { return CLIExit.failure }
+        return printIPC(response, asJSON: args.switches.contains("json"))
+    }
+
     func refreshCommand(_ args: Arguments) -> Int32 {
         let source = args.flags["from"] == "remote" ? "remote" : "cli"
         var params: [String: JSONValue] = [:]
