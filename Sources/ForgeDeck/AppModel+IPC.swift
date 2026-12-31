@@ -24,6 +24,18 @@ extension AppModel {
         }
     }
 
+    /// Makes the socket again if its file was deleted, so the command line and MCP never need an app restart.
+    func restoreIPCServer() {
+        guard let ipcServer else { return }
+        do {
+            if try ipcServer.restoreIfMissing() { record("ipc.restore", detail: "socket file was missing") }
+        } catch {
+            record("ipc.restore", detail: "error=\(error.localizedDescription)", outcome: "failed")
+            // `start` closed the old listener, so begin again with a new server.
+            startIPCServer()
+        }
+    }
+
     func stopIPCServer() {
         ipcServer?.stop()
         ipcServer = nil

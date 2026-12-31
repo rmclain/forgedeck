@@ -539,6 +539,7 @@ final class AppModel {
 
     var saveTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var hasStarted = false
     private let monitor = NWPathMonitor()
 
     init(store: PortfolioStore = PortfolioStore()) {
@@ -559,7 +560,9 @@ final class AppModel {
     }
 
     func start() {
-        guard !Runtime.isAutomated else { return }
+        // The window calls this each time it appears; polling and the IPC server start once per launch.
+        guard !Runtime.isAutomated, !hasStarted else { return }
+        hasStarted = true
         Task.detached { MobileDevices.cached = await MobileDevices.detect() }
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
@@ -594,6 +597,7 @@ final class AppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
                 self?.now = .now
+                self?.restoreIPCServer()
             }
         }
     }

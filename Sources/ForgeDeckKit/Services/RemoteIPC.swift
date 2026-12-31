@@ -284,6 +284,26 @@ public final class IPCServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.forgedeck.ipc", qos: .userInitiated)
     private var serverFD: Int32 = -1
     private var source: DispatchSourceRead?
+    /// The socket file this server made. Another copy of the app can replace it at the same path (an update starts
+    /// the new copy before the old one quits), so only a file with this identity is ours to delete.
+    private var file: SocketFile?
+
+    struct SocketFile: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+
+        init?(path: String) {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return nil }
+            device = info.st_dev
+            inode = info.st_ino
+        }
+
+        static func remove(_ file: SocketFile?, at path: String) {
+            guard let file, SocketFile(path: path) == file else { return }
+            Darwin.unlink(path)
+        }
+    }
 
     public init(location: StoreLocation, handler: @escaping Handler) {
         self.path = RemoteIPC.socketPath(for: location)
@@ -325,16 +345,27 @@ public final class IPCServer: @unchecked Sendable {
         }
 
         serverFD = fd
+        let made = SocketFile(path: path)
+        file = made
         let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         src.setEventHandler { [weak self] in
             self?.acceptPending()
         }
         src.setCancelHandler { [path] in
             Darwin.close(fd)
-            Darwin.unlink(path)
+            SocketFile.remove(made, at: path)
         }
         source = src
         src.resume()
+    }
+
+    /// Listens again when the socket file is gone, since no client can reach the server without it. A file another
+    /// copy of the app put there is left alone. Returns true when it had to start again. Call it where `start` is called.
+    @discardableResult
+    public func restoreIfMissing() throws -> Bool {
+        guard source != nil, SocketFile(path: path) == nil else { return false }
+        try start()
+        return true
     }
 
     public func stop() {
@@ -345,7 +376,7 @@ public final class IPCServer: @unchecked Sendable {
         } else if serverFD >= 0 {
             Darwin.close(serverFD)
             serverFD = -1
-            Darwin.unlink(path)
+            SocketFile.remove(file, at: path)
         }
     }
 

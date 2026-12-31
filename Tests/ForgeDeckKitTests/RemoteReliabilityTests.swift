@@ -108,6 +108,55 @@ struct RemoteReliabilityTests {
         #expect(RemoteIPC.Failure.noResponse("x").message.contains("did not answer"))
     }
 
+    @Test("An old copy that stops after a new one starts leaves the new one's socket alone (an update relaunches this way)")
+    func overlappingServers() throws {
+        let loc = try location()
+        defer { try? FileManager.default.removeItem(at: loc.directory) }
+        let old = IPCServer(location: loc) { _ in .success("old") }
+        try old.start()
+        let new = IPCServer(location: loc) { _ in .success("new") }
+        try new.start()
+        defer { new.stop() }
+
+        old.stop()
+        Thread.sleep(forTimeInterval: 0.3) // the old listener closes on its own queue
+        #expect(try RemoteIPC.send(IPCRequest(method: "ping"), location: loc).get().message == "new")
+
+        // Starting the same server again is the same overlap inside one app.
+        try new.start()
+        Thread.sleep(forTimeInterval: 0.3)
+        #expect(try RemoteIPC.send(IPCRequest(method: "ping"), location: loc).get().message == "new")
+    }
+
+    @Test("A deleted socket file is made again, and another copy's file is left alone")
+    func restoresMissingSocket() throws {
+        let loc = try location()
+        defer { try? FileManager.default.removeItem(at: loc.directory) }
+        let path = RemoteIPC.socketPath(for: loc)
+        let server = IPCServer(location: loc) { _ in .success("first") }
+        try server.start()
+        defer { server.stop() }
+        #expect(try server.restoreIfMissing() == false)
+
+        unlink(path)
+        #expect(RemoteIPC.send(IPCRequest(method: "ping"), location: loc) == .failure(.notRunning))
+        #expect(try server.restoreIfMissing())
+        Thread.sleep(forTimeInterval: 0.3)
+        #expect(try RemoteIPC.send(IPCRequest(method: "ping"), location: loc).get().message == "first")
+
+        let other = IPCServer(location: loc) { _ in .success("second") }
+        try other.start()
+        #expect(try server.restoreIfMissing() == false)
+        #expect(try RemoteIPC.send(IPCRequest(method: "ping"), location: loc).get().message == "second")
+
+        // Stopping removes a server's own file, and a stopped server does not come back.
+        other.stop()
+        Thread.sleep(forTimeInterval: 0.3)
+        #expect(!FileManager.default.fileExists(atPath: path))
+        server.stop()
+        #expect(try server.restoreIfMissing() == false)
+    }
+
     // MARK: Terminal logs
 
     @Test("Terminal logs are written, found by id or product, read, and pruned")
