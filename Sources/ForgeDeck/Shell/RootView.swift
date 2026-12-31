@@ -390,6 +390,12 @@ struct ProductMenu: View {
         if !model.checkoutsNeedingLargeFiles(product).isEmpty {
             Button("Get Large Files") { model.getLargeFiles(product) }
         }
+        if model.canRunInSiteForge(product) {
+            Button("Run in SiteForge") { model.runInSiteForge(product) }
+        }
+        if let site = model.siteForgeSite(for: product) {
+            Button(site.isRunning ? "Open Local Site" : "Start Local Site") { site.isRunning ? model.openSite(product) : model.startSite(product) }
+        }
         if let repo = product.repositories.first, !product.isDemo {
             Button("Open on GitHub") { model.openLink(repo.webURL) }
         }

@@ -143,6 +143,14 @@ extension AppModel {
                 if product.hasLocal {
                     commands.append(PaletteCommand(id: "run-setup-\(product.id)", label: "Set Up Run with \(AgentCatalog.name(portfolio.agentProgram(for: product))) · \(product.name)",
                                                    group: "Play", icon: .play) { self.paletteOpen = false; self.setUpRun(product) })
+                    if canRunInSiteForge(product) {
+                        commands.append(PaletteCommand(id: "siteforge-run-\(product.id)", label: "Run in SiteForge · \(product.name)",
+                                                       group: "Play", icon: .globe) { self.paletteOpen = false; self.runInSiteForge(product) })
+                    }
+                    if let site = siteForgeSite(for: product) {
+                        commands.append(PaletteCommand(id: "siteforge-site-\(product.id)", label: "\(site.isRunning ? "Open" : "Start") Local Site · \(product.name)",
+                                                       group: "Play", icon: .globe) { self.paletteOpen = false; site.isRunning ? self.openSite(product) : self.startSite(product) })
+                    }
                     if !checkoutsNeedingLargeFiles(product).isEmpty {
                         commands.append(PaletteCommand(id: "large-files-\(product.id)", label: "Get Large Files (Git LFS) · \(product.name)",
                                                        group: "Git", icon: .download) { self.paletteOpen = false; self.getLargeFiles(product) })

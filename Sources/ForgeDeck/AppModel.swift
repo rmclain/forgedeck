@@ -475,6 +475,11 @@ final class AppModel {
     var doctorSteps: [String: [DoctorStep]] = [:]
     var dockerContainers: ConnectorResult<[DockerContainer]>?
     var dockerContext: String?
+    /// SiteForge's sites as `siteforge sites` lists them (no passwords), read on refresh. Empty when it is not installed.
+    var siteForgeSites: [SiteForgeSite] = []
+    var siteForgeInstalled = false
+    /// Products whose folder SiteForge is setting up or starting.
+    var siteForgeBusy: Set<UUID> = []
     var sshProbeOutput: [String: SSHProbeResult] = [:]
     var revealed: [UUID: String] = [:]
     var now = Date.now
@@ -852,6 +857,7 @@ final class AppModel {
         await withTaskGroup(of: Void.self) { group in
             for product in targets { group.addTask { await self.refresh(product, announce: false) } }
         }
+        await refreshSiteForge()
         lastRefresh = .now
         now = .now
         // Code scans are slower than config reads: only when someone asks, not on every poll.
@@ -864,7 +870,7 @@ final class AppModel {
     /// Cmd-R: refresh what the current page shows.
     func refreshCurrentPage() {
         Task {
-            if let product = currentProduct { refreshMCP(only: product); await refresh(product) } else { await refreshAll() }
+            if let product = currentProduct { refreshMCP(only: product); await refresh(product); await refreshSiteForge() } else { await refreshAll() }
             if route == .infrastructure { await refreshDocker() }
         }
     }

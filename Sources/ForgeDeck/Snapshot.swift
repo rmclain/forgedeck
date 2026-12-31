@@ -258,6 +258,23 @@ enum Snapshot {
                 model.selectedGitHubIssues = []
             })
         }
+        // A product with a short overview, so the Local Site card shows without scrolling
+        if let site = model.products.first(where: { $0.slug == "ledgerly" && $0.primaryCheckout != nil }) ?? model.products.first(where: { $0.primaryCheckout != nil && $0.slug != "lumen" }) {
+            shots.append(Shot(name: "product-overview-siteforge") { model in
+                model.route = .product(site.id)
+                model.productTab = .overview
+                model.siteForgeInstalled = true
+                let folder = site.primaryCheckout?.path ?? "/Users/demo/Projects/site"
+                model.siteForgeSites = [SiteForgeSite(id: site.slug, name: site.name, url: "https://\(site.slug).localhost", status: "running",
+                                                      stack: "node", codeFolder: folder, linked: folder)]
+            })
+            shots.append(Shot(name: "product-overview-siteforge-offer") { model in
+                model.route = .product(site.id)
+                model.productTab = .overview
+                model.siteForgeInstalled = true
+                model.siteForgeSites = []
+            })
+        }
         if let beacon = model.products.first(where: { $0.slug == "beacon" }) {
             shots.append(Shot(name: "product-install-links") { model in
                 // A WordPress plugin linked into a Local site that is stopped. Real folders in the data folder, not demo

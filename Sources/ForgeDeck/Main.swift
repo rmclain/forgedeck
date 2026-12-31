@@ -177,6 +177,10 @@ struct AppCommands: Commands {
                 .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(model.currentProduct == nil)
             Button("Get Large Files") { if let product = model.currentProduct { model.getLargeFiles(product) } }
                 .disabled(model.currentProduct.map { model.checkoutsNeedingLargeFiles($0).isEmpty } ?? true)
+            Button("Run in SiteForge") { if let product = model.currentProduct { model.runInSiteForge(product) } }
+                .disabled(model.currentProduct.map { !model.canRunInSiteForge($0) } ?? true)
+            Button("Open Local Site") { if let product = model.currentProduct { model.openSite(product) } }
+                .disabled(model.currentProduct.map { model.siteForgeSite(for: $0)?.isRunning != true } ?? true)
         }
         CommandGroup(after: .toolbar) {
             Button("Command Palette…") { model.paletteOpen.toggle() }.keyboardShortcut("k")

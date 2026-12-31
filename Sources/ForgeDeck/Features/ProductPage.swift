@@ -333,6 +333,7 @@ struct ProductOverviewTab: View {
             if !model.runProposals(product).isEmpty { ProposedRunCard(product: product) }
             if !model.releaseState(product).isEmpty { ReleasesCard(product: product) }
             if !model.mcpInfo(product).isEmpty { MCPCard(product: product) }
+            if model.siteForgeSite(for: product) != nil || model.canRunInSiteForge(product) { SiteForgeCard(product: product) }
             if product.hasLocal, !product.isDemo { ProductToolsCard(product: product) }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: Space.lg) {

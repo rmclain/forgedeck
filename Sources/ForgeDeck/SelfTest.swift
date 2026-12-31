@@ -181,6 +181,7 @@ enum SelfTest {
             await agentChoiceChecks(model: model)
             await remoteMacChecks(model: model)
             await groupAgentChecks(model: model)
+            await siteForgeChecks(model: model)
             // Reviews start another agent; the self-test starts none (a test run skips them anyway).
             model.overseerSettings.reviewTasks = false
             await planChecks(model: model)
@@ -1816,6 +1817,53 @@ enum SelfTest {
 
         for product in model.products where product.checkouts.contains(where: { $0.path.hasPrefix(root.path) }) { model.remove(product) }
         check("the self-test projects are removed", model.products.count == before)
+    }
+
+    /// SiteForge with a stand-in for its command line: a script that answers as `siteforge` does.
+    private static func siteForgeChecks(model: AppModel) async {
+        let root = FileManager.default.temporaryDirectory.appending(path: "forgedeck-selftest-siteforge-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appending(path: "shop")
+        let script = root.appending(path: "siteforge")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let site = #"{"site_id":"shop","name":"Shop","url":"https://shop.localhost","status":"stopped","stack":"node","code_folder":"\#(folder.path)","linked":"\#(folder.path)","repo":""}"#
+            try """
+            #!/bin/sh
+            case "$1" in
+              sites) printf '[%s]' '\(site)' ;;
+              link-folder) printf '{"ok":true,"site":%s,"message":"Made %s"}' '\(site)' "${3#name=}" ;;
+              start) printf '{"ok":true,"message":"Started"}' ;;
+              *) printf '{"sites":[{"db_password":"selftest-db-password"}]}' ;;
+            esac
+            """.write(to: script, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        } catch {
+            return check("the SiteForge stand-in is written", false, String(describing: error))
+        }
+        let client = SiteForgeClient(executable: script)
+        var product = Product(name: "Shop")
+        var checkout = LocalCheckout()
+        checkout.name = "shop"
+        checkout.path = folder.path
+        product.checkouts = [checkout]
+
+        model.siteForgeInstalled = true
+        model.siteForgeSites = []
+        check("a product with a folder can be run in SiteForge", model.canRunInSiteForge(product))
+        let made = (try? await client.link(folder: folder.path, name: product.name)) ?? SiteForge.Answer(ok: false, message: "threw")
+        check("Run in SiteForge links the folder by name", made.ok && made.message == "Made Shop" && made.site?.linked == folder.path, made.message)
+        model.siteForgeSites = ((try? await client.sites()) ?? nil) ?? []
+        check("the product shows the site that runs its folder", model.siteForgeSite(for: product)?.id == "shop" && !model.canRunInSiteForge(product))
+        let started = (try? await client.start("shop")) ?? SiteForge.Answer(ok: false, message: "threw")
+        check("Start waits for SiteForge's answer", started.ok && started.message == "Started")
+        // A SiteForge without `sites` prints its state with passwords: nothing of it is kept
+        let state = (try? await SystemProcessRunner().run(ProcessRequest(executable: script, arguments: ["state"])))?.stdout ?? ""
+        check("an older SiteForge's state is never read as sites", state.contains("db_password") && SiteForge.decodeSites(state) == nil
+              && !SiteForge.decodeAnswer(state, exitCode: 0).message.contains("selftest-db-password"))
+        model.siteForgeSites = []
+        model.siteForgeInstalled = false
+        check("without SiteForge nothing is offered", !model.canRunInSiteForge(product))
     }
 
     private static func wait(_ seconds: Double, until condition: () -> Bool) async -> Bool {
