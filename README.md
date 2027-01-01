@@ -16,7 +16,7 @@ Everything stays on your Mac. There is no account, no server, and no telemetry. 
 
 - **Products, grouped your way.** Add a folder, a GitHub repository, an SSH host, or just a name. Rename products and groups, and drag products between groups.
 - **An evidence chain for every product.** Local → GitHub → Staging → Production, each marked Verified, Reported, Stale, or Unknown. Production is never guessed from a green build or a `main` branch.
-- **One click to work.** Open the checkout in a built-in terminal, your editor (Cursor, VS Code, Zed, Xcode, each in its own window), or an AI coding agent (Claude Code, Codex, Gemini, OpenCode, and others).
+- **One click to work.** Open the checkout in a built-in terminal, your editor (Cursor, VS Code, Zed, Xcode, each in its own window), or an AI coding agent (Claude Code, Codex, Gemini, OpenCode, Antigravity, and Grok).
 - **Play.** Launch what a product builds: run a mobile app on the simulator, start a desktop app, start a dev server and open the page, or open a local WordPress site's admin.
 - **Context for agents.** Link related repositories and ForgeDeck writes a compact repo map an agent reads before it starts, so it spends fewer tokens getting oriented.
 - **CI failures, ready to fix.** Fetch the failing GitHub Actions log, trimmed to the error, with a fix prompt you can hand to an agent.

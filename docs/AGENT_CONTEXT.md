@@ -63,7 +63,7 @@ with `graphify query`. A graph answers structural questions more cheaply than re
 ## Agents
 
 Choose the agent and its model in Settings > Launching. A model left on Default uses the agent's
-own setting. Antigravity's list comes from `agy models`; Claude Code offers opus, sonnet, and
+own setting. Antigravity's list comes from `agy models` and Grok's from `grok models`; Claude Code offers opus, sonnet, and
 haiku; any other name can be typed. `forgedeck agent <product> --agent <name> --model <model>`
 overrides both for one run. The catalog is `Sources/ForgeDeckKit/Services/AgentLaunch.swift`.
 
@@ -74,6 +74,7 @@ overrides both for one run. The catalog is `Sources/ForgeDeckKit/Services/AgentL
 | OpenCode (`opencode`) | none | `--prompt`, then the folder | `--model` |
 | Gemini CLI (`gemini`) | `--include-directories` | `--prompt-interactive` | `--model` |
 | Antigravity (`agy`) | `--add-dir` | `--prompt-interactive` | `--model` |
+| Grok CLI (`grok`) | `--add-dir` | positional; the CONTEXT.md pointer goes in `--rules` | `--model` |
 
 Agents without a system-prompt flag get the pointer at the start of their first message. On
 2026-11-15, agy accepted `--add-dir` and `--model gemini-3.8-flash-low` and answered a one-line

@@ -406,7 +406,9 @@ Detected packages are only suggestions. Nothing is looked up until you track it,
 
 Link related products under Development > Agent context, then start your agent from there or with `forgedeck agent <product>`. See [AGENT_CONTEXT.md](AGENT_CONTEXT.md) for what the agent receives and what it costs.
 
-**Each product can start its own agent and model.** The Agent row under Development > Agent context picks one (Claude Code, Codex, OpenCode, Gemini CLI, or Antigravity) and a model for it. "Settings" follows the agent and model in Settings; a model chosen for one agent never goes to another. Open with, Set Up Run, Suggest Skills, plans, issues, CI fixes, and `forgedeck agent` all use the product's choice.
+**Each product can start its own agent and model.** The Agent row under Development > Agent context picks one (Claude Code, Codex, OpenCode, Gemini CLI, Antigravity, or Grok CLI) and a model for it. "Settings" follows the agent and model in Settings; a model chosen for one agent never goes to another. Open with, Set Up Run, Suggest Skills, plans, issues, CI fixes, and `forgedeck agent` all use the product's choice.
+
+**Install an agent from Settings.** Settings › Launching › Agents on this Mac lists every agent, and where it is installed. **Install** on a missing one (Claude Code, Codex, Antigravity, or Grok CLI) downloads the vendor's own script and runs it in a terminal in ForgeDeck, where you can read its output and answer its questions. OpenCode and Gemini CLI link to their pages. The palette has the same commands, like "Install Grok CLI". Start the agent once afterwards to sign in.
 
 In the in-app terminal, the agent starts under a short header that shows the context file, the related products, and where the pointer went (Claude Code gets it in its system prompt, which is otherwise invisible).
 

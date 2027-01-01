@@ -33,7 +33,7 @@ public struct OverseerSettings: Codable, Hashable, Sendable {
 
     public var onLimit = OnLimit.switchAgent.rawValue
     /// Agents to hand a task to, first choice first. Only installed ones are used.
-    public var failoverOrder = ["claude", "codex", "agy", "gemini", "opencode"]
+    public var failoverOrder = ["claude", "codex", "agy", "grok", "gemini", "opencode"]
     /// An agent is picked only when every window it reports has at least this share left.
     public var minimumLeft = 20.0
     /// How many times one task may move to another agent before ForgeDeck leaves it to the person.
@@ -319,6 +319,8 @@ public enum SessionWatch {
         let names = [foreground, (executable as NSString).lastPathComponent].compactMap { $0?.lowercased() }
         for name in names {
             if let spec = AgentCatalog.all.first(where: { $0.program == name }) { return spec.program }
+            // `grok` is a link to a versioned binary, and macOS reports the binary's name: agent-host-2.0.31-macos-aarch64.
+            if name.hasPrefix("agent-host-") { return "grok" }
         }
         return nil
     }
@@ -346,6 +348,7 @@ public enum AgentHeadroom {
         case "Codex": "codex"
         case AgyLimitCheck.toolName: "agy"
         case "OpenCode": "opencode"
+        case GrokLimitCheck.toolName: "grok"
         default: nil
         }
     }

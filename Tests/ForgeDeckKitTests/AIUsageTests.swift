@@ -123,7 +123,7 @@ import Testing
     }
 
     func codexLine(_ time: String, used5h: Double, resets5h: Date, usedWeek: Double, resetsWeek: Date, input: Int) -> String {
-        #"{"timestamp":"\#(time)","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{},"last_token_usage":{"input_tokens":\#(input),"cached_input_tokens":\#(input / 2),"cache_write_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":5,"total_tokens":\#(input + 15)}},"rate_limits":{"limit_id":"codex","primary":{"used_percent":\#(used5h),"window_minutes":300,"resets_at":\#(Int(resets5h.timeIntervalSince1970))},"secondary":{"used_percent":\#(usedWeek),"window_minutes":10080,"resets_at":\#(Int(resetsWeek.timeIntervalSince1970))},"plan_type":"plus"}}}"#
+        #"{"timestamp":"\#(time)","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{},"last_token_usage":{"input_tokens":\#(input),"cached_input_tokens":\#(input / 2),"cache_write_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":5,"total_tokens":\#(input + 10)}},"rate_limits":{"limit_id":"codex","primary":{"used_percent":\#(used5h),"window_minutes":300,"resets_at":\#(Int(resets5h.timeIntervalSince1970))},"secondary":{"used_percent":\#(usedWeek),"window_minutes":10080,"resets_at":\#(Int(resetsWeek.timeIntervalSince1970))},"plan_type":"plus"}}}"#
     }
 
     @Test func codexLimitsAreTheNewestReportAndAPassedResetShowsAsReset() throws {
@@ -147,8 +147,91 @@ import Testing
         #expect(weekly.hasReset(now: now))
         #expect(weekly.remainingPercent(now: now) == nil)
         #expect(usage.today.cacheRead == 1_500)
-        #expect(usage.today.output == 30)
+        #expect(usage.today.output == 20, "output already includes reasoning")
         #expect(usage.byModel.first?.model == "gpt-6")
+    }
+
+    /// The answer `codex app-server` 0.179 gave on 2027-01-01, with a second limit added and the account changed.
+    static let codexAnswer = #"""
+    {"id":"initialize","result":{"userAgent":"forgedeck/0.179.0"}}
+    {"method":"skills/changed","params":{}}
+    {"id":"limits","result":{"rateLimits":{"limitId":"codex","limitName":null,"primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":1798835449},"secondary":{"usedPercent":4,"windowDurationMins":10080,"resetsAt":1799373405},"planType":"plus"},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":1798835449}},"spark":{"limitId":"spark","limitName":"Spark","primary":{"usedPercent":50,"windowDurationMins":10080,"resetsAt":1799373405},"secondary":null}},"accountId":"ACCOUNT-MARKER"}}
+    """#
+
+    @Test func codexIsAskedForItsLimitsWithoutStartingAThread() throws {
+        let request = CodexLimitCheck.request(codex: URL(fileURLWithPath: "/bin/codex"))
+        #expect(request.arguments == ["app-server"] && request.holdStdinUntil == #""id":"limits""#)
+        #expect(!String(decoding: CodexLimitCheck.input, as: UTF8.self).contains("thread"))
+        let answer = try #require(CodexLimitCheck.parse(Self.codexAnswer, observed: now))
+        #expect(answer.plan == "Plus")
+        #expect(answer.windows.map(\.name) == ["5-hour window", "Weekly window", "Spark · Weekly"])
+        #expect(answer.windows.map(\.usedPercent) == [12, 4, 50])
+        #expect(answer.windows[1].resetsAt == Date(timeIntervalSince1970: 1_799_373_405))
+        #expect(!String(describing: answer).contains("ACCOUNT-MARKER"))
+        #expect(CodexLimitCheck.parse(#"{"id":"limits","error":{"code":-32600,"message":"not signed in"}}"#, observed: now) == nil)
+    }
+
+    @Test func aCodexCheckReplacesOldLogsButNotNewerOnes() throws {
+        let root = try makeTempDir("codex checked")
+        defer { removeTemp(root) }
+        let line = codexLine("2026-11-15T15:00:00.000Z", used5h: 61, resets5h: now.addingTimeInterval(1_800), usedWeek: 22, resetsWeek: now.addingTimeInterval(9_000), input: 2_000)
+        // A later limit for one model is not the plan's limit.
+        let other = codexLine("2026-11-15T15:10:00.000Z", used5h: 99, resets5h: now, usedWeek: 99, resetsWeek: now, input: 2).replacingOccurrences(of: #""limit_id":"codex""#, with: #""limit_id":"spark""#)
+        try write(line + "\n" + other + "\n", to: root.appending(path: "rollout.jsonl"))
+        let logged = ISO8601DateFormatter().date(from: "2026-11-15T15:00:00Z")!
+        var answer = try #require(CodexLimitCheck.parse(Self.codexAnswer, observed: logged.addingTimeInterval(60)))
+        let fresh = try #require(AIUsageReader.codex(sessions: root, checked: answer, now: now, calendar: utc))
+        #expect(fresh.windows.first?.usedPercent == 12 && fresh.today.total > 0)
+        answer.observedAt = logged.addingTimeInterval(-60)
+        #expect(AIUsageReader.codex(sessions: root, checked: answer, now: now, calendar: utc)?.windows.first?.usedPercent == 61)
+        // Codex just installed: no logs yet, and its limits still show.
+        let empty = try #require(AIUsageReader.codex(sessions: root.appending(path: "none"), checked: answer, now: now, calendar: utc))
+        #expect(empty.windows.count == 3 && empty.source == .reportedByTool && empty.daily.count == 7)
+    }
+
+    @Test func grokReportsItsPlanLimit() throws {
+        let text = #"{"status":"ok","plan":"Pro","period":"weekly","usedPercent":42.5,"resetsAt":"2026-11-20T00:00:00Z","payAsYouGo":{"mode":"limited","usedCents":250,"limitCents":1000},"partialFailure":null}"#
+        let answer = try #require(GrokLimitCheck.parse(text, observed: now))
+        let tool = GrokLimitCheck.tool(answer)
+        #expect(tool.plan == "Pro" && tool.windows.map(\.name) == ["Weekly window"] && tool.windows.first?.usedPercent == 42.5)
+        #expect(tool.note.contains("$2.50 of $10.00") && !tool.countsTokens)
+        #expect(AgentHeadroom.left("grok", usage: [tool], now: now) == 57.5)
+        let monthly = GrokLimitCheck.parse(text.replacingOccurrences(of: "weekly", with: "monthly"), observed: now)
+        #expect(monthly?.windows.first?.name == "Monthly window" && monthly?.windows.first?.windowMinutes == 43_200)
+    }
+
+    @Test func grokWithoutAPlanLimitSaysWhy() {
+        for (status, words) in [("modelEndpoint", "own model endpoint"), ("apiKey", "API key"), ("managedByTeam", "your team"), ("noBillingData", "No usage")] {
+            let answer = GrokLimitCheck.parse(#"{"status":"\#(status)"}"#, observed: now)
+            #expect(answer?.status?.contains(words) == true && answer?.windows.isEmpty == true)
+            #expect(answer.map { AgentHeadroom.left("grok", usage: [GrokLimitCheck.tool($0)], now: now) } == .some(nil))
+        }
+        #expect(GrokLimitCheck.parse(#"{"status":"ok","plan":null,"period":null,"usedPercent":null,"resetsAt":null}"#, observed: now)?.status == "Limit not known")
+        #expect(GrokLimitCheck.parse("Not signed in", observed: now) == nil)
+    }
+
+    @Test func theShortLineIsTheTightestLimitThatStillApplies() {
+        func window(_ name: String, _ used: Double, _ reset: TimeInterval) -> UsageWindow {
+            UsageWindow(name: name, usedPercent: used, windowMinutes: 300, resetsAt: now.addingTimeInterval(reset), observedAt: now)
+        }
+        var tool = ToolUsage(tool: "Codex", source: .reportedByTool, windows: [window("old", 99, -60), window("a", 20, 600), window("b", 70, 600)], note: "")
+        #expect(tool.summary(now: now).window?.name == "b" && tool.summary(now: now).left == 30)
+        tool.windows = [window("old", 99, -60)]
+        #expect(tool.summary(now: now).left == 100)
+        tool.windows = []
+        #expect(tool.summary(now: now).left == nil && tool.summary(now: now).text == "Not used today")
+        tool.today = TokenCounts(input: 1_000, output: 500)
+        #expect(tool.summary(now: now).text == "1.5k tokens today")
+        tool.status = "Uses an API key"
+        #expect(tool.summary(now: now).text == "Uses an API key")
+    }
+
+    @Test func aRemovedToolWithOnlyOldLogsIsNotShown() {
+        var tool = ToolUsage(tool: "OpenCode", source: .countedFromLogs, daily: [0, 0, 0, 0, 0, 0, 0], note: "")
+        #expect(!AIUsageReader.isCurrent(tool) { _ in false })
+        #expect(AIUsageReader.isCurrent(tool) { $0 == "opencode" })
+        tool.daily[3] = 12
+        #expect(AIUsageReader.isCurrent(tool) { _ in false })
     }
 
     @Test func openCodeIsReadFromItsDatabaseWithoutTouchingText() throws {

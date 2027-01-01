@@ -13,18 +13,22 @@ public struct ProcessRequest: Sendable {
     public var stdin: Data?
     /// A file read as stdin instead of `stdin`, streamed so a large file never sits in memory.
     public var stdinFile: URL?
+    /// Keeps stdin open until stdout contains this text, then closes it. For a program that answers over stdin and
+    /// stdout and quits as soon as its input ends. nil closes stdin right after `stdin` is written.
+    public var holdStdinUntil: String?
     /// Output past this many bytes is dropped and `truncated` is set.
     public var maxOutputBytes: Int
 
     public init(executable: URL, arguments: [String] = [], workingDirectory: URL? = nil,
                 environment: [String: String]? = nil, timeout: TimeInterval = 30, stdin: Data? = nil,
-                maxOutputBytes: Int = 1_000_000) {
+                holdStdinUntil: String? = nil, maxOutputBytes: Int = 1_000_000) {
         self.executable = executable
         self.arguments = arguments
         self.workingDirectory = workingDirectory
         self.environment = environment
         self.timeout = timeout
         self.stdin = stdin
+        self.holdStdinUntil = holdStdinUntil
         self.maxOutputBytes = maxOutputBytes
     }
 }
@@ -89,7 +93,11 @@ public struct SystemProcessRunner: ProcessRunning {
         let box = OutputBox(limit: request.maxOutputBytes)
         // Never `availableData` here: it raises an Objective-C exception (a crash) when the read fails, and the
         // termination handler switches the pipe to non-blocking while a callback may still be queued.
-        out.fileHandleForReading.readabilityHandler = { handle in box.append(Self.readChunk(handle), stream: .out) }
+        let marker = input == nil ? nil : request.holdStdinUntil.map { Data($0.utf8) }
+        out.fileHandleForReading.readabilityHandler = { handle in
+            box.append(Self.readChunk(handle), stream: .out)
+            if let marker, box.firstSighting(of: marker) { try? input?.fileHandleForWriting.close() }
+        }
         err.fileHandleForReading.readabilityHandler = { handle in box.append(Self.readChunk(handle), stream: .err) }
 
         return try await withTaskCancellationHandler {
@@ -117,7 +125,7 @@ public struct SystemProcessRunner: ProcessRunning {
                     try process.run()
                     if let input, let data = request.stdin {
                         input.fileHandleForWriting.write(data)
-                        try? input.fileHandleForWriting.close()
+                        if marker == nil { try? input.fileHandleForWriting.close() }
                     }
                 } catch {
                     timer.cancel()
@@ -168,6 +176,7 @@ private final class OutputBox: @unchecked Sendable {
     private var err = Data()
     private var truncated = false
     private var timedOut = false
+    private var markerSeen = false
 
     init(limit: Int) { self.limit = limit }
 
@@ -179,6 +188,15 @@ private final class OutputBox: @unchecked Sendable {
             if data.count > room { truncated = true }
             let slice = data.prefix(room)
             if stream == .out { out.append(slice) } else { err.append(slice) }
+        }
+    }
+
+    /// True once, the first time stdout contains the marker.
+    func firstSighting(of marker: Data) -> Bool {
+        lock.withLock {
+            guard !markerSeen, out.range(of: marker) != nil else { return false }
+            markerSeen = true
+            return true
         }
     }
 
@@ -202,7 +220,7 @@ public enum ExecutableLocator {
             return FileManager.default.isExecutableFile(atPath: name) ? URL(fileURLWithPath: name) : nil
         }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        var paths = extraPaths + searchPaths + ["\(home)/.local/bin", "\(home)/bin"]
+        var paths = extraPaths + searchPaths + ["\(home)/.local/bin", "\(home)/bin", "\(home)/.grok/bin"]
         paths += (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         var seen = Set<String>()
         for dir in paths where seen.insert(dir).inserted {

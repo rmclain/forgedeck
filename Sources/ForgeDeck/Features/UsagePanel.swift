@@ -2,7 +2,7 @@ import ForgeDeckKit
 import SwiftUI
 
 extension AppModel {
-    /// Reads usage off the main thread. Claude Code's limits are checked at most every 5 minutes, or now when
+    /// Reads usage off the main thread. Each tool is asked for its limits at most every 5 minutes, or now when
     /// `checkLimits` is set (the refresh button). Snapshot runs use fixed sample numbers instead of this Mac's logs.
     func refreshUsage(checkLimits: Bool = false) {
         guard !usageLoading else { return }
@@ -12,17 +12,26 @@ extension AppModel {
             return
         }
         usageLoading = true
-        let checkClaude = checkLimits || claudeLimitsCheckedAt.map { Date.now.timeIntervalSince($0) >= ClaudeLimitCheck.interval } ?? true
-        let checkAgy = checkLimits || agyLimitsCheckedAt.map { Date.now.timeIntervalSince($0) >= AgyLimitCheck.interval } ?? true
+        func due(_ last: Date?, _ interval: TimeInterval) -> Bool { checkLimits || last.map { Date.now.timeIntervalSince($0) >= interval } ?? true }
+        let checkClaude = due(claudeLimitsCheckedAt, ClaudeLimitCheck.interval), checkCodex = due(codexLimitsCheckedAt, CodexLimitCheck.interval)
+        let checkAgy = due(agyLimitsCheckedAt, AgyLimitCheck.interval), checkGrok = due(grokLimitsCheckedAt, GrokLimitCheck.interval)
         Task {
             if checkClaude { claudeLimitsCheckedAt = .now }
+            if checkCodex { codexLimitsCheckedAt = .now }
             if checkAgy { agyLimitsCheckedAt = .now }
+            if checkGrok { grokLimitsCheckedAt = .now }
             async let claude = checkClaude ? ClaudeLimitCheck.check() : nil
+            async let codex = checkCodex ? CodexLimitCheck.check() : nil
             async let agy = checkAgy ? AgyLimitCheck.check() : nil
+            async let grok = checkGrok ? GrokLimitCheck.check() : nil
             if let fresh = await claude { claudeLimits = fresh }
+            if let fresh = await codex { codexLimits = fresh }
             if let fresh = await agy { agyLimits = fresh }
-            let checked = claudeLimits, agyChecked = agyLimits
-            let found = await Task.detached(priority: .utility) { AIUsageReader.all(claudeChecked: checked, agyChecked: agyChecked) }.value
+            if let fresh = await grok { grokLimits = fresh }
+            let checked = claudeLimits, codexChecked = codexLimits, agyChecked = agyLimits, grokChecked = grokLimits
+            let found = await Task.detached(priority: .utility) {
+                AIUsageReader.all(claudeChecked: checked, codexChecked: codexChecked, agyChecked: agyChecked, grokChecked: grokChecked)
+            }.value
             usage = found
             usageUpdatedAt = .now
             usageLoading = false
@@ -33,6 +42,12 @@ extension AppModel {
         usagePanelVisible.toggle()
         if !Runtime.isAutomated { UserDefaults.standard.set(usagePanelVisible, forKey: "usage.panel") }
         if usagePanelVisible { refreshUsage() }
+    }
+
+    /// Opens or closes one tool's details in the usage panel, and remembers it.
+    func toggleUsageDetails(_ tool: String) {
+        if usageExpanded.remove(tool) == nil { usageExpanded.insert(tool) }
+        if !Runtime.isAutomated { UserDefaults.standard.set(usageExpanded.sorted(), forKey: "usage.expanded") }
     }
 }
 
@@ -54,20 +69,19 @@ struct UsagePanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.md) {
                     if model.usage.isEmpty && !model.usageLoading {
-                        EmptyState(icon: .chart, title: "No AI tools found", message: "Claude Code, Codex, and OpenCode keep usage logs on this Mac, and agy reports its limits. None were found.", compact: true)
+                        EmptyState(icon: .chart, title: "No AI tools found", message: "Claude Code, Codex, and OpenCode keep usage logs on this Mac, and agy and Grok report their limits. None were found.", compact: true)
                     }
                     ForEach(model.usage.flatMap { tool in tool.expiring(now: model.now).map { (tool.tool, $0) } }, id: \.1.id) { tool, window in
                         ExpiringUsageNote(tool: tool, window: window)
                     }
                     ForEach(model.usage) { tool in UsageCard(tool: tool) }
-                    let quiet = AgentCatalog.installed().filter { spec in
-                        spec.program == "gemini" || (spec.program == "agy" && !model.usageLoading && !model.usage.contains { $0.tool == AgyLimitCheck.toolName })
-                    }.map(\.name)
-                    if !quiet.isEmpty, !Runtime.isSnapshot {
-                        Text("\(quiet.joined(separator: " and ")) \(quiet.count == 1 ? "is" : "are") installed but reported no usage on this Mac, so \(quiet.count == 1 ? "it is" : "they are") not shown.")
+                    let shown = Set(model.usage.compactMap { AgentHeadroom.program(forTool: $0.tool) })
+                    let quiet = AgentCatalog.installed().filter { !shown.contains($0.program) }.map(\.name)
+                    if !quiet.isEmpty, model.usageUpdatedAt != nil, !Runtime.isSnapshot {
+                        Text("\(quiet.formatted(.list(type: .and))) \(quiet.count == 1 ? "is" : "are") installed but reported no usage on this Mac, so \(quiet.count == 1 ? "it is" : "they are") not shown.")
                             .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
                     }
-                    Text("Read from the files these tools keep on this Mac: token counts and limits only, never message text. Claude's and agy's limits come from each tool checking your account, as /usage does. Updated every 5 minutes while open\(model.usageUpdatedAt.map { ", last \(RelativeTime.short($0, now: max(model.now, $0)))" } ?? "").")
+                    Text("Read from the files these tools keep on this Mac: token counts and limits only, never message text. Limits come from each tool checking your account, as its /usage does. Updated every 5 minutes while open\(model.usageUpdatedAt.map { ", last \(RelativeTime.short($0, now: max(model.now, $0)))" } ?? "").")
                         .kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(Space.md)
@@ -89,25 +103,63 @@ struct UsagePanel: View {
 
 struct UsageCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let tool: ToolUsage
 
-    private var icon: KitIcon { tool.tool == "Codex" ? .code : tool.tool == "OpenCode" ? .terminal : tool.tool == AgyLimitCheck.toolName ? .bolt : .sparkle }
+    private var icon: KitIcon { tool.tool == "Codex" ? .code : tool.tool == "OpenCode" ? .terminal : tool.tool == AgyLimitCheck.toolName ? .bolt : tool.tool == GrokLimitCheck.toolName ? .star : .sparkle }
+    private var isOpen: Bool { model.usageExpanded.contains(tool.tool) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.sm) {
+            Button { withAnimation(reduceMotion ? nil : Motion.select) { model.toggleUsageDetails(tool.tool) } } label: { header }
+                .buttonStyle(.plain)
+                .help(isOpen ? "Show less" : "Show every limit, tokens, and models")
+                .accessibilityLabel(accessibilityText)
+                .accessibilityHint(isOpen ? "Hides the details" : "Shows the details")
+            if isOpen { details }
+        }
+        .padding(Space.md)
+        .card()
+    }
+
+    private var accessibilityText: String {
+        let summary = tool.summary(now: model.now)
+        return [tool.tool, summary.left.map { "\(Int($0))% left" }, summary.text].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// The short version: the tool, and its tightest limit. Always visible; a click opens the rest.
+    private var header: some View {
+        let summary = tool.summary(now: model.now)
+        return VStack(alignment: .leading, spacing: Space.xs) {
             HStack(spacing: Space.sm) {
                 ToneIcon(icon: icon, tone: .accent, size: 24)
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: Space.xs) {
-                        Text(tool.tool).kitType(.bodyStrong)
-                        if let plan = tool.plan { Chip(plan) }
-                    }
-                    Text(tool.source == .reportedByTool ? "Limits reported by \(tool.tool)" : "Counted from local logs")
-                        .kitType(.meta, tool.source == .reportedByTool ? Ink.ok : Ink.text3)
-                }
+                Text(tool.tool).kitType(.bodyStrong).lineLimit(1)
                 Spacer(minLength: 0)
-                if let last = tool.lastActivity { Text(RelativeTime.compact(last, now: model.now)).kitType(.meta, Ink.text3).help("Last activity") }
+                if let left = summary.left {
+                    Text("\(Int(left))% left").kitType(.labelStrong, left <= 10 ? Ink.err : left <= 30 ? Ink.warn : Ink.ok).monospacedDigit().fixedSize()
+                }
+                Icon(isOpen ? .chevronDown : .chevronRight, size: 10).foregroundStyle(Ink.text3).frame(width: 12)
             }
+            if !isOpen {
+                if let window = summary.window {
+                    Bar(fraction: window.usedPercent / 100, tone: window.usedPercent >= 90 ? .err : window.usedPercent >= 70 ? .warn : .accent)
+                }
+                Text([tool.plan, summary.text].compactMap { $0 }.joined(separator: " · ")).kitType(.meta, Ink.text3).lineLimit(1).truncationMode(.middle)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// The longer version: every limit, tokens, models, and where the numbers come from.
+    @ViewBuilder private var details: some View {
+            HStack {
+                Text(tool.source == .reportedByTool ? "Reported limits" : "Counted from logs")
+                    .kitType(.meta, tool.source == .reportedByTool ? Ink.ok : Ink.text3)
+                if let plan = tool.plan { Chip(plan) }
+                Spacer(minLength: 0)
+                if let last = tool.lastActivity { Text("used \(RelativeTime.short(last, now: model.now))").kitType(.meta, Ink.text3) }
+            }
+            if let status = tool.status { Text(status).kitType(.labelMedium) }
             ForEach(tool.windows) { window in WindowGauge(window: window) }
             if tool.windows.isEmpty, tool.tool == "Claude Code" {
                 if let block = tool.block, let end = tool.blockEnd {
@@ -132,9 +184,6 @@ struct UsageCard: View {
             }
             if tool.countsTokens { tokenRows }
             Text(tool.note).kitType(.meta, Ink.text3).fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(Space.md)
-        .card()
     }
 
     /// Today's tokens, the week's bars, and the top models. Left out for a tool that keeps no counts.

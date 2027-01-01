@@ -697,7 +697,12 @@ enum Snapshot {
                 model.usagePanelVisible = true
                 model.refreshUsage()
             },
+            Shot(name: "usage-panel-open", wait: 1.2) { model in
+                model.usagePanelVisible = true
+                model.usageExpanded = ["Claude Code", GrokLimitCheck.toolName]
+            },
             Shot(name: "terminal-dock") { model in
+                model.usageExpanded = []
                 model.usagePanelVisible = false
                 model.toast = nil
                 model.route = .overview
@@ -894,6 +899,7 @@ enum Snapshot {
                 // Remote Mac: the host side with a code showing and one paired Mac; this Mac not paired yet.
                 model.sheet = nil
                 model.portfolio.settings.remoteHost = nil
+                model.missingAgentsPreview = ["claude", "codex", "opencode"]
                 model.pairingCode = RemotePairing.makeCode()
                 model.remoteSetup = RemoteSetupStatus(remoteLoginOn: true, hostFingerprint: "SHA256:q3Vt9xR2mWb7LkP0dFh4sNc8yZu1aEoJ6gTi5vXwBnM",
                                                       publicKey: NSHomeDirectory() + "/.ssh/id_ed25519.pub", keyChecked: true, hostKeyKnown: false)

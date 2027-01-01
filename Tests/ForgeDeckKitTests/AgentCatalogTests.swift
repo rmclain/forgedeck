@@ -65,8 +65,26 @@ import Testing
         #expect(claude.map(\.id) == ["opus", "sonnet", "haiku"])
     }
 
-    @Test func theCatalogKnowsFiveAgents() {
-        #expect(AgentPrograms.known == ["claude", "codex", "opencode", "gemini", "agy"])
+    @Test func grokGetsItsOwnFlagsAndItsModelListIsRead() {
+        #expect(command("grok", message: "Fix it.", model: "grok-4.7") ==
+                ["/bin/grok", "--add-dir", context[0], "--add-dir", "/code/it's api", "--model", "grok-4.7", "--rules", pointer, "Fix it."])
+        #expect(AgentCatalog.accessFlags("grok", .ask).isEmpty)
+        #expect(AgentCatalog.accessFlags("grok", .edits) == ["--permission-mode", "acceptEdits"])
+        #expect(AgentCatalog.accessFlags("grok", .auto) == ["--permission-mode", "auto"])
+        #expect(AgentCatalog.accessFlags("grok", .full) == ["--always-approve"])
+        let listed = "You are not authenticated.\n\nDefault model: grok-4.7\n\nAvailable models:\n  - grok-4.6\n  * grok-4.7 (default)\n"
+        #expect(AgentCatalog.parseModels(listed).map(\.id) == ["grok-4.6", "grok-4.7"])
+    }
+
+    /// macOS names a running grok after the binary its link points to.
+    @Test func aRunningGrokIsRecognized() {
+        #expect(SessionWatch.program(executable: "/bin/zsh", foreground: "agent-host-2.0.31-macos-aarch64") == "grok")
+        #expect(SessionWatch.program(executable: "/Users/me/.local/bin/grok", foreground: nil) == "grok")
+        #expect(SessionWatch.program(executable: "/bin/zsh", foreground: "vim") == nil)
+    }
+
+    @Test func theCatalogKnowsSixAgents() {
+        #expect(AgentPrograms.known == ["claude", "codex", "opencode", "gemini", "agy", "grok"])
         #expect(AgentCatalog.name("agy") == "Antigravity (agy)")
         #expect(AgentCatalog.name("gemini") == "Gemini CLI")
     }

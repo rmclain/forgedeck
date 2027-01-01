@@ -25,8 +25,10 @@ public struct AgentSpec: Sendable, Hashable, Identifiable {
     public var grantsReadBySettings = false
     /// Models offered in Settings when the agent cannot list its own.
     public var suggestedModels: [String] = []
-    /// A command that prints the available models, one `id<TAB>name` per line.
+    /// A command that prints the available models, in a form `AgentCatalog.parseModels` reads.
     public var listModels: [String]?
+    /// Where to get an agent that has no `AgentInstaller`.
+    public var homepage: String?
 }
 
 /// How much an agent may do without asking, when ForgeDeck starts it for hands-off work (plan tasks, helpers,
@@ -58,11 +60,13 @@ public enum AgentCatalog {
                   systemPromptFlag: "--append-system-prompt", grantsReadBySettings: true, suggestedModels: ["opus", "sonnet", "haiku"]),
         AgentSpec(program: "codex", name: "Codex", addFolderFlag: nil, modelFlag: "--model", firstMessage: .positional),
         AgentSpec(program: "opencode", name: "OpenCode", addFolderFlag: nil, modelFlag: "--model", firstMessage: .flag("--prompt"),
-                  takesDirectoryArgument: true),
+                  takesDirectoryArgument: true, homepage: "https://opencode.ai"),
         AgentSpec(program: "gemini", name: "Gemini CLI", addFolderFlag: "--include-directories", modelFlag: "--model",
-                  firstMessage: .flag("--prompt-interactive")),
+                  firstMessage: .flag("--prompt-interactive"), homepage: "https://github.com/google-gemini/gemini-cli"),
         AgentSpec(program: "agy", name: "Antigravity (agy)", addFolderFlag: "--add-dir", modelFlag: "--model",
                   firstMessage: .flag("--prompt-interactive"), listModels: ["models"]),
+        AgentSpec(program: "grok", name: "Grok CLI", addFolderFlag: "--add-dir", modelFlag: "--model", firstMessage: .positional,
+                  systemPromptFlag: "--rules", listModels: ["models"]),
     ]
 
     public static func spec(_ program: String) -> AgentSpec? { all.first { $0.program == program } }
@@ -81,6 +85,9 @@ public enum AgentCatalog {
         case ("agy", .edits): ["--mode", "accept-edits"]
         case ("agy", .auto): ["--mode", "auto"]
         case ("agy", .full): ["--dangerously-skip-permissions"]
+        case ("grok", .edits): ["--permission-mode", "acceptEdits"]
+        case ("grok", .auto): ["--permission-mode", "auto"]
+        case ("grok", .full): ["--always-approve"]
         case ("gemini", .edits): ["--approval-mode", "auto_edit"]
         case ("gemini", .auto): ["--approval-mode", "yolo", "--sandbox"]
         case ("gemini", .full): ["--approval-mode", "yolo"]
@@ -135,16 +142,23 @@ public enum AgentCatalog {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// The models in an agent's own list: `id<TAB>name` lines (agy), or a bulleted list with the default starred (grok).
+    static func parseModels(_ text: String) -> [(id: String, name: String)] {
+        Toolbox.stripANSI(text).split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: "\t", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            if parts.count == 2 { return parts[0].isEmpty || parts[0].contains(" ") ? nil : (id: parts[0], name: parts[1]) }
+            let words = line.split(separator: " ")
+            guard words.count >= 2, words[0] == "-" || words[0] == "*" else { return nil }
+            return (id: String(words[1]), name: String(words[1]))
+        }
+    }
+
     /// Models the agent offers. Reads the agent's own list when it has one, else the suggestions.
     public static func models(_ spec: AgentSpec, runner: any ProcessRunning = SystemProcessRunner()) async -> [(id: String, name: String)] {
         if let arguments = spec.listModels, let program = ExecutableLocator.find(spec.program),
            let result = try? await runner.run(ProcessRequest(executable: program, arguments: arguments, timeout: 20)), result.ok {
-            let parsed = result.stdout.split(separator: "\n").compactMap { line -> (String, String)? in
-                let parts = line.split(separator: "\t", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                guard parts.count == 2, !parts[0].isEmpty, !parts[0].contains(" ") else { return nil }
-                return (parts[0], parts[1])
-            }
-            if !parsed.isEmpty { return parsed.map { (id: $0.0, name: $0.1) } }
+            let parsed = parseModels(result.stdout)
+            if !parsed.isEmpty { return parsed }
         }
         return spec.suggestedModels.map { (id: $0, name: $0) }
     }

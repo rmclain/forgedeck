@@ -83,6 +83,28 @@ public struct ToolUsage: Sendable, Equatable, Identifiable {
     public var note: String
     /// False for a tool that reports limits but keeps no token counts on this Mac (agy). The panel hides the token rows.
     public var countsTokens = true
+    /// A few words in place of a limit, when the tool says why it has none.
+    public var status: String?
+
+    /// The one line a collapsed card shows: the tightest limit that still applies, else what is known.
+    public struct Summary: Sendable, Equatable {
+        /// The window the line is about. nil when it is about something else.
+        public var window: UsageWindow?
+        /// Percent left. nil when the tool reports no limit.
+        public var left: Double?
+        public var text: String
+    }
+
+    public func summary(now: Date = .now) -> Summary {
+        if let tightest = windows.filter({ !$0.hasReset(now: now) }).max(by: { $0.usedPercent < $1.usedPercent }) {
+            return Summary(window: tightest, left: tightest.remainingPercent(now: now),
+                           text: "\(tightest.name) · resets \(RelativeTime.short(tightest.resetsAt, now: now))")
+        }
+        if !windows.isEmpty { return Summary(left: 100, text: "Every limit has reset since it was last seen") }
+        if let status { return Summary(text: status) }
+        guard countsTokens else { return Summary(text: "No limits reported") }
+        return Summary(text: today.fresh > 0 ? "\(TokenFormat.short(today.fresh)) tokens today" : "Not used today")
+    }
 
     /// Windows whose unused share resets within a day.
     public func expiring(now: Date = .now) -> [UsageWindow] { windows.filter { $0.isExpiringUnused(now: now) } }
@@ -354,7 +376,20 @@ public enum AIUsageReader {
     /// Reads Codex's own rate-limit report (the newest `token_count` event in ~/.codex/sessions) and
     /// counts tokens from its sessions in the last eight days.
     public static func codex(sessions: URL = URL(fileURLWithPath: NSHomeDirectory()).appending(path: ".codex/sessions"),
-                             now: Date = .now, calendar: Calendar = .current) -> ToolUsage? {
+                             checked: CodexLimitCheck.Answer? = nil, now: Date = .now, calendar: Calendar = .current) -> ToolUsage? {
+        let logged = codexLogs(sessions: sessions, now: now, calendar: calendar)
+        guard let checked else { return logged }
+        // Codex may have run since the check, and then its log is the newer report.
+        if let logged, let reported = logged.windows.first?.observedAt, reported > checked.observedAt { return logged }
+        var usage = logged ?? ToolUsage(tool: "Codex", source: .reportedByTool, daily: dailySeries([:], now: now, calendar: calendar), note: "")
+        usage.source = .reportedByTool
+        usage.windows = checked.windows
+        if let plan = checked.plan { usage.plan = plan }
+        usage.note = "Limits are what Codex reported when \(Brand.name) last asked it. Tokens are counted from its logs."
+        return usage
+    }
+
+    static func codexLogs(sessions: URL, now: Date, calendar: Calendar) -> ToolUsage? {
         let fm = FileManager.default
         guard let walker = fm.enumerator(at: sessions, includingPropertiesForKeys: [.contentModificationDateKey]) else { return nil }
         let cutoff = now.addingTimeInterval(-8 * 86_400)
@@ -381,11 +416,13 @@ public enum AIUsageReader {
                       let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                       let payload = record["payload"] as? [String: Any], payload["type"] as? String == "token_count",
                       let stamp = record["timestamp"] as? String, let date = iso.date(from: stamp) ?? ISO8601DateFormatter().date(from: stamp) else { continue }
-                if let limits = payload["rate_limits"] as? [String: Any], latestLimits.map({ date > $0.0 }) ?? true { latestLimits = (date, limits) }
+                // Other limit IDs are for one model or feature; the plan's own is "codex" (older versions send none).
+                if let limits = payload["rate_limits"] as? [String: Any], (limits["limit_id"] as? String ?? "codex") == "codex", latestLimits.map({ date > $0.0 }) ?? true { latestLimits = (date, limits) }
                 if date > cutoff, let info = payload["info"] as? [String: Any], let last = info["last_token_usage"] as? [String: Any] {
                     let cached = last["cached_input_tokens"] as? Int ?? 0
+                    // output_tokens already includes reasoning_output_tokens: Codex's total is input plus output.
                     let tokens = TokenCounts(input: max(0, (last["input_tokens"] as? Int ?? 0) - cached),
-                                             output: (last["output_tokens"] as? Int ?? 0) + (last["reasoning_output_tokens"] as? Int ?? 0),
+                                             output: last["output_tokens"] as? Int ?? 0,
                                              cacheWrite: last["cache_write_input_tokens"] as? Int ?? 0, cacheRead: cached)
                     events.append((date, tokens))
                     if calendar.isDate(date, inSameDayAs: now) { models[model, default: TokenCounts()] = models[model, default: TokenCounts()] + tokens }
@@ -492,14 +529,25 @@ public enum AIUsageReader {
                       lastActivity: now.addingTimeInterval(-900), note: "Limits are what Codex reported after its last request."),
             AgyLimitCheck.tool([UsageWindow(name: "Gemini Models · Weekly", usedPercent: 12, windowMinutes: 10_080, resetsAt: now.addingTimeInterval(4 * 86_400), observedAt: now.addingTimeInterval(-300)),
                                 UsageWindow(name: "Claude and GPT models · Weekly", usedPercent: 40, windowMinutes: 10_080, resetsAt: now.addingTimeInterval(4 * 86_400), observedAt: now.addingTimeInterval(-300))]),
+            GrokLimitCheck.tool(.init(plan: "SuperGrok", windows: [UsageWindow(name: "Weekly window", usedPercent: 31, windowMinutes: 10_080, resetsAt: now.addingTimeInterval(3 * 86_400), observedAt: now.addingTimeInterval(-300))])),
         ]
     }
 
     /// Every tool found on this Mac.
     /// `claudeChecked`: windows from a `ClaudeLimitCheck` that just ran, used when newer than Claude Code's saved copy.
     /// `agyChecked`: windows from an `AgyLimitCheck`. agy keeps no usage file, so it shows only after a check.
-    public static func all(now: Date = .now, claudeChecked: [UsageWindow]? = nil, agyChecked: [UsageWindow]? = nil) -> [ToolUsage] {
-        [claudeCode(checked: claudeChecked, now: now), codex(now: now), openCode(now: now), agyChecked.map(AgyLimitCheck.tool)].compactMap { $0 }
+    /// `codexChecked`, `grokChecked`: answers from `CodexLimitCheck` and `GrokLimitCheck`. Grok keeps no usage file either.
+    public static func all(now: Date = .now, claudeChecked: [UsageWindow]? = nil, codexChecked: CodexLimitCheck.Answer? = nil,
+                           agyChecked: [UsageWindow]? = nil, grokChecked: GrokLimitCheck.Answer? = nil) -> [ToolUsage] {
+        let found = [claudeCode(checked: claudeChecked, now: now), codex(checked: codexChecked, now: now), openCode(now: now),
+                     agyChecked.map(AgyLimitCheck.tool), grokChecked.map(GrokLimitCheck.tool)].compactMap { $0 }
+        return found.filter { isCurrent($0) { ExecutableLocator.find($0) != nil } }
+    }
+
+    /// False for a tool that was removed from this Mac and only left its old logs: no use this week and no program.
+    static func isCurrent(_ tool: ToolUsage, isInstalled: (String) -> Bool) -> Bool {
+        if tool.daily.contains(where: { ($0 ?? 0) > 0 }) { return true }
+        return AgentHeadroom.program(forTool: tool.tool).map(isInstalled) ?? true
     }
 }
 
@@ -603,6 +651,134 @@ public enum AgyLimitCheck {
 
     public static func check(runner: any ProcessRunning = SystemProcessRunner(), now: Date = .now) async -> [UsageWindow]? {
         guard let agy = ExecutableLocator.find("agy"), let result = try? await runner.run(request(agy: agy)), result.ok else { return nil }
+        return parse(result.stdout, observed: now)
+    }
+}
+
+/// Asks Codex for the plan limits its /status shows, through `codex app-server`, the protocol its editor extensions use:
+/// initialize, then `account/rateLimits/read`, then quit. Codex signs in and asks OpenAI itself. No thread is started,
+/// so no prompt reaches a model and no tool or MCP server runs. The answer also names the account; that is not kept.
+public enum CodexLimitCheck {
+    public static let interval: TimeInterval = 5 * 60
+
+    public struct Answer: Sendable, Equatable {
+        public var plan: String?
+        public var windows: [UsageWindow]
+        public var observedAt: Date
+    }
+
+    public static let input = Data(([
+        #"{"id":"initialize","method":"initialize","params":{"clientInfo":{"name":"forgedeck","title":"ForgeDeck","version":"1"}}}"#,
+        #"{"method":"initialized"}"#,
+        #"{"id":"limits","method":"account/rateLimits/read"}"#,
+    ].joined(separator: "\n") + "\n").utf8)
+
+    /// Codex quits when its input ends, before it has an answer, so the input stays open until the answer arrives.
+    public static func request(codex: URL) -> ProcessRequest {
+        ProcessRequest(executable: codex, arguments: ["app-server"], workingDirectory: FileManager.default.temporaryDirectory, timeout: 25,
+                       stdin: input, holdStdinUntil: #""id":"limits""#, maxOutputBytes: 2_000_000)
+    }
+
+    /// nil when Codex did not answer, or has no limits to give (signed out, or an API key).
+    public static func parse(_ stdout: String, observed: Date) -> Answer? {
+        for line in stdout.split(separator: "\n") where line.contains(#""id":"limits""#) {
+            guard let json = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+                  let result = json["result"] as? [String: Any], let main = result["rateLimits"] as? [String: Any] else { continue }
+            var windows = Self.windows(main, prefix: nil, observed: observed)
+            // Limits for one model come beside the plan's own, each under its ID.
+            let others = (result["rateLimitsByLimitId"] as? [String: Any] ?? [:]).filter { $0.key != (main["limitId"] as? String ?? "codex") }
+            for (id, value) in others.sorted(by: { $0.key < $1.key }) {
+                guard let limits = value as? [String: Any] else { continue }
+                windows += Self.windows(limits, prefix: limits["limitName"] as? String ?? id, observed: observed)
+            }
+            guard !windows.isEmpty else { return nil }
+            return Answer(plan: (main["planType"] as? String).map { $0.capitalized }, windows: windows, observedAt: observed)
+        }
+        return nil
+    }
+
+    private static func windows(_ limits: [String: Any], prefix: String?, observed: Date) -> [UsageWindow] {
+        ["primary", "secondary"].compactMap { key in
+            guard let window = limits[key] as? [String: Any], let used = (window["usedPercent"] as? NSNumber)?.doubleValue,
+                  let minutes = window["windowDurationMins"] as? Int, let reset = (window["resetsAt"] as? NSNumber)?.doubleValue else { return nil }
+            let period = minutes == 300 ? "5-hour" : minutes == 10_080 ? "Weekly" : minutes % 1_440 == 0 ? "\(minutes / 1_440)-day" : "\(max(1, minutes / 60))-hour"
+            return UsageWindow(name: prefix.map { "\($0) · \(period)" } ?? "\(period) window", usedPercent: min(100, max(0, used)),
+                               windowMinutes: minutes, resetsAt: Date(timeIntervalSince1970: reset), observedAt: observed)
+        }
+    }
+
+    public static func check(runner: any ProcessRunning = SystemProcessRunner(), now: Date = .now) async -> Answer? {
+        guard let codex = ExecutableLocator.find("codex"), let result = try? await runner.run(request(codex: codex)) else { return nil }
+        return parse(result.stdout, observed: now)
+    }
+}
+
+/// Asks the Grok CLI for its plan's limit: `grok usage --json`, which answers from the account and exits. No prompt
+/// reaches a model. Grok keeps no token counts this app can add up, so only the limit is shown.
+public enum GrokLimitCheck {
+    public static let interval: TimeInterval = 5 * 60
+    public static let toolName = "Grok CLI"
+    public static let arguments = ["usage", "--json"]
+
+    public struct Answer: Sendable, Equatable {
+        public var plan: String?
+        public var windows: [UsageWindow] = []
+        /// Why there is no limit to show, in a few words, and what it means.
+        public var status: String?
+        public var detail: String?
+    }
+
+    public static func request(grok: URL) -> ProcessRequest {
+        ProcessRequest(executable: grok, arguments: arguments, workingDirectory: FileManager.default.temporaryDirectory, timeout: 30,
+                       stdin: Data(), maxOutputBytes: 200_000)
+    }
+
+    /// nil when Grok gave no answer (signed out, or a version without `usage --json`).
+    public static func parse(_ stdout: String, observed: Date) -> Answer? {
+        guard let json = (try? JSONSerialization.jsonObject(with: Data(stdout.utf8))) as? [String: Any], let status = json["status"] as? String else { return nil }
+        switch status {
+        case "ok": break
+        case "modelEndpoint":
+            return Answer(status: "Uses your own model endpoint", detail: "Grok is set to your own model endpoint, so no Grok plan limit applies. The endpoint's provider counts and bills the use.")
+        case "apiKey":
+            return Answer(status: "Uses an API key", detail: "Grok is signed in with an API key, which is billed by use and has no plan limit.")
+        case "managedByTeam", "selfMetered":
+            return Answer(status: "Limits are managed by your team", detail: "Grok leaves this account's limits to your team, so it reports none here.")
+        default:
+            return Answer(status: "No usage to report", detail: "Grok has no usage to report for this account.")
+        }
+        let iso = ISO8601DateFormatter(), fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var answer = Answer(plan: json["plan"] as? String, detail: payAsYouGo(json["payAsYouGo"] as? [String: Any]))
+        let (name, minutes) = json["period"] as? String == "monthly" ? ("Monthly window", 43_200) : ("Weekly window", 10_080)
+        guard let used = (json["usedPercent"] as? NSNumber)?.doubleValue else {
+            answer.status = "Limit not known"
+            return answer
+        }
+        if let text = json["resetsAt"] as? String, let reset = iso.date(from: text) ?? fractional.date(from: text) {
+            answer.windows = [UsageWindow(name: name, usedPercent: min(100, max(0, used)), windowMinutes: minutes, resetsAt: reset, observedAt: observed)]
+        } else {
+            answer.status = "\(Int(used))% used, reset time not known"
+        }
+        return answer
+    }
+
+    /// What was spent past the plan, when the account allows it.
+    private static func payAsYouGo(_ value: [String: Any]?) -> String? {
+        guard let cents = (value?["usedCents"] as? NSNumber)?.doubleValue else { return nil }
+        let used = String(format: "$%.2f", cents / 100)
+        guard let limit = (value?["limitCents"] as? NSNumber)?.doubleValue else { return "Pay as you go: \(used) used." }
+        return "Pay as you go: \(used) of \(String(format: "$%.2f", limit / 100)) used."
+    }
+
+    public static func tool(_ answer: Answer) -> ToolUsage {
+        let source = "Limits are what Grok reported when \(Brand.name) last asked (grok usage --json). Token counts are not read for Grok."
+        return ToolUsage(tool: toolName, source: .reportedByTool, plan: answer.plan, windows: answer.windows,
+                         note: [answer.detail, source].compactMap { $0 }.joined(separator: " "), countsTokens: false, status: answer.status)
+    }
+
+    public static func check(runner: any ProcessRunning = SystemProcessRunner(), now: Date = .now) async -> Answer? {
+        guard let grok = ExecutableLocator.find("grok"), let result = try? await runner.run(request(grok: grok)), result.ok else { return nil }
         return parse(result.stdout, observed: now)
     }
 }

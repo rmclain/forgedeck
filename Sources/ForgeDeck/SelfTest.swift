@@ -1514,6 +1514,21 @@ enum SelfTest {
         model.setAgent(nil, for: current)
         current = model.product(product.id) ?? product
         check("a product can go back to the agent in Settings", current.agentProgram == nil && model.portfolio.agentProgram(for: current) == global)
+        check("every agent in the usage panel starts as one line and opens on a click", {
+            let tools = AIUsageReader.sample(now: .now)
+            guard let grok = tools.first(where: { $0.tool == GrokLimitCheck.toolName }), model.usageExpanded.isEmpty else { return false }
+            model.toggleUsageDetails(grok.tool)
+            let opened = model.usageExpanded == [grok.tool]
+            model.toggleUsageDetails(grok.tool)
+            return opened && model.usageExpanded.isEmpty && grok.summary().left == 69 && tools.allSatisfy { !$0.summary().text.isEmpty }
+        }())
+        // No installer runs here: an agent that is already installed is only reported.
+        if let here = AgentInstaller.all.first(where: { ExecutableLocator.find($0.program) != nil }) {
+            let open = model.terminals.sessions.count
+            model.installAgent(here.program)
+            check("installing an agent that is here says where it is", model.toast?.text.contains("is installed at") == true
+                  && model.installingAgents.isEmpty && model.terminals.sessions.count == open, model.toast?.text ?? "")
+        }
         check("usage that resets within a day unused is flagged", AIUsageReader.sample(now: .now).contains { !$0.expiring().isEmpty })
 
         // forgedeck issue add queues a file; the app moves it into the list and deletes the file.

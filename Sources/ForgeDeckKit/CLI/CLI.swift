@@ -127,7 +127,7 @@ public struct CLI: Sendable {
       \(Brand.cliName) reply <session id | product> <answer> [--esc]  (answer an agent's question: a choice number, its words, or text)
       \(Brand.cliName) git status [--json] | git fetch | git sync [<product> | --all] [--stop]
       \(Brand.cliName) pack <product> [--related] [--checkout <name>]
-      \(Brand.cliName) agent <product> [--agent claude|codex|opencode|gemini|agy] [--model <name>] [--print]
+      \(Brand.cliName) agent <product> [--agent claude|codex|opencode|gemini|agy|grok] [--model <name>] [--print]
       \(Brand.cliName) usage [--json]             (AI tool usage and limits on this Mac)
       \(Brand.cliName) agents [--json]            (plan tasks the app's agents are on, why any stopped, usage left, the queue)
       \(Brand.cliName) agents access [<agent> ask|edits|auto|full] [--json]  (what each agent may do without asking in hands-off work)
@@ -980,24 +980,28 @@ public struct CLI: Sendable {
 
     /// AI tool usage from the logs those tools keep on this Mac. Numbers only.
     private func usage(_ args: Arguments) async -> Int32 {
-        let tools = AIUsageReader.all(agyChecked: await AgyLimitCheck.check())
+        async let codex = CodexLimitCheck.check()
+        async let agy = AgyLimitCheck.check()
+        async let grok = GrokLimitCheck.check()
+        let tools = AIUsageReader.all(codexChecked: await codex, agyChecked: await agy, grokChecked: await grok)
         if args.switches.contains("json") {
             struct WindowRow: Encodable { var name: String; var usedPercent: Double; var remainingPercent: Double; var resetsAt: Date; var hasReset: Bool }
-            struct UsageRow: Encodable { var tool: String; var plan: String?; var windows: [WindowRow]; var todayTokens: Int; var costToday: Double?; var lastActivity: Date? }
+            struct UsageRow: Encodable { var tool: String; var plan: String?; var windows: [WindowRow]; var todayTokens: Int; var costToday: Double?; var lastActivity: Date?; var status: String? }
             let rows = tools.map { tool in
                 UsageRow(tool: tool.tool, plan: tool.plan,
                          windows: tool.windows.map { WindowRow(name: $0.name, usedPercent: $0.usedPercent, remainingPercent: max(0, 100 - $0.usedPercent), resetsAt: $0.resetsAt, hasReset: $0.hasReset()) },
-                         todayTokens: tool.today.fresh, costToday: tool.costToday, lastActivity: tool.lastActivity)
+                         todayTokens: tool.today.fresh, costToday: tool.costToday, lastActivity: tool.lastActivity, status: tool.status)
             }
             io.out(json(rows))
             return CLIExit.ok
         }
         guard !tools.isEmpty else {
-            io.out("No Claude Code, Codex, OpenCode, or agy usage was found on this Mac.")
+            io.out("No Claude Code, Codex, OpenCode, agy, or Grok usage was found on this Mac.")
             return CLIExit.ok
         }
         for tool in tools {
             io.out("\(tool.tool)\(tool.plan.map { " (\($0))" } ?? "") · \(tool.source == .reportedByTool ? "limits reported by the tool" : "counted from local logs")")
+            if let status = tool.status { io.out("  \(status)") }
             for window in tool.windows {
                 if window.hasReset() {
                     io.out("  \(window.name): reset \(RelativeTime.short(window.resetsAt)) (was \(Int(window.usedPercent))% used when last seen \(RelativeTime.short(window.observedAt)))")

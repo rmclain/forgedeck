@@ -466,6 +466,16 @@ final class AppModel {
     @ObservationIgnored var claudeLimitsCheckedAt: Date?
     @ObservationIgnored var agyLimits: [UsageWindow]?
     @ObservationIgnored var agyLimitsCheckedAt: Date?
+    @ObservationIgnored var codexLimits: CodexLimitCheck.Answer?
+    @ObservationIgnored var codexLimitsCheckedAt: Date?
+    @ObservationIgnored var grokLimits: GrokLimitCheck.Answer?
+    @ObservationIgnored var grokLimitsCheckedAt: Date?
+    /// Tools whose card is open in the usage panel. The others show one line.
+    var usageExpanded: Set<String> = Runtime.isAutomated ? [] : Set(UserDefaults.standard.stringArray(forKey: "usage.expanded") ?? [])
+    /// Agents whose installer is downloading or running in a terminal, by program.
+    var installingAgents: Set<String> = []
+    /// Agents shown as missing in Settings, for snapshots on a Mac that has them all.
+    var missingAgentsPreview: Set<String> = []
     /// Open until the person closes it; then it stays closed.
     var usagePanelVisible = !Runtime.isAutomated && (UserDefaults.standard.object(forKey: "usage.panel") as? Bool ?? true)
     var isRefreshingAll = false

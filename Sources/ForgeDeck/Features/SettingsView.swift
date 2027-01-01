@@ -120,6 +120,7 @@ struct SettingsView: View {
                 } header: { Text("Open with") } footer: {
                     Text("The model applies each time the agent starts from \(Brand.name); Default uses the agent's own setting. A product can choose its own agent and model on its Development tab. Folders open through macOS, so no Automation or Accessibility permission is needed. Ghostty, Warp, and Zed follow their documentation and were not exercised on a test Mac. An AI agent starts in the project folder: \(Brand.name) sends it nothing.")
                 }
+                AgentInstallsSection()
                 Section {
                     ForEach(model.portfolio.settings.projectRoots, id: \.self) { root in
                         LabeledContent(abbreviate(root)) {

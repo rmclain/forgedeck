@@ -222,6 +222,12 @@ extension AppModel {
             commands.append(PaletteCommand(id: "essentials", label: Homebrew.isInstalled ? "Install Agent Essentials (ffmpeg, ImageMagick, jq…)" : "Install Homebrew",
                                            group: Brand.name, icon: .download) { self.paletteOpen = false; self.installEssentials() })
         }
+        for installer in AgentInstaller.missing() {
+            commands.append(PaletteCommand(id: "install-agent-\(installer.program)", label: "Install \(AgentCatalog.name(installer.program))", group: Brand.name, icon: .download) {
+                self.paletteOpen = false
+                self.installAgent(installer.program)
+            })
+        }
         for app in MCPApps.catalog where !installedApps.contains(app.id) {
             commands.append(PaletteCommand(id: "app-\(app.id)", label: "\(app.installCommand == nil ? "Get" : "Install") \(app.name)", group: "Toolbox", icon: .download) {
                 self.paletteOpen = false

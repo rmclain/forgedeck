@@ -23,7 +23,7 @@ Optional
 - GitHub: Infrastructure > Connections > Connect, with a read-only token, or sign in to
   the gh command-line tool. Public repositories work without either.
 - Command line: Settings > Command Line > Install adds `forgedeck` to ~/.local/bin.
-- AI agents: Claude Code, Codex, OpenCode, Gemini CLI, or Antigravity, if installed,
+- AI agents: Claude Code, Codex, OpenCode, Gemini CLI, Antigravity, or Grok CLI, if installed,
   can be chosen in Settings > Launching.
 
 Privacy

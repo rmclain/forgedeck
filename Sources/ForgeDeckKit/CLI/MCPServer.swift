@@ -242,7 +242,7 @@ public struct ForgeDeckMCPServer: Sendable {
                 "goal": prop("string", "What to build, in plain words. The remote agent plans it."),
                 "plan_json": prop("string", "A finished plan as JSON. Use this or goal."),
                 "brief": prop("string", "With plan_json: the request the plan answers."),
-                "agent": prop("string", "Optional agent: claude, codex, gemini, agy, …"),
+                "agent": prop("string", "Optional agent: claude, codex, gemini, agy, grok, …"),
                 "start_when_ready": prop("boolean", "With goal: approve the plan as written and start its first task as soon as the agent finishes it."),
                 "unattended": prop("boolean", "With goal: start it when ready and run every task after it without waiting (auto-continue)."),
              ], required: ["product"]), readOnly: false),
@@ -297,7 +297,7 @@ public struct ForgeDeckMCPServer: Sendable {
         tool(name: "agent_access",
              description: "Read or set what each coding agent may do without asking when ForgeDeck starts it for hands-off work (plan tasks, helpers, reviews): ask (agent default), edits (accept file edits), auto (edits and commands in the project, sandboxed where the agent can), full (no prompts, no sandbox). Applied as that session's flags; no agent config file changes. Omit agent to read.",
              inputSchema: schema(properties: [
-                "agent": prop("string", "Agent program: claude, codex, agy, gemini"),
+                "agent": prop("string", "Agent program: claude, codex, agy, gemini, grok"),
                 "access": prop("string", "Access level", enumValues: AgentAccess.allCases.map(\.rawValue)),
              ]),
              readOnly: false),
@@ -324,7 +324,7 @@ public struct ForgeDeckMCPServer: Sendable {
              ]),
              readOnly: true, idempotent: true),
         tool(name: "get_usage",
-             description: "AI coding tool usage and remaining quota windows on this Mac (Claude Code, Codex, OpenCode, agy).",
+             description: "AI coding tool usage and remaining quota windows on this Mac (Claude Code, Codex, OpenCode, agy, Grok).",
              inputSchema: schema(properties: [:]), readOnly: true, idempotent: true),
 
         // State-changing tools
