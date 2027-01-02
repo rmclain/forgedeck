@@ -232,6 +232,22 @@ enum Snapshot {
                 }
                 model.taskRuns = [:]
             })
+            shots.append(Shot(name: "product-plans-checks") { model in
+                // Two built tasks wait on the same check while the plan goes on to the third.
+                guard var plan = (model.product(product.id)?.plans ?? []).first(where: { $0.phase == .ready || $0.phase == .executing }),
+                      plan.steps.count >= 3 else { return }
+                plan.phase = .executing
+                for index in 0..<2 {
+                    plan.steps[index].doneAt = .now
+                    plan.steps[index].personCheck = .init(action: "Unlock the Mac and run tools/selftest.sh without touching the mouse or keyboard for two minutes. It passes when it ends with SELFTEST PASS.",
+                                                          command: "tools/selftest.sh")
+                }
+                model.planCheckpoints[product.id] = []
+                model.planCheckpointProblems[product.id] = []
+                model.updatePlan(plan.id, in: product.id) { $0 = plan }
+                model.route = .product(product.id)
+                model.productTab = .plans
+            })
             shots.append(Shot(name: "overview-essentials") { model in
                 // An existing portfolio on a Mac without some of the tools skills call.
                 model.essentialsMissingPreview = ["ffmpeg", "imagemagick", "pandoc", "poppler"]

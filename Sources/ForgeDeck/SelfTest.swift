@@ -910,6 +910,35 @@ enum SelfTest {
             check("the person can mark a blocked task done", marked?.phase == .done && marked?.steps.first?.summary?.hasPrefix("Marked done by you") == true)
         } catch { check("manual check round trip", false, error.localizedDescription) }
 
+        // A finished task whose last check needs the person doesn't hold the plan: it counts as built, the check is kept,
+        // and the plan finishes once the person settles it.
+        model.importFeaturePlan(brief: "Locked screen", json: "{\"title\":\"Needs a check\",\"steps\":[{\"id\":\"1\",\"title\":\"Build it\"}]}",
+                                product: model.product(product.id) ?? product)
+        guard let locked = model.product(product.id)?.plans?.last,
+              let executing = model.recordExecution(locked.id, in: model.product(product.id) ?? product, skipped: [], notes: [:]),
+              let task = executing.steps.first else { return check("a plan for the person's check", false) }
+        do {
+            try PlanWorkspace.save(executing, folder: folder.path)
+            let run = try PlanWorkspace.prepareTask(executing, step: task, folder: folder.path)
+            let report = PlanWorkspace.Checkpoint(plan: executing.id, revision: PlanWorkspace.revision(executing), task: "1", run: run, status: .needsCheck,
+                                                  summary: "Built", checks: ["tests: passed"], unverified: ["window checks"],
+                                                  nextAction: "Unlock the Mac and run tools/selftest.sh", checkCommand: "tools/selftest.sh")
+            try JSONEncoder().encode(report).write(to: folder.appending(path: PlanWorkspace.path(executing) + "/checkpoints/task-1.json"))
+            await model.reloadAgentFiles(model.product(product.id) ?? product)
+            let built = model.plan(executing.id, in: product.id)
+            check("a task that only needs the person's check counts as built, and the plan stays open for it",
+                  built?.phase == .executing && built?.isBuilt == true && built?.checkGroups.count == 1)
+            check("the product says a task needs the person's check", model.waitReasons(board: [], reviews: [])[product.id]?.contains(.check) == true)
+            if let built, let step = built.steps.first { model.failTaskCheck(built, step: step, note: "Command-W did nothing", in: model.product(product.id) ?? product) }
+            let fixing = model.plan(executing.id, in: product.id)
+            check("a failed check adds a step that fixes it", fixing?.steps.map(\.id) == ["1", "1f"] && fixing?.taskToContinue == nil && fixing?.isBuilt == false)
+            await model.reloadAgentFiles(model.product(product.id) ?? product)
+            check("the old report doesn't ask for the failed check again", model.plan(executing.id, in: product.id)?.checkGroups.isEmpty == true)
+            model.updatePlan(executing.id, in: product.id) { $0 = built ?? $0 }
+            if let built, let step = built.steps.first { model.markTaskDone(built, step: step, in: model.product(product.id) ?? product) }
+            check("the plan finishes when the person's check passes", model.plan(executing.id, in: product.id)?.phase == .done)
+        } catch { check("the person's check round trip", false, error.localizedDescription) }
+
         // Starting a task records its agent on the step. This trapped (reading the portfolio while writing it) in 0.18.1.
         model.importFeaturePlan(brief: "Start a task", json: "{\"title\":\"Start me\",\"steps\":[{\"id\":\"1\",\"title\":\"Build\"}]}",
                                 product: model.product(product.id) ?? product)

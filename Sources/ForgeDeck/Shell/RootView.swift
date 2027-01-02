@@ -244,9 +244,13 @@ struct Sidebar: View {
                 }
                 // Live views from the Agents board. Computed, so they never change a product's own group.
                 let board = model.agentBoard
-                // Waiting on you: an agent that asks or stopped, or a plan ready to review.
+                let reasons = model.waitReasons(board: board, reviews: model.reviews)
+                // A check can wait while the plan's agent goes on; with no agent at work, the product waits on you.
+                let atWork = Set(board.map(\.productID))
+                let toCheck = reasons.filter { $0.value.contains(.check) && !atWork.contains($0.key) }.map { Optional($0.key) }
+                // Waiting on you: an agent that asks or stopped, a plan ready to review, or a finished task to check.
                 let waiting = Set(board.filter { $0.state.needsPerson || $0.suggestion != nil }.map(\.productID))
-                    .union(model.reviews.compactMap { $0.product.map { Optional($0.id) } })
+                    .union(model.reviews.compactMap { $0.product.map { Optional($0.id) } }).union(toCheck)
                 let working = Set(board.map(\.productID)).subtracting(waiting)
                 // Each product shows once, in the first of these it belongs to: waiting on you, agents working,
                 // favorites, then its own group. Dragging a product to a group still moves it there.
@@ -256,7 +260,6 @@ struct Sidebar: View {
                 let live = waiting.union(working)
                 let favorites = all.filter { $0.isFavorite && !live.contains($0.id) }
                 let above = live.union(favorites.map(\.id))
-                let reasons = model.waitReasons(board: board, reviews: model.reviews)
                 if !waitingItems.isEmpty { group("Waiting on you", waitingItems, isFavorites: true, reasons: reasons) }
                 if !workingItems.isEmpty { group("Agents working", workingItems, isFavorites: true) }
                 if !favorites.isEmpty { group("Favorites", favorites, isFavorites: true) }

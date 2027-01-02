@@ -476,9 +476,10 @@ extension CLI {
                 }
             }
             for step in plan.steps {
-                let mark = step.isDone ? "✓" : step.isSkipped ? "–" : "○"
+                let mark = step.needsCheck ? "?" : step.isDone ? "✓" : step.isSkipped ? "–" : "○"
                 io.out("  \(mark) \(step.id). \(step.title)" + (step.optional == true ? " (optional)" : ""))
                 if let gate = step.gate?.line { io.out("      gate: \(gate)") }
+                if step.needsCheck, let check = step.personCheck { io.out("      needs your check: \(check.action)") }
                 for (n, question) in (step.questions ?? []).enumerated() {
                     let others = (question.choices ?? []).isEmpty ? "" : " (or: \((question.choices ?? []).joined(separator: " / ")))"
                     io.out("      Q\(step.id).\(n + 1): \(question.question)")
@@ -815,6 +816,13 @@ extension CLI {
                         items.append(AttentionItem(kind: "check_failed", product: product.slug,
                                                    title: "\(plan.name) · Task \(step.id) check failed",
                                                    detail: step.gate?.verifySummary ?? "Verification check failed", id: short))
+                    }
+                    for group in plan.checkGroups {
+                        let ids = group.steps.map(\.id)
+                        items.append(AttentionItem(kind: "needs_check", product: product.slug,
+                                                   title: "\(plan.name) · Task\(ids.count == 1 ? "" : "s") \(ids.joined(separator: ", ")) built, needs your check",
+                                                   detail: group.check.action, id: short,
+                                                   reply: "\(Brand.cliName) plan mark-done \(product.slug) \(short) \(ids[ids.count - 1])   (when it passes)"))
                     }
                 }
             }

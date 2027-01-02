@@ -113,6 +113,7 @@ extension WaitReason {
         case .outOfUsage: .gauge
         case .idle: .clock
         case .yourTurn: .yourTurn
+        case .check: .check
         case .plan: .checklist
         case .blueprint: .document
         case .production, .environments: .infra
@@ -123,7 +124,7 @@ extension WaitReason {
 
     var tone: Tone {
         switch self {
-        case .asks, .blocked, .outOfUsage: .warn
+        case .asks, .blocked, .outOfUsage, .check: .warn
         case .stopped: .err
         case .production: .prod
         default: .accent
@@ -138,6 +139,10 @@ extension AppModel {
         for row in board {
             guard let id = row.productID, let reason = WaitReason.from(row.state, hasSuggestion: row.suggestion != nil) else { continue }
             found[id, default: []].append(reason)
+        }
+        for product in activeProducts where !product.isDemo {
+            guard (product.plans ?? []).contains(where: { $0.phase == .executing && !$0.checkGroups.isEmpty }) else { continue }
+            found[product.id, default: []].append(.check)
         }
         for item in reviews {
             guard let id = item.product?.id, let reason = item.waitReason else { continue }

@@ -13,7 +13,11 @@ public enum PlanWorkspace {
     public static let maxBriefCharacters = 250_000
 
     public struct Checkpoint: Codable, Hashable, Sendable {
-        public enum Status: String, Codable, Sendable { case working, blocked, paused, completed }
+        public enum Status: String, Codable, Sendable {
+            case working, blocked, paused, completed
+            /// The work is finished; only a check the person has to do is left.
+            case needsCheck = "needs_check"
+        }
         public var plan: UUID
         public var revision: String
         public var task: String
@@ -27,15 +31,18 @@ public enum PlanWorkspace {
         public var nextAction: String
         /// Tasks to add after this one, and edits to later tasks, that the agent found it needs. ForgeDeck applies each once.
         public var planChanges: PlanChanges?
+        /// With needs_check: the one command that settles the check, when there is one.
+        public var checkCommand: String?
 
         public init(plan: UUID, revision: String, task: String, run: UUID, status: Status, summary: String, changedFiles: [String] = [],
-                    checks: [String] = [], unverified: [String] = [], blockers: [String] = [], nextAction: String = "", planChanges: PlanChanges? = nil) {
+                    checks: [String] = [], unverified: [String] = [], blockers: [String] = [], nextAction: String = "", planChanges: PlanChanges? = nil,
+                    checkCommand: String? = nil) {
             self.plan = plan; self.revision = revision; self.task = task; self.run = run; self.status = status; self.summary = summary
             self.changedFiles = changedFiles; self.checks = checks; self.unverified = unverified; self.blockers = blockers; self.nextAction = nextAction
-            self.planChanges = planChanges
+            self.planChanges = planChanges; self.checkCommand = checkCommand
         }
 
-        enum CodingKeys: String, CodingKey { case plan, revision, task, run, status, summary, changedFiles, checks, unverified, blockers, nextAction, planChanges }
+        enum CodingKeys: String, CodingKey { case plan, revision, task, run, status, summary, changedFiles, checks, unverified, blockers, nextAction, planChanges, checkCommand }
 
         /// Agents write lists in more than one shape: plain strings, or objects such as {"command": …, "result": …}.
         /// Both are read as text, so a finished task is not lost to a format detail.
@@ -57,6 +64,7 @@ public enum PlanWorkspace {
             blockers = try list(.blockers)
             // Changes that can't be read are dropped rather than costing the task its report.
             planChanges = try? c.decodeIfPresent(PlanChanges.self, forKey: .planChanges)
+            checkCommand = try? c.decodeIfPresent(String.self, forKey: .checkCommand)
         }
     }
 
@@ -161,7 +169,7 @@ public enum PlanWorkspace {
             Plan: \(plan.id.uuidString)
             Revision: \(revision(plan))
             Task: \(step.id)
-            Status: \(step.isDone ? "reported complete" : step.isSkipped ? "deferred" : "pending")
+            Status: \(step.needsCheck ? "built; waiting for the person's check" : step.isDone ? "reported complete" : step.isSkipped ? "deferred" : "pending")
 
             ## Feature summary
             \(plan.summary ?? plan.name)
@@ -281,6 +289,7 @@ public enum PlanWorkspace {
         copy.unverified = copy.unverified.map(redactor.redact)
         copy.blockers = copy.blockers.map(redactor.redact)
         copy.changedFiles = copy.changedFiles.map(redactor.redact)
+        copy.checkCommand = copy.checkCommand.map(redactor.redact)
         copy.planChanges = copy.planChanges.map { changes in
             var changes = changes
             changes.add = changes.add?.map { var a = $0; a.title = redactor.redact(a.title); a.detail = a.detail.map(redactor.redact); return a }
@@ -306,12 +315,15 @@ public enum PlanWorkspace {
         }
     }
 
-    /// Why a completed checkpoint is not counted as done, or nil when it is.
+    /// Why a completed checkpoint, or one that needs the person's check, is not counted as done, or nil when it is.
     public static func notCounted(_ checkpoint: Checkpoint) -> String? {
-        guard checkpoint.status == .completed else { return nil }
+        guard checkpoint.status == .completed || checkpoint.status == .needsCheck else { return nil }
         if checkpoint.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "it has no summary" }
         if checkpoint.checks.isEmpty { return "it lists no checks" }
         if !checkpoint.blockers.isEmpty { return "it lists \(checkpoint.blockers.count) blocker\(checkpoint.blockers.count == 1 ? "" : "s")" }
+        if checkpoint.status == .needsCheck {
+            return checkpoint.nextAction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "it doesn't say what you should check" : nil
+        }
         if !checkpoint.unverified.isEmpty { return "\(checkpoint.unverified.count) criteri\(checkpoint.unverified.count == 1 ? "on is" : "a are") unverified" }
         return nil
     }
@@ -375,12 +387,16 @@ public enum PlanWorkspace {
         return step
     }
 
-    /// Only explicit, verified completion is translated into the existing progress importer.
+    /// Only explicit completion is translated into the existing progress importer: verified, or finished except for a
+    /// check that is the person's, which goes along with it.
     public static func completionReports(_ reports: [Report]) -> [IssueReports.Report] {
         reports.compactMap { report in
             let c = report.checkpoint
-            guard c.status == .completed, notCounted(c) == nil else { return nil }
-            return IssueReports.Report(entries: [], steps: [.init(plan: c.plan.uuidString, step: c.task, summary: c.summary)], written: report.written)
+            guard c.status == .completed || c.status == .needsCheck, notCounted(c) == nil else { return nil }
+            let check = c.status == .needsCheck
+                ? FeaturePlan.PersonCheck(action: c.nextAction, command: c.checkCommand, unverified: c.unverified.isEmpty ? nil : c.unverified) : nil
+            return IssueReports.Report(entries: [], steps: [.init(plan: c.plan.uuidString, step: c.task, summary: c.summary, check: check,
+                                                                  settlesCheck: check == nil)], written: report.written)
         }
     }
 
@@ -395,7 +411,8 @@ public enum PlanWorkspace {
         Work only on this task. If its checkpoint exists, an earlier session started it: continue from its nextAction and don't redo what it lists as done. Inspect the actual code before resuming; a previous session may have stopped before reporting.
         Your context window is limited, so keep this session lean: search files and logs for what you need rather than reading them whole, and send long build or test output to a log file, then read only its summary and errors.
         Update the checkpoint (status working) after each milestone, so a fresh session can pick up from it. If the task won't fit in this session (your context was compacted, or most of it is used), stop at a clean point: write status paused with what is done and an exact nextAction, and stop. ForgeDeck resumes the task in a fresh session.
-        If only the person can finish something (a manual play test, a decision, an account or a purchase), use status blocked and say exactly what they must do in nextAction; they can mark the task done in ForgeDeck.
+        If the work is finished and committed, every check you could run passes, and all that is left is a check only the person can do (it needs an unlocked screen, a manual play test, or a real device), use status needs_check: put that check in unverified, leave blockers empty, say exactly what to do and what a pass looks like in nextAction, and put the one command that settles it, if there is one, in "checkCommand". ForgeDeck goes on to the next task and keeps the check for the person. Never use needs_check for a check that failed for another reason: fix that first.
+        Use status blocked only when you can't finish the work without the person (a decision, an account, or a purchase), and say exactly what they must do in nextAction.
         ForgeDeck owns brief.md, plan.json, decisions.md and tasks/*.md. Do not edit them. To change the plan, put "planChanges" in your checkpoint: \
         {"add": [{"title": "What the new task does", "detail": "Scope and acceptance criteria", "after": "<task id>"}], "edit": [{"task": "<this or a later task id>", "title": "...", "detail": "..."}]}. \
         Add a task for necessary work you found outside this task's scope instead of doing it now, and edit this task or a later one when what it must do changed. \
@@ -405,7 +422,7 @@ public enum PlanWorkspace {
         Write `\(base)/checkpoints/task-\(step.id).json` atomically when starting, when blocked, and before stopping:
         {"plan":"\(plan.id.uuidString)","revision":"\(revision(plan))","task":"\(step.id)","run":"\(run.uuidString)","status":"working","summary":"What changed and decisions made","changedFiles":["relative/path"],"checks":["command: result"],"unverified":[],"blockers":[],"nextAction":"Next concrete action"}
         changedFiles, checks, unverified and blockers are lists of plain strings.
-        Status is working, blocked, paused, or completed. Include repository-relative changedFiles and checks with commands and results. Record unmet acceptance criteria in unverified. completed requires all criteria satisfied, nonempty checks, and empty blockers and unverified. ForgeDeck imports this report automatically; completion remains agent-reported evidence. Never claim a check you did not run.
+        Status is working, blocked, paused, needs_check, or completed. Include repository-relative changedFiles and checks with commands and results. Record unmet acceptance criteria in unverified. completed requires all criteria satisfied, nonempty checks, and empty blockers and unverified. ForgeDeck imports this report automatically; completion remains agent-reported evidence. Never claim a check you did not run.
         Preserve useful earlier decisions and verification in the checkpoint when updating it. Do not use issues-done.json for this task. Stop after this task; ForgeDeck dispatches the next one. Do not push, deploy, or change GitHub issues.
         """
     }

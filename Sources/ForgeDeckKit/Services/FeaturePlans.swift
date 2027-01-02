@@ -36,6 +36,28 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
+    /// A check only the person can do on a task whose work is finished: an unlocked screen, a play test, a real device.
+    /// The plan goes on to the next task and finishes once every one of these is settled.
+    public struct PersonCheck: Codable, Hashable, Sendable {
+        /// Exactly what to do.
+        public var action: String
+        /// The one command that settles it, when there is one. Tasks with the same command are settled together.
+        public var command: String?
+        public var unverified: [String]?
+
+        public init(action: String, command: String? = nil, unverified: [String]? = nil) {
+            self.action = action
+            self.command = command
+            self.unverified = unverified
+        }
+
+        /// The command without differences in spacing, or nil when there is none.
+        var commandKey: String? {
+            let words = (command ?? "").split(whereSeparator: \.isWhitespace)
+            return words.isEmpty ? nil : words.joined(separator: " ")
+        }
+    }
+
     public struct Step: Codable, Identifiable, Hashable, Sendable {
         public var id: String
         public var title: String
@@ -74,6 +96,10 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         public var editedByTask: String?
         /// The person changed this step's title or detail. A running task's agent leaves it as they wrote it.
         public var editedByPerson: Bool?
+        /// Set while the finished task waits for a check only the person can do. nil: nothing is waiting.
+        public var personCheck: PersonCheck?
+        /// Set on a step added because the person's check of a task failed: that task's id.
+        public var checkOf: String?
 
         public init(id: String, title: String, detail: String? = nil, files: [String]? = nil, optional: Bool? = nil) {
             self.id = id
@@ -84,7 +110,9 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         }
 
         public var isSkipped: Bool { skipped == true }
+        /// The task's work is finished. It may still wait for the person's check: see `needsCheck`.
         public var isDone: Bool { doneAt != nil }
+        public var needsCheck: Bool { isDone && personCheck != nil }
 
         /// The decisions as lines for a task file or a prompt, or nil when the step has none.
         public var decisionLines: String? {
@@ -161,6 +189,26 @@ public struct FeaturePlan: Codable, Identifiable, Hashable, Sendable {
         return chosenSteps.first { !$0.isDone }
     }
     public var progress: (done: Int, total: Int) { (chosenSteps.filter(\.isDone).count, chosenSteps.count) }
+
+    /// Every chosen task's work is finished, so no agent has anything left to do. Checks may still wait for the person.
+    public var isBuilt: Bool { !chosenSteps.isEmpty && chosenSteps.allSatisfy(\.isDone) }
+    /// Built, and no check waits for the person.
+    public var isComplete: Bool { isBuilt && !chosenSteps.contains(where: \.needsCheck) }
+
+    /// The checks waiting for the person. Tasks settled by the same command share one, with the newest task's wording.
+    public var checkGroups: [(steps: [Step], check: PersonCheck)] {
+        var groups: [(steps: [Step], check: PersonCheck)] = []
+        for step in chosenSteps where step.needsCheck {
+            guard let check = step.personCheck else { continue }
+            if let key = check.commandKey, let index = groups.firstIndex(where: { $0.check.commandKey == key }) {
+                groups[index].steps.append(step)
+                groups[index].check = check
+            } else {
+                groups.append(([step], check))
+            }
+        }
+        return groups
+    }
 
     /// When the plan finished, for its place in the history. Older plans without a date use when they were made.
     public var finishedAt: Date { doneAt ?? createdAt }
@@ -396,7 +444,8 @@ public enum FeaturePlans {
         return files.first { $0.written >= plan.requestedAt && ($0.planID == plan.id || $0.planID == nil) && !$0.isUsable }?.problems ?? []
     }
 
-    /// Marks steps the agent reported done. A plan whose chosen steps are all done moves to done.
+    /// Marks steps the agent reported done. A plan whose chosen steps are all done moves to done, once no check waits
+    /// for the person.
     /// A ready plan counts too: the person often tells the agent to go ahead in its terminal instead of pressing
     /// Execute. Its first reported step (written after the plan was asked for) moves it to executing.
     public static func applyProgress(_ reports: [IssueReports.Report], to plans: [FeaturePlan], now: Date = .now)
@@ -405,13 +454,30 @@ public enum FeaturePlans {
         var count = 0
         var finished: [FeaturePlan] = []
         let redactor = Redactor()
+        func finish(_ p: Int) {
+            guard plans[p].isComplete else { return }
+            plans[p].phase = .done
+            plans[p].doneAt = now
+            finished.append(plans[p])
+        }
         for report in reports {
             for entry in report.steps {
                 guard let planID = UUID(uuidString: entry.plan.trimmingCharacters(in: .whitespaces)),
                       let p = plans.firstIndex(where: { $0.id == planID && ($0.phase == .executing || $0.phase == .ready) }),
                       report.written >= (plans[p].executedAt ?? plans[p].requestedAt),
                       let s = plans[p].steps.firstIndex(where: { $0.id == entry.step.trimmingCharacters(in: .whitespaces) }),
-                      !plans[p].steps[s].isSkipped, !plans[p].steps[s].isDone else { continue }
+                      !plans[p].steps[s].isSkipped else { continue }
+                if plans[p].steps[s].needsCheck, entry.settlesCheck {
+                    // One passing run settles every task that waits on the same command.
+                    let key = plans[p].steps[s].personCheck?.commandKey
+                    for i in plans[p].steps.indices where i == s || (key != nil && plans[p].steps[i].personCheck?.commandKey == key) {
+                        plans[p].steps[i].personCheck = nil
+                        count += 1
+                    }
+                    finish(p)
+                    continue
+                }
+                guard !plans[p].steps[s].isDone else { continue }
                 if plans[p].phase == .ready {
                     plans[p].phase = .executing
                     plans[p].executedAt = plans[p].executedAt ?? now
@@ -420,15 +486,36 @@ public enum FeaturePlans {
                     .trimmingCharacters(in: .whitespaces)
                 plans[p].steps[s].doneAt = now
                 plans[p].steps[s].summary = summary.isEmpty ? nil : String(summary.prefix(IssueReports.maxSummary))
+                plans[p].steps[s].personCheck = entry.check
                 count += 1
-                if plans[p].progress.done == plans[p].progress.total {
-                    plans[p].phase = .done
-                    plans[p].doneAt = now
-                    finished.append(plans[p])
-                }
+                finish(p)
             }
         }
         return (plans, count, finished)
+    }
+
+    /// The person's check of a finished task failed: a step right after it fixes what they saw, so it runs before any
+    /// later task. The fix reports its own check, so the failed one stops waiting. nil when the task waits for no check.
+    public static func failCheck(_ id: String, note: String, in plan: FeaturePlan) -> (plan: FeaturePlan, fix: FeaturePlan.Step)? {
+        guard plan.phase == .executing, let index = plan.steps.firstIndex(where: { $0.id == id }), plan.steps[index].needsCheck,
+              let check = plan.steps[index].personCheck else { return nil }
+        let task = plan.steps[index]
+        let taken = Set(plan.steps.map(\.id))
+        let base = String(id.prefix(16))
+        var fixID = base + "f"
+        var n = 2
+        while taken.contains(fixID) { fixID = base + "f\(n)"; n += 1 }
+        let seen = Redactor().redact(note).trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = "The person checked task \(id) (\(task.title)) and it failed.\n"
+            + "What they did: \(check.action.prefix(500))\n"
+            + "What they saw: \(seen.isEmpty ? "They gave no details. Read the newest output or log of that check first." : String(seen.prefix(500)))\n\n"
+            + "Acceptance: the cause is found and fixed, and the same check passes. If only the person can run it, report needs_check again."
+        var fix = FeaturePlan.Step(id: fixID, title: "Fix what your check of task \(id) found", detail: String(detail.prefix(maxDetail)), files: task.files)
+        fix.checkOf = id
+        var plan = plan
+        plan.steps[index].personCheck = nil
+        plan.steps.insert(fix, at: index + 1)
+        return (plan, fix)
     }
 
     /// The issues made from the steps the person left out, so they aren't lost.
@@ -534,7 +621,7 @@ public enum FeaturePlans {
         guard plan.steps.count > 1 else { return .failure(.last) }
         var plan = plan
         plan.steps.remove(at: index)
-        if plan.phase == .executing, plan.progress.total > 0, plan.progress.done == plan.progress.total {
+        if plan.phase == .executing, plan.isComplete {
             plan.phase = .done
             plan.doneAt = now
         }

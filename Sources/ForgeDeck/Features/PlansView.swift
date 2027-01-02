@@ -257,7 +257,15 @@ extension AppModel {
             show("\(AgentCatalog.name(finished.startedWith ?? portfolio.agentProgram(for: product))) finished the plan \u{201C}\(finished.name)\u{201D}. Moved to Done."
                  + gitHubHint(finished.linkedIssueIDs.compactMap { id in product.issues?.first { $0.id == id } }))
         } else if let current = result.plans.first(where: { $0.phase == .executing }) {
-            show("\(current.progress.done) of \(current.progress.total) steps done in \u{201C}\(current.name)\u{201D}.")
+            let waiting = current.chosenSteps.filter(\.needsCheck).count
+            show("\(current.progress.done) of \(current.progress.total) steps done in \u{201C}\(current.name)\u{201D}."
+                 + (waiting == 0 ? "" : " \(Self.count(waiting, "task")) \(waiting == 1 ? "needs" : "need") your check."))
+        }
+        // Say it once, when the check arrives: the plan goes on, and this is what it leaves for the person.
+        for plan in result.plans {
+            for step in plan.chosenSteps where step.needsCheck && plans.first(where: { $0.id == plan.id })?.steps.first(where: { $0.id == step.id })?.isDone == false {
+                overseerNote("Task \(step.id) of \(product.name) is built and needs your check: \(step.personCheck?.action ?? "")", product: product)
+            }
         }
         continuePlans(before: plans, after: result.plans, in: productID)
     }
@@ -316,8 +324,20 @@ extension AppModel {
         let reported = planCheckpoints[product.id]?.last { $0.checkpoint.plan == plan.id && $0.checkpoint.task == step.id }?.checkpoint.summary
         let summary = "Marked done by you." + (reported.map { " Agent reported: " + $0 } ?? "")
         record("plan.task.markdone", product: product, detail: "task=\(step.id)")
-        applyPlanProgress([IssueReports.Report(entries: [], steps: [.init(plan: plan.id.uuidString, step: step.id, summary: summary)], written: .now)],
+        applyPlanProgress([IssueReports.Report(entries: [], steps: [.init(plan: plan.id.uuidString, step: step.id, summary: summary, settlesCheck: true)], written: .now)],
                           to: product.id)
+    }
+
+    /// The person's check of a finished task failed: adds a step right after it with what they saw, which runs before
+    /// any later task, and starts it when the plan continues automatically and no task is running.
+    func failTaskCheck(_ plan: FeaturePlan, step: FeaturePlan.Step, note: String, in product: Product) {
+        guard !product.isDemo, let current = self.plan(plan.id, in: product.id),
+              let result = FeaturePlans.failCheck(step.id, note: note, in: current) else { return }
+        savePlanEdit(result.plan, in: product, audit: nil)
+        record("plan.task.checkfailed", product: product, detail: "task=\(step.id) fix=\(result.fix.id)")
+        show("Added step \(result.fix.id) to fix it. It runs before the tasks after it.")
+        guard !Runtime.isAutomated, result.plan.autoContinue == true, runningTask(result.plan) == nil else { return }
+        terminals.quietly { startNextPlanTask(result.plan, in: self.product(product.id) ?? product) }
     }
 
     func setPlanOnLimit(_ plan: FeaturePlan, _ value: String?, in product: Product) {
@@ -594,6 +614,7 @@ extension AppModel {
             if done {
                 $0.phase = .done
                 $0.doneAt = .now
+                for index in $0.steps.indices { $0.steps[index].personCheck = nil }
             } else {
                 $0.phase = $0.executedAt == nil ? ($0.steps.isEmpty ? .planning : .ready) : .executing
                 $0.doneAt = nil
@@ -617,7 +638,9 @@ extension AppModel {
         case .planning where plan.waitingForSkills == true: return "waiting for you to pick skills"
         case .planning: return plan.revisions == nil ? "waiting for \(agent)'s plan" : "waiting for \(agent)'s revision"
         case .ready: return "ready to review"
-        case .executing: return "\(plan.progress.done) of \(plan.progress.total) steps done"
+        case .executing:
+            let waiting = plan.chosenSteps.filter(\.needsCheck).count
+            return "\(plan.progress.done) of \(plan.progress.total) steps done" + (waiting == 0 ? "" : ", \(waiting) to check")
         case .done: return "done"
         }
     }
@@ -636,6 +659,9 @@ struct PlanRows: View {
     /// The heading above the rows; nil for none.
     var title: String? = "Plans"
     @State private var collapsed: Set<UUID> = []
+    /// The task whose failed check the person is describing.
+    @State private var failing: String?
+    @State private var failNote = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -724,7 +750,7 @@ struct PlanRows: View {
                                                       set: { model.setAutoContinue(plan, $0, in: product) }))
                     .toggleStyle(.switch).controlSize(.small).kitType(.label, Ink.text2).fixedSize()
                     .disabled(product.isDemo)
-                    .help("When a task reports completed, start the next one in a fresh session without asking. Stops at a blocked or unreadable checkpoint.")
+                    .help("When a task reports completed, start the next one in a fresh session without asking. Goes on past a task that only needs your check. Stops at a blocked or unreadable checkpoint.")
             }
             phaseControl(plan)
             Menu {
@@ -814,14 +840,15 @@ struct PlanRows: View {
                 Toggle("Continue automatically", isOn: Binding(get: { plan.autoContinue == true },
                                                                set: { model.setAutoContinue(plan, $0, in: product) }))
                     .toggleStyle(.checkbox).kitType(.meta, Ink.text2).disabled(product.isDemo)
-                    .help("When a task reports completed, close its terminal and start the next task in a fresh session. A task paused with its context nearly full starts again in a fresh session. Stops at a blocked or unreadable checkpoint.")
+                    .help("When a task reports completed, close its terminal and start the next task in a fresh session. A task paused with its context nearly full starts again in a fresh session. Goes on past a task that only needs your check. Stops at a blocked or unreadable checkpoint.")
             } }
+            yourChecks(plan)
             if open {
                 ForEach(plan.steps) { step in
                     let status = taskStatus(step, in: plan, next: next)
                     HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
                         Group {
-                            if step.isDone { Icon(.check, size: 10, weight: .bold).foregroundStyle(Ink.ok) }
+                            if step.isDone, !step.needsCheck { Icon(.check, size: 10, weight: .bold).foregroundStyle(Ink.ok) }
                             else if step.isSkipped { Icon(.xmark, size: 9).foregroundStyle(Ink.text3) }
                             else { Circle().strokeBorder(Ink.tone(status.tone), lineWidth: 1).frame(width: 8, height: 8) } // grid: ok pending dot
                         }
@@ -833,7 +860,7 @@ struct PlanRows: View {
                         if step.id == next, !step.isDone, let agent = step.agent {
                             Text(AgentCatalog.name(agent)).kitType(.meta, Ink.text3).lineLimit(1).fixedSize()
                         }
-                        if step.isDone, let gate = step.gate, gate.allPassed, let line = gate.line {
+                        if step.isDone, !step.needsCheck, let gate = step.gate, gate.allPassed, let line = gate.line {
                             HStack(spacing: Space.xs) {
                                 Icon(.check, size: 9)
                                 Text("Checked")
@@ -891,12 +918,49 @@ struct PlanRows: View {
         .padding(.top, Space.xs)
     }
 
+    /// What the plan left for the person: one row per check, with the tasks it settles and exactly what to do.
+    @ViewBuilder private func yourChecks(_ plan: FeaturePlan) -> some View {
+        ForEach(plan.checkGroups, id: \.steps.first?.id) { group in
+            if let step = group.steps.last {
+                let numbers = group.steps.map { "\(plan.number(of: $0))" }.joined(separator: ", ")
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                        Text("Needs your check: \(group.steps.count == 1 ? "task" : "tasks") \(numbers)").kitType(.labelMedium, Ink.warn)
+                        Spacer(minLength: Space.sm)
+                        Button("It Passed") { model.markTaskDone(plan, step: step, in: product) }
+                            .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                            .help(group.steps.count == 1 ? "You checked it: count task \(numbers) as done" : "You checked it: count tasks \(numbers) as done. They wait on the same check.")
+                        Button("It Failed") { failing = failing == step.id ? nil : step.id; failNote = "" }
+                            .buttonStyle(.kit(.link)).disabled(product.isDemo).fixedSize()
+                            .help("Say what you saw. A step to fix it runs before the later tasks.")
+                    }
+                    Text(group.check.action).kitType(.meta, Ink.text2).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    if failing == step.id {
+                        HStack(spacing: Space.sm) {
+                            KitField(placeholder: "What went wrong, or the failing lines", text: $failNote)
+                            Button("Cancel") { failing = nil }.buttonStyle(.kit(.ghost, compact: true))
+                            Button("Add Fix Step") {
+                                model.failTaskCheck(plan, step: step, note: failNote, in: product)
+                                failing = nil
+                            }
+                            .buttonStyle(.kit(.secondary, compact: true))
+                        }
+                    }
+                }
+                .padding(Space.sm).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Ink.warn.soft(0.08), in: RoundedRectangle(cornerRadius: Metric.controlRadius, style: .continuous))
+                .accessibilityElement(children: .contain)
+            }
+        }
+    }
+
     /// The task's check and review, else the overseer's latest note on it. Checks that all passed show as a mark
     /// in the row instead, so a finished plan reads as one line per task.
     private func overseerLine(_ step: FeaturePlan.Step) -> String? {
         if step.isDone, step.gate?.allPassed == true { return nil }
         if let gate = step.gate?.line { return gate }
         if step.reviewOf != nil, !step.isDone { return "Added by the review of task \(step.reviewOf ?? "")" }
+        if let task = step.checkOf, !step.isDone { return "Added because your check of task \(task) failed" }
         guard !step.isDone, let last = step.overseerNotes?.last else { return nil }
         if let until = step.waitUntil { return "Waiting for the usage reset, \(RelativeTime.short(until, now: model.now))" }
         return last
@@ -1690,7 +1754,9 @@ extension AppModel {
     /// What the running plan's agent is doing now, in one line: the task, the agent, its state, and when it last printed.
     func planNowLine(_ plan: FeaturePlan) -> (text: String, tone: Tone) {
         let chosen = plan.chosenSteps
-        guard let index = chosen.firstIndex(where: { !$0.isDone }) else { return ("Every task is done", .ok) }
+        guard let index = chosen.firstIndex(where: { !$0.isDone }) else {
+            return plan.isComplete ? ("Every task is done", .ok) : ("Every task is built. What's left is your check.", .warn)
+        }
         let step = chosen[index]
         var parts = ["Task \(index + 1) of \(chosen.count): \(step.shownTitle)"]
         guard let running = runningTask(plan) else {
@@ -1709,6 +1775,7 @@ extension AppModel {
 extension AppModel {
     /// A task's status in words, its tone, and the reason, from its checkpoint and checks.
     func taskStatus(_ step: FeaturePlan.Step, in plan: FeaturePlan, product: Product, next: String?) -> (words: String, tone: Tone, help: String?) {
+        if step.needsCheck { return ("Needs your check", .warn, step.personCheck?.action) }
         if step.isDone { return ("Done", .ok, step.summary) }
         if step.isSkipped { return ("Left out", .muted, nil) }
         let report = planCheckpoints[product.id]?.last { $0.checkpoint.plan == plan.id && $0.checkpoint.task == step.id }
@@ -1723,8 +1790,8 @@ extension AppModel {
                 let next = checkpoint.nextAction.isEmpty ? "" : "\nNext: " + checkpoint.nextAction
                 return ("Blocked", .warn, checkpoint.blockers.joined(separator: "; ") + next)
             case .paused: return ("Paused", .muted, checkpoint.nextAction.isEmpty ? nil : "Next: " + checkpoint.nextAction)
-            case .completed:
-                if let why = PlanWorkspace.notCounted(checkpoint) { return ("Reported done, not counted", .warn, "Not counted because \(why).") }
+            case .completed, .needsCheck:
+                if let why = PlanWorkspace.notCounted(checkpoint) { return (checkpoint.status == .needsCheck ? "Needs your check, not counted" : "Reported done, not counted", .warn, "Not counted because \(why).") }
                 if let gate = step.gate, gate.run == checkpoint.run {
                     if gate.verify == .running { return ("Checking", .accent, gate.verifySummary) }
                     if gate.verify == .failed { return ("Check failed", .err, gate.verifySummary) }

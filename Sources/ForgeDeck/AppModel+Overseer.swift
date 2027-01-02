@@ -586,7 +586,7 @@ extension AppModel {
         var out: [PlanWorkspace.Report] = []
         for report in reports {
             let c = report.checkpoint
-            guard c.status == .completed, PlanWorkspace.notCounted(c) == nil,
+            guard c.status == .completed || c.status == .needsCheck, PlanWorkspace.notCounted(c) == nil,
                   let plan = product.plans?.first(where: { $0.id == c.plan }), plan.phase == .executing,
                   let step = plan.steps.first(where: { $0.id == c.task }), !step.isDone else {
                 out.append(report)
@@ -711,7 +711,8 @@ extension AppModel {
     /// The finished checkpoint a task's review reads, if the task has one.
     func reviewableReport(_ plan: FeaturePlan, step: FeaturePlan.Step, in product: Product) -> PlanWorkspace.Report? {
         planCheckpoints[product.id]?.last {
-            $0.checkpoint.plan == plan.id && $0.checkpoint.task == step.id && $0.checkpoint.status == .completed
+            $0.checkpoint.plan == plan.id && $0.checkpoint.task == step.id
+                && ($0.checkpoint.status == .completed || $0.checkpoint.status == .needsCheck)
         }
     }
 
@@ -834,10 +835,14 @@ extension AppModel {
     private func runQueue(_ now: Date) {
         var settings = overseerSettings
         guard OverseerQueue.isDue(settings, now: now) else { return }
-        let finished = Set(settings.queue.filter { item in plan(item.planID, in: item.productID).map { $0.phase == .done } ?? true }.map(\.planID))
+        // A plan that only waits for the person's checks has nothing left for an agent, so the queue goes on.
+        let finished = Set(settings.queue.filter { item in
+            plan(item.planID, in: item.productID).map { $0.phase == .done || ($0.phase == .executing && $0.isBuilt) } ?? true
+        }.map(\.planID))
         if !finished.isEmpty {
             for item in settings.queue where finished.contains(item.planID) {
-                overseerNote("Queue: \u{201C}\(plan(item.planID, in: item.productID)?.name ?? "a plan")\u{201D} is done.", product: product(item.productID))
+                let plan = plan(item.planID, in: item.productID)
+                overseerNote("Queue: \u{201C}\(plan?.name ?? "a plan")\u{201D} is \(plan?.phase == .executing ? "built and needs your check" : "done").", product: product(item.productID))
             }
             settings.queue.removeAll { finished.contains($0.planID) }
             if settings.queue.isEmpty {

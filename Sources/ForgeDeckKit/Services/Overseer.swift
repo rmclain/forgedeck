@@ -255,7 +255,7 @@ public enum StopClassifier {
 
     public static func classify(_ o: SessionObservation, now: Date = .now) -> AgentState {
         switch o.checkpoint {
-        case .completed: return .completed
+        case .completed, .needsCheck: return .completed
         case .paused: return .paused
         case .blocked: return .blocked(o.checkpointNext)
         default: break
@@ -584,6 +584,12 @@ public enum AutoHelper {
         ("deploy to production", "asks to deploy to production"),
         ("publish to app store", "asks to publish a release"),
         ("force push", "asks to force-push"),
+        ("unlock the mac", "needs the Mac unlocked"),
+        ("unlock your mac", "needs the Mac unlocked"),
+        ("unlock the screen", "needs the Mac unlocked"),
+        ("screen is locked", "needs the Mac unlocked"),
+        ("touching the mouse", "needs the screen to itself"),
+        ("manual play test", "needs a play test by hand"),
     ]
 
     /// Fast pre-check: returns a reason when the question clearly requires the human (never hand off to a helper).

@@ -366,7 +366,9 @@ extension AppModel {
                 return .failure("\(product.name) has no matching executing plan.")
             }
             let stepID = p["step"]?.stringValue
-            guard let step = stepID.flatMap({ id in plan.steps.first { $0.id == id } }) ?? plan.chosenSteps.first(where: { !$0.isDone }) else {
+            // Named, or the current task; with every task built, the one waiting for a check.
+            guard let step = stepID.flatMap({ id in plan.steps.first { $0.id == id } }) ?? plan.chosenSteps.first(where: { !$0.isDone })
+                ?? plan.chosenSteps.last(where: \.needsCheck) else {
                 return .failure("No matching unfinished step found in \"\(plan.name)\".")
             }
             markTaskDone(plan, step: step, in: product)

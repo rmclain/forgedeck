@@ -108,6 +108,67 @@ import Testing
         #expect(result.plans[0].steps[0].summary?.contains("AKIA0123456789ABCDEF") == false)
     }
 
+    /// A locked screen once held a plan for three hours: every line of code was done, and the agent could only say blocked.
+    @Test func aTaskThatOnlyNeedsThePersonsCheckLetsThePlanGoOn() throws {
+        let (folder, product, dispatched, run, url) = try dispatched()
+        defer { removeTemp(folder) }
+        var plan = dispatched
+        plan.autoContinue = true
+        let json = """
+        {"plan":"\(plan.id.uuidString)","revision":"\(PlanWorkspace.revision(plan))","task":"1","run":"\(run.uuidString)","status":"needs_check",
+         "summary":"Built","checks":["swift test: 191 passed"],"unverified":["13 window checks"],"blockers":[],
+         "nextAction":"Unlock the Mac and run tools/selftest.sh","checkCommand":"tools/selftest.sh"}
+        """
+        try Data(json.utf8).write(to: url)
+        let reports = PlanWorkspace.completionReports(PlanWorkspace.read(product))
+        let first = FeaturePlans.applyProgress(reports, to: [plan])
+        #expect(first.stepsDone == 1 && first.finished.isEmpty)
+        #expect(first.plans[0].steps[0].needsCheck && first.plans[0].taskToContinue?.id == "2")
+        #expect(FeaturePlans.applyProgress(reports, to: first.plans).stepsDone == 0, "reading the same report again changes nothing")
+
+        // The second task waits on the same command, spaced differently: the plan is built, one check is left.
+        let second = IssueReports.Report(entries: [], steps: [.init(plan: plan.id.uuidString, step: "2", check: .init(action: "Run it", command: " tools/selftest.sh "))], written: .now)
+        let built = FeaturePlans.applyProgress([second], to: first.plans)
+        #expect(built.finished.isEmpty && built.plans[0].isBuilt && !built.plans[0].isComplete && built.plans[0].phase == .executing)
+        #expect(built.plans[0].checkGroups.count == 1 && built.plans[0].checkGroups[0].steps.map(\.id) == ["1", "2"])
+        // The agent's done file can't settle a check; the person can, for both tasks at once.
+        let file = try #require(IssueReports.parseReport(Data(#"{"steps":[{"plan":"\#(plan.id.uuidString)","step":"2","settlesCheck":true}]}"#.utf8)))
+        #expect(FeaturePlans.applyProgress([.init(entries: [], steps: file.steps, written: .now)], to: built.plans).stepsDone == 0)
+        let passed = IssueReports.Report(entries: [], steps: [.init(plan: plan.id.uuidString, step: "2", settlesCheck: true)], written: .now)
+        let done = FeaturePlans.applyProgress([passed], to: built.plans)
+        #expect(done.finished.count == 1 && done.plans[0].phase == .done && done.plans[0].checkGroups.isEmpty)
+        let saved = try JSONDecoder().decode(FeaturePlan.self, from: JSONEncoder().encode(built.plans[0]))
+        #expect(saved.checkGroups.count == 1)
+    }
+
+    @Test func aFailedCheckAddsAFixBeforeTheLaterTasks() throws {
+        var plan = FeaturePlan(request: "brief", createdAt: fixedNow)
+        plan.steps = [.init(id: "1", title: "Audit"), .init(id: "2", title: "Art pass")]
+        plan.phase = .executing
+        plan.autoContinue = true
+        #expect(FeaturePlans.failCheck("1", note: "x", in: plan) == nil, "nothing waits on task 1")
+        plan.steps[0].doneAt = .now
+        plan.steps[0].personCheck = .init(action: "Play level 1")
+        let result = try #require(FeaturePlans.failCheck("1", note: "The jump is too short", in: plan))
+        #expect(result.plan.steps.map(\.id) == ["1", "1f", "2"] && result.plan.taskToContinue?.id == "1f")
+        #expect(result.fix.detail?.contains("The jump is too short") == true && result.fix.detail?.contains("Play level 1") == true)
+        #expect(result.plan.checkGroups.isEmpty)
+    }
+
+    @Test func aCheckForThePersonMustSayWhatToDoAndListNoBlockers() {
+        var c = PlanWorkspace.Checkpoint(plan: UUID(), revision: "1", task: "1", run: UUID(), status: .needsCheck, summary: "Built", checks: ["ok"],
+                                         unverified: ["window checks"])
+        #expect(PlanWorkspace.notCounted(c) == "it doesn't say what you should check")
+        c.nextAction = "Play it"
+        #expect(PlanWorkspace.notCounted(c) == nil)
+        c.blockers = ["the build fails"]
+        #expect(PlanWorkspace.notCounted(c) == "it lists 1 blocker")
+        c.blockers = []
+        c.checks = []
+        #expect(PlanWorkspace.notCounted(c) == "it lists no checks")
+        #expect(AutoHelper.requiresHuman("Unlock the Mac, keep the display awake, and run tools/selftest.sh") != nil)
+    }
+
     @Test func anUnusableCheckpointSaysWhy() throws {
         let (folder, product, plan, run, url) = try dispatched()
         defer { removeTemp(folder) }

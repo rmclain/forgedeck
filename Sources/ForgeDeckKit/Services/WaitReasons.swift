@@ -16,6 +16,8 @@ public enum WaitReason: String, CaseIterable, Sendable, Hashable {
     case idle
     /// An agent outside a plan finished its turn.
     case yourTurn
+    /// Finished tasks wait for a check only the person can do.
+    case check
     /// A plan is ready to review.
     case plan
     /// A new project's blueprint waits for approval.
@@ -40,6 +42,7 @@ public enum WaitReason: String, CaseIterable, Sendable, Hashable {
         case .outOfUsage: "An agent ran out of usage"
         case .idle: "An agent is idle with no report"
         case .yourTurn: "An agent finished its turn"
+        case .check: "A finished task needs your check"
         case .plan: "A plan is ready to review"
         case .blueprint: "The project blueprint needs approval"
         case .production: "A production environment is proposed"

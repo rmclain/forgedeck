@@ -239,7 +239,16 @@ public enum IssueReports {
         public var plan: String
         public var step: String
         public var summary: String?
-        public init(plan: String, step: String, summary: String? = nil) { self.plan = plan; self.step = step; self.summary = summary }
+        /// What the person still has to check, from the task's checkpoint. Never read from the agent's done file.
+        public var check: FeaturePlan.PersonCheck?
+        /// The check passed: the person said so, or the task's checkpoint now reports everything verified.
+        public var settlesCheck = false
+
+        enum CodingKeys: String, CodingKey { case plan, step, summary }
+
+        public init(plan: String, step: String, summary: String? = nil, check: FeaturePlan.PersonCheck? = nil, settlesCheck: Bool = false) {
+            self.plan = plan; self.step = step; self.summary = summary; self.check = check; self.settlesCheck = settlesCheck
+        }
     }
 
     /// One checkout's file and when it was last written.
