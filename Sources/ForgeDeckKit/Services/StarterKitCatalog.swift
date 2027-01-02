@@ -81,8 +81,18 @@ extension StarterKit {
         4. `mac-design`, `design-system`, and `app-icon`: the look and the real icon before the features.
         5. The stories in priority order with `swift-swiftui`, `os-integrations`, and `ux-design`. Each task ends with \
         `build-and-verify` (build with no warnings, look at the light and dark snapshots) and `test-mac-app` (Swift Testing \
-        tests for the logic, and a self-test check for the story).
+        tests for the logic, and a self-test check for the story, run with that story's self-test area only).
         6. `agent-cli` if the app holds data an agent should read or change.
+
+        ## Self-test: areas while working, everything once per release (required)
+        The full self-test opens the app and takes over the screen, so it belongs to the release, not to each task. This \
+        overrides the bama skills and the template's CLAUDE.md where they run all of it after every change.
+        - Group the checks in `SelfTest.swift` into named areas. `tools/selftest.sh <area> [<area>…]` runs only those; with \
+        no area it runs everything. An unknown area fails and lists the areas.
+        - A task runs the areas it touched, and that is enough for its acceptance criteria. Never write "the full self-test \
+        passes" into a task, except the one that verifies a release.
+        - `scripts/release.sh` runs the full self-test and publishes nothing unless it passes.
+        - Write these rules and the list of areas into CLAUDE.md when you scaffold the app, so every later session follows them.
 
         ## Updates from GitHub releases (required)
         The app updates itself the way ForgeDeck does: from the newest GitHub release of its own repository. No Sparkle, \
@@ -103,14 +113,14 @@ extension StarterKit {
         move the new one into place (put the old one back if that fails), relaunch, and quit. User data is not touched.
         - `scripts/package.sh` builds, signs with the Developer ID Application identity and the hardened runtime, zips \
         with `ditto -c -k --keepParent`, and notarizes when a notarytool profile is set. `scripts/release.sh` checks that \
-        the version was raised, runs package.sh, and publishes `v<version>` with the zip and notes from the commits since \
+        the version was raised, runs the full self-test, runs package.sh, and publishes `v<version>` with the zip and notes from the commits since \
         the last release (`gh release create`).
         - Put the version logic, the release parsing, the trusted-host check, and the team parsing in testable code with tests.
 
         {references}
 
         ## Done means
-        The build has no warnings, the tests and the self-test pass, and you looked at the light and dark snapshots. \(doneLine)
+        The build has no warnings, the tests and the self-test areas you touched pass, and you looked at the light and dark snapshots. \(doneLine)
         """,
         skills: [
             ProposedSkill(name: "bama", plugin: "bama", marketplace: "daveebbelaar/bama",

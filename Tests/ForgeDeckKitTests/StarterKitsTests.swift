@@ -153,6 +153,14 @@ import Testing
         }
     }
 
+    /// Agents ran a Mac app's whole self-test about four times per task; it belongs to the release.
+    @Test func theMacAppKitRunsTheFullSelfTestOnlyForARelease() throws {
+        let prompt = try #require(StarterKit.find("mac-app")).kickoff(name: "Daybook", idea: "A journal.")
+        #expect(prompt.contains("`scripts/release.sh` runs the full self-test and publishes nothing unless it passes"))
+        #expect(prompt.contains("tools/selftest.sh <area>") && prompt.contains("self-test areas you touched pass"))
+        #expect(!prompt.contains("the tests and the self-test pass"))
+    }
+
     @Test func aKitProjectGetsTheKitsSkillsAndStack() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "kits-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
